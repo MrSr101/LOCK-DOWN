@@ -1,0 +1,38 @@
+package pt.lockdown.app
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+
+class AlarmReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        when (val mode = intent.getStringExtra(EXTRA_MODE)) {
+            AlarmService.MODE_ALARM -> {
+                AlarmService.start(ctx, mode)
+                Scheduler.scheduleAlarm(ctx) // marca já o de amanhã
+            }
+            AlarmService.MODE_CHECKIN -> AlarmService.start(ctx, mode)
+            MODE_WATCHDOG -> {
+                BlockService.start(ctx)
+                Scheduler.scheduleWatchdog(ctx)
+            }
+        }
+    }
+
+    companion object {
+        const val EXTRA_MODE = "mode"
+        const val MODE_WATCHDOG = "watchdog"
+    }
+}
+
+/** Depois de ligar o telemóvel, atualizar a app ou mudar a hora: volta a marcar tudo. */
+class BootReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val p = Prefs(ctx)
+        Scheduler.scheduleAlarm(ctx)
+        Scheduler.scheduleWatchdog(ctx)
+        BlockService.start(ctx)
+        // Desligar o telemóvel não desliga o alarme: se estava a tocar, volta a tocar.
+        if (p.ringing) Scheduler.scheduleRetry(ctx, 5_000L)
+    }
+}

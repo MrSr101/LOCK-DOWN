@@ -1,0 +1,196 @@
+package pt.lockdown.app
+
+import android.app.AppOpsManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.PixelFormat
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.Process
+import android.provider.Settings
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.LinearLayout
+import java.time.LocalTime
+
+/**
+ * Vê qual é a app que está à frente (Acesso de utilização) e, se for Instagram, Facebook
+ * ou TikTok entre as 22:00 e as 11:00, tapa-a com um ecrã e manda-te para o ecrã inicial.
+ */
+class BlockService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastQuery = 0L
+    private var foreground: String? = null
+    private var overlay: View? = null
+    private var lastWatchdog = 0L
+    private var lastSpend = 0L
+    private var suppressUntil = 0L
+    private var overlayVerdict: BlockRules.Verdict? = null
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        val nm = getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, "Bloqueio ativo", NotificationManager.IMPORTANCE_MIN)
+        )
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle("Bloqueio ativo")
+            .setContentText("Instagram, Facebook e TikTok: fechados (só com minutos ganhos, nunca das 22:00 às 11:00)")
+            .setContentIntent(open)
+            .setOngoing(true)
+            .build()
+        startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        lastQuery = System.currentTimeMillis() - 60_000
+        handler.post(loop)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+
+    private val loop = object : Runnable {
+        override fun run() {
+            val on = getSystemService(PowerManager::class.java).isInteractive
+            if (on) try { check() } catch (_: Exception) {}
+            val now = System.currentTimeMillis()
+            if (now - lastWatchdog > 30_000) { lastWatchdog = now; Scheduler.scheduleWatchdog(this@BlockService) }
+            handler.postDelayed(this, if (on) 600L else 3000L)
+        }
+    }
+
+    private fun check() {
+        if (!hasUsageAccess(this)) return
+        val usm = getSystemService(UsageStatsManager::class.java)
+        val now = System.currentTimeMillis()
+        val events = usm.queryEvents(lastQuery, now)
+        val e = UsageEvents.Event()
+        while (events.hasNextEvent()) {
+            events.getNextEvent(e)
+            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED) foreground = e.packageName
+            if (e.timeStamp > lastQuery) lastQuery = e.timeStamp
+        }
+        // lastQuery avança só até ao último evento visto, para não perder eventos que chegam atrasados
+        if (now - lastQuery > 120_000) lastQuery = now - 60_000
+
+        val t = LocalTime.now()
+        val prefs = Prefs(this)
+        val verdict = BlockRules.decide(foreground, t.hour, t.minute, prefs.bankMs)
+        if (verdict == BlockRules.Verdict.SPENDING) {
+            // Estás a gastar minutos ganhos: desconta o tempo desde a última verificação.
+            val spent = (now - lastSpend).coerceIn(0L, 2_000L)
+            val before = prefs.bankMs
+            prefs.bankMs = before - spent
+            if (before > 60_000L && prefs.bankMs <= 60_000L) {
+                android.widget.Toast.makeText(this, "LOCK Down: falta 1 minuto", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+        lastSpend = now
+        if (now < suppressUntil) return
+        when (verdict) {
+            BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME -> showOverlay(foreground!!, verdict)
+            else -> hideOverlay()
+        }
+    }
+
+    private fun goHome() {
+        try {
+            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        } catch (_: Exception) {}
+    }
+
+    private fun showOverlay(pkg: String, verdict: BlockRules.Verdict) {
+        if (overlay != null && overlayVerdict == verdict) return
+        hideOverlay()
+        if (!Settings.canDrawOverlays(this)) { goHome(); return }
+        val name = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) { "Esta app" }
+        val p = Prefs(this)
+        val ctx = this
+        val col = Ui.column(this, 20).apply {
+            gravity = Gravity.CENTER
+            setBackgroundColor(Ui.BG)
+            val pad = Ui.dp(ctx, 32); setPadding(pad, pad, pad, pad)
+            addView(Ui.text(ctx, "🔒", 64f).apply { gravity = Gravity.CENTER })
+            if (verdict == BlockRules.Verdict.NIGHT) {
+                addView(Ui.text(ctx, "$name está fechado", 26f, bold = true).apply { gravity = Gravity.CENTER })
+                addView(Ui.text(ctx, "Das 22:00 às 11:00 não há exceções. Vai descansar 🙂", 17f, Ui.MUTED)
+                    .apply { gravity = Gravity.CENTER })
+            } else {
+                addView(Ui.text(ctx, "Sem minutos para $name", 26f, bold = true).apply { gravity = Gravity.CENTER })
+                addView(Ui.text(ctx, "${p.earnReps} agachamentos = ${p.earnMinutes} minutos. Bora?", 18f, Ui.TEXT)
+                    .apply { gravity = Gravity.CENTER })
+                addView(Ui.button(ctx, "Treinar agora") {
+                    hideOverlay()
+                    suppressUntil = System.currentTimeMillis() + 4_000L
+                    startActivity(Intent(ctx, AlarmActivity::class.java)
+                        .putExtra(AlarmActivity.EXTRA_WORKOUT, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            }
+            addView(Ui.button(ctx, "Sair", primary = false) { goHome() },
+                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.OPAQUE
+        )
+        try {
+            getSystemService(WindowManager::class.java).addView(col, lp)
+            overlay = col
+            overlayVerdict = verdict
+        } catch (_: Exception) { goHome() }
+        // À noite manda logo para o ecrã inicial; de dia deixa-te escolher treinar.
+        if (verdict == BlockRules.Verdict.NIGHT) handler.postDelayed({ goHome() }, 1500)
+    }
+
+    private fun hideOverlay() {
+        overlay?.let {
+            try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {}
+        }
+        overlay = null
+        overlayVerdict = null
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(loop)
+        hideOverlay()
+        super.onDestroy()
+    }
+
+    companion object {
+        const val CHANNEL = "bloqueio"
+        const val NOTIF_ID = 2
+
+        fun start(ctx: Context) {
+            try {
+                ctx.startForegroundService(Intent(ctx, BlockService::class.java))
+            } catch (_: Exception) {
+                // O Android pode recusar arrancar em segundo plano; o vigia tenta de novo daqui a 15 min.
+            }
+        }
+
+        fun hasUsageAccess(ctx: Context): Boolean {
+            val ops = ctx.getSystemService(AppOpsManager::class.java)
+            @Suppress("DEPRECATION")
+            val mode = ops.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), ctx.packageName)
+            return mode == AppOpsManager.MODE_ALLOWED
+        }
+    }
+}

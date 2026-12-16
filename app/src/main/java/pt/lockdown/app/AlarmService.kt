@@ -1,0 +1,272 @@
+package pt.lockdown.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.MediaPlayer
+import android.media.RingtoneManager
+import android.media.ToneGenerator
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+
+/** Estado partilhado entre o serviço que toca e o ecrã dos desafios. */
+object AlarmState {
+    @Volatile var activityVisible = false
+    @Volatile var lastInteraction = 0L
+
+    /** Desafios desta vez e quantos já fizeste (sobrevive a o ecrã ser recriado). */
+    var queue: List<String> = emptyList()
+    var done = 0
+
+    /** Chamado (na linha principal) quando a confirmação de acordado passa a alarme a sério. */
+    var onModeChanged: (() -> Unit)? = null
+}
+
+/**
+ * Serviço em primeiro plano que toca o som, vibra e volta a abrir o ecrã dos desafios
+ * se saíres dele. Só pára quando o AlarmActivity diz que os desafios foram feitos.
+ */
+class AlarmService : Service() {
+    private val handler = Handler(Looper.getMainLooper())
+    private var player: MediaPlayer? = null
+    private var tone: ToneGenerator? = null
+    private var vibrator: Vibrator? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var startedAt = 0L
+    private var checkInDeadline = 0L
+    private var lastLaunch = 0L
+    private var tick = 0
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val prefs = Prefs(this)
+        if (intent?.action == ACTION_STOP) {
+            finishRinging()
+            return START_NOT_STICKY
+        }
+        // intent nulo = o sistema reiniciou o serviço a meio de um alarme
+        val mode = intent?.getStringExtra(EXTRA_MODE) ?: prefs.ringingMode ?: MODE_ALARM
+        if (currentMode == MODE_ALARM && mode == MODE_CHECKIN) return START_STICKY
+        if (currentMode == mode) { launchActivity(); return START_STICKY }
+
+        val fresh = currentMode == null
+        currentMode = mode
+        if (mode != MODE_TEST) {
+            prefs.ringing = true
+            prefs.ringingMode = mode
+        }
+        if (fresh || intent != null) {
+            AlarmState.queue = emptyList()
+            AlarmState.done = 0
+        }
+
+        createChannel(this)
+        startForeground(NOTIF_ID, notification(mode), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+
+        if (wakeLock == null) {
+            wakeLock = getSystemService(PowerManager::class.java)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lockdown:alarme")
+                .apply { acquire(30 * 60_000L) }
+        }
+        startedAt = SystemClock.elapsedRealtime()
+        if (mode == MODE_CHECKIN) {
+            checkInDeadline = startedAt + CHECKIN_SECONDS * 1000L
+            vibrate(gentle = true)
+        } else {
+            startSound()
+            vibrate(gentle = false)
+        }
+        launchActivity()
+        tick = 0
+        handler.removeCallbacks(loop)
+        handler.post(loop)
+        return START_STICKY
+    }
+
+    private val loop = object : Runnable {
+        override fun run() {
+            val now = SystemClock.elapsedRealtime()
+            if (currentMode == MODE_CHECKIN && now > checkInDeadline) escalate()
+            if (currentMode != MODE_CHECKIN) updateVolume(now)
+            if (!AlarmState.activityVisible && now - lastLaunch > 1500) launchActivity()
+            // Rede de segurança: se alguém parar a app (Apps ativas, forçar paragem do processo…),
+            // este alarme de reserva volta a tocar daqui a 1 minuto. Enquanto tudo corre bem, vai sendo adiado.
+            if (tick % 40 == 0 && currentMode != MODE_TEST) Scheduler.scheduleRetry(this@AlarmService, 60_000L)
+            tick++
+            handler.postDelayed(this, 500)
+        }
+    }
+
+    /** Não respondeste à confirmação a tempo: passa a alarme completo. */
+    private fun escalate() {
+        currentMode = MODE_ALARM
+        Prefs(this).ringingMode = MODE_ALARM
+        AlarmState.queue = emptyList()
+        AlarmState.done = 0
+        startedAt = SystemClock.elapsedRealtime()
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(MODE_ALARM))
+        startSound()
+        vibrate(gentle = false)
+        launchActivity()
+        AlarmState.onModeChanged?.invoke()
+    }
+
+    /** O volume sobe nos primeiros 30 s; enquanto mexes no ecrã baixa, se parares volta a subir. */
+    private fun updateVolume(now: Long) {
+        val ramp = (0.15f + (now - startedAt) / 30_000f).coerceAtMost(1f)
+        val busy = System.currentTimeMillis() - AlarmState.lastInteraction < 15_000
+        val v = if (busy) minOf(ramp, 0.25f) else ramp
+        player?.setVolume(v, v)
+        tone?.let { if (tick % 2 == 0 && !busy) it.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 400) }
+    }
+
+    private fun startSound() {
+        if (player != null || tone != null) return
+        val am = getSystemService(AudioManager::class.java)
+        // O alarme ignora o volume que deixaste baixo à noite.
+        am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+        val uri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+        try {
+            player = MediaPlayer().apply {
+                setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                        .build()
+                )
+                setDataSource(this@AlarmService, uri)
+                isLooping = true
+                prepare()
+                setVolume(0.15f, 0.15f)
+                start()
+            }
+        } catch (e: Exception) {
+            player?.release()
+            player = null
+            tone = ToneGenerator(AudioManager.STREAM_ALARM, 100) // som de reserva
+        }
+    }
+
+    private fun vibrate(gentle: Boolean) {
+        val v = vibrator ?: getSystemService(VibratorManager::class.java).defaultVibrator.also { vibrator = it }
+        val pattern = if (gentle) longArrayOf(0, 300, 1700) else longArrayOf(0, 800, 600)
+        val effect = VibrationEffect.createWaveform(pattern, 0)
+        v.cancel()
+        if (Build.VERSION.SDK_INT >= 33) {
+            v.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM))
+        } else {
+            @Suppress("DEPRECATION")
+            v.vibrate(effect)
+        }
+    }
+
+    private fun launchActivity() {
+        lastLaunch = SystemClock.elapsedRealtime()
+        try {
+            startActivity(
+                Intent(this, AlarmActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)
+            )
+        } catch (_: Exception) {
+            // Sem a permissão de sobreposição o Android pode recusar; fica a notificação de ecrã cheio.
+        }
+    }
+
+    private fun finishRinging() {
+        val wasReal = currentMode != null && currentMode != MODE_TEST
+        Prefs(this).apply { ringing = false; ringingMode = null }
+        if (wasReal) Scheduler.scheduleAlarm(this) // tira o alarme de reserva e marca o próximo
+        currentMode = null
+        AlarmState.queue = emptyList()
+        AlarmState.done = 0
+        handler.removeCallbacks(loop)
+        player?.run { try { stop() } catch (_: Exception) {}; release() }
+        player = null
+        tone?.release()
+        tone = null
+        vibrator?.cancel()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        wakeLock = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(loop)
+        player?.release()
+        tone?.release()
+        vibrator?.cancel()
+        wakeLock?.let { if (it.isHeld) it.release() }
+        super.onDestroy()
+    }
+
+    private fun notification(mode: String): Notification {
+        val full = PendingIntent.getActivity(
+            this, 10, Intent(this, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val title = if (mode == MODE_CHECKIN) "Ainda estás acordado?" else "Hora de acordar"
+        val text = if (mode == MODE_CHECKIN) "Responde em $CHECKIN_SECONDS segundos ou o alarme volta."
+        else "Faz os desafios para desligar."
+        return Notification.Builder(this, CHANNEL_ALARM)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setOngoing(true)
+            .setContentIntent(full)
+            .setFullScreenIntent(full, true)
+            .build()
+    }
+
+    companion object {
+        const val MODE_ALARM = "alarm"
+        const val MODE_CHECKIN = "checkin"
+        const val MODE_TEST = "test"
+        const val EXTRA_MODE = "mode"
+        const val ACTION_STOP = "pt.lockdown.app.PARAR_ALARME"
+        const val CHANNEL_ALARM = "alarme"
+        const val NOTIF_ID = 1
+        const val CHECKIN_SECONDS = 60
+
+        /** Modo que está a tocar agora, ou null. */
+        @Volatile var currentMode: String? = null
+
+        fun start(ctx: Context, mode: String) {
+            ctx.startForegroundService(Intent(ctx, AlarmService::class.java).putExtra(EXTRA_MODE, mode))
+        }
+
+        fun stop(ctx: Context) {
+            ctx.startService(Intent(ctx, AlarmService::class.java).setAction(ACTION_STOP))
+        }
+
+        fun createChannel(ctx: Context) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            val ch = NotificationChannel(CHANNEL_ALARM, "Despertador", NotificationManager.IMPORTANCE_HIGH).apply {
+                setSound(null, null) // o som é tocado pelo serviço
+                enableVibration(false)
+                setBypassDnd(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(ch)
+        }
+    }
+}

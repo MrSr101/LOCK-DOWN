@@ -1,0 +1,62 @@
+name: Compilar APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # Sem segredos, a chave de depuração fica guardada em cache para as versões seguintes instalarem por cima.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: lockdown-debug-keystore-v1
+
+      # Assinatura fixa: assim cada versão nova instala por cima da anterior sem perder as definições.
+      # Se os segredos não existirem, usa a chave de depuração (e aí pode ser preciso desinstalar antes de atualizar).
+      - name: Preparar assinatura
+        env:
+          KEYSTORE_B64: ${{ secrets.KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/lockdown.jks"
+            echo "LOCKDOWN_KEYSTORE=$RUNNER_TEMP/lockdown.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Testes e APK
+        env:
+          LOCKDOWN_KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon testDebugUnitTest assembleRelease
+          cp app/build/outputs/apk/release/app-release.apk LOCK-Down.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: LOCK-Down-apk
+          path: LOCK-Down.apk
+
+      # Publica sempre a última versão no mesmo sítio: Releases › "ultima" › LOCK-Down.apk
+      - name: Publicar a última versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete ultima --yes --cleanup-tag || true
+          gh release create ultima LOCK-Down.apk \
+            --title "LOCK Down (última versão)" \
+            --notes "Compilado a partir de ${GITHUB_SHA::7}. Abre este link no telemóvel e toca em LOCK-Down.apk para instalar."

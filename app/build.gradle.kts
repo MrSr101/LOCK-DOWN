@@ -1,0 +1,53 @@
+plugins {
+    id("com.android.application")
+    id("org.jetbrains.kotlin.android")
+}
+
+android {
+    namespace = "pt.lockdown.app"
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "pt.lockdown.app"
+        minSdk = 31
+        targetSdk = 36
+        versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionName = "0.1"
+    }
+
+    // A chave vem de variáveis de ambiente (segredos do GitHub). Sem elas, usa a chave de depuração.
+    val keystorePath = System.getenv("LOCKDOWN_KEYSTORE")
+    signingConfigs {
+        if (keystorePath != null) {
+            create("lockdown") {
+                storeFile = file(keystorePath)
+                storePassword = System.getenv("LOCKDOWN_KEYSTORE_PASSWORD")
+                keyAlias = "lockdown"
+                keyPassword = System.getenv("LOCKDOWN_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            signingConfig = if (keystorePath != null) signingConfigs.getByName("lockdown")
+            else signingConfigs.getByName("debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+kotlin {
+    compilerOptions {
+        jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+    }
+}
+
+dependencies {
+    testImplementation("junit:junit:4.13.2")
+}
