@@ -22,6 +22,8 @@ import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import android.widget.LinearLayout
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.time.LocalTime
 
 /**
@@ -36,6 +38,8 @@ class BlockService : Service() {
     private var lastWatchdog = 0L
     private var lastSpend = 0L
     private var suppressUntil = 0L
+    private var lastHealth = 0L
+    private val scope = kotlinx.coroutines.MainScope()
     private var overlayVerdict: BlockRules.Verdict? = null
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -67,6 +71,7 @@ class BlockService : Service() {
             if (on) try { check() } catch (_: Exception) {}
             val now = System.currentTimeMillis()
             if (now - lastWatchdog > 30_000) { lastWatchdog = now; Scheduler.scheduleWatchdog(this@BlockService) }
+            if (now - lastHealth > 15 * 60_000L) { lastHealth = now; syncHealth() }
             handler.postDelayed(this, if (on) 600L else 3000L)
         }
     }
@@ -102,6 +107,18 @@ class BlockService : Service() {
         when (verdict) {
             BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME -> showOverlay(foreground!!, verdict)
             else -> hideOverlay()
+        }
+    }
+
+    /** De 15 em 15 minutos vai ver se há treinos novos no Health Connect. */
+    private fun syncHealth() {
+        scope.launch {
+            try {
+                for (w in HealthSync.sync(this@BlockService)) {
+                    Notify.points(this@BlockService, "${w.title}: ${w.kcal} kcal",
+                        "+${w.points} pontos = +${w.points / 10} min de apps. Boa! 💪")
+                }
+            } catch (_: Exception) {}
         }
     }
 
@@ -170,6 +187,7 @@ class BlockService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(loop)
+        scope.cancel()
         hideOverlay()
         super.onDestroy()
     }

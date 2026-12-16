@@ -88,6 +88,61 @@ class Prefs(ctx: Context) {
         get() = int("earnMinutes", 15)
         set(v) = put("earnMinutes", v.coerceIn(5, 30))
 
+    /** 10 pontos = 1 minuto. */
+    fun addPoints(points: Int) {
+        bankMs += points * 6_000L
+        pointsDay = today()
+        put("pointsToday", pointsToday + points)
+    }
+    private var pointsDay: String?
+        get() = p.getString("pointsDay", null)
+        set(v) = put("pointsDay", v)
+    val pointsToday: Int
+        get() = if (pointsDay == today()) int("pointsToday", 0) else 0
+
+    // ---------- Health Connect ----------
+
+    /** Quando ligaste o Health Connect: treinos anteriores não contam. */
+    var healthSince: Long
+        get() = p.getLong("healthSince", 0L)
+        set(v) = p.edit().putLong("healthSince", v).apply()
+    var lastHealthSync: Long
+        get() = p.getLong("lastHealthSync", 0L)
+        set(v) = p.edit().putLong("lastHealthSync", v).apply()
+    var healthProcessed: Set<String>
+        get() = p.getStringSet("healthProcessed", emptySet()) ?: emptySet()
+        set(v) = p.edit().putStringSet("healthProcessed", v.toList().takeLast(300).toSet()).apply()
+
+    // ---------- Ginásio ----------
+
+    var gymLat: Double
+        get() = java.lang.Double.longBitsToDouble(p.getLong("gymLat", java.lang.Double.doubleToLongBits(Double.NaN)))
+        set(v) = p.edit().putLong("gymLat", java.lang.Double.doubleToLongBits(v)).apply()
+    var gymLon: Double
+        get() = java.lang.Double.longBitsToDouble(p.getLong("gymLon", java.lang.Double.doubleToLongBits(Double.NaN)))
+        set(v) = p.edit().putLong("gymLon", java.lang.Double.doubleToLongBits(v)).apply()
+    val hasGym get() = !gymLat.isNaN() && !gymLon.isNaN()
+
+    /** Hora a que entraste no ginásio (0 = não estás lá). */
+    var gymEnter: Long
+        get() = p.getLong("gymEnter", 0L)
+        set(v) = p.edit().putLong("gymEnter", v).apply()
+
+    /** Últimas idas ao ginásio, "início:fim:pontos" separadas por ";". */
+    private var gymVisits: List<Triple<Long, Long, Int>>
+        get() = (p.getString("gymVisits", "") ?: "").split(';').mapNotNull {
+            val f = it.split(':'); if (f.size != 3) null
+            else Triple(f[0].toLongOrNull() ?: return@mapNotNull null, f[1].toLongOrNull() ?: return@mapNotNull null,
+                f[2].toIntOrNull() ?: return@mapNotNull null)
+        }
+        set(v) = put("gymVisits", v.takeLast(10).joinToString(";") { "${it.first}:${it.second}:${it.third}" })
+
+    fun addGymVisit(start: Long, end: Long, points: Int) { gymVisits = gymVisits + Triple(start, end, points) }
+
+    /** Pontos já dados por idas ao ginásio que se sobrepõem a este intervalo. */
+    fun gymPointsOverlapping(start: Long, end: Long): Int =
+        gymVisits.filter { it.first < end && it.second > start }.sumOf { it.third }
+
     // ---------- Sequências (motivação) ----------
 
     var workoutsDay: String?
@@ -126,7 +181,7 @@ class Prefs(ctx: Context) {
     fun recordWorkout(reps: Int): Int {
         workoutsToday = workoutsToday + 1
         totalSquats += reps
-        bankMs += earnMinutes * 60_000L
+        addPoints(earnMinutes * 10)
         return (bankMs / 60_000L).toInt()
     }
 

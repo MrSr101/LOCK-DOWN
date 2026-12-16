@@ -32,6 +32,7 @@ class BootReceiver : BroadcastReceiver() {
         Scheduler.scheduleAlarm(ctx)
         Scheduler.scheduleWatchdog(ctx)
         BlockService.start(ctx)
+        Gym.register(ctx)
         // Desligar o telemóvel não desliga o alarme: se estava a tocar, volta a tocar.
         if (p.ringing) Scheduler.scheduleRetry(ctx, 5_000L)
     }

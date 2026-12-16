@@ -17,6 +17,11 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
+import androidx.health.connect.client.PermissionController
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
@@ -27,6 +32,7 @@ class MainActivity : Activity() {
     private lateinit var prefs: Prefs
     private lateinit var content: LinearLayout
     private val pt = Locale.forLanguageTag("pt-PT")
+    private val scope = MainScope()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -49,13 +55,16 @@ class MainActivity : Activity() {
         }
         BlockService.start(this)
         Scheduler.scheduleWatchdog(this)
+        Gym.register(this)
         render()
+        refreshHealthState()
     }
 
     private fun render() {
         content.removeAllViews()
         content.addView(Ui.text(this, "LOCK Down", 30f, bold = true))
         content.addView(todayCard())
+        content.addView(earnCard())
         content.addView(permissionsCard())
         content.addView(alarmCard())
         content.addView(blockCard())
@@ -73,6 +82,7 @@ class MainActivity : Activity() {
             if (night) "de Instagram, Facebook e TikTok guardados para depois das 11:00"
             else "de Instagram, Facebook e TikTok para gastar", 15f, Ui.MUTED))
         val stats = Ui.row(this, 16)
+        stats.addView(Ui.weight(Ui.text(this, "⭐ ${prefs.pointsToday}\npontos hoje", 15f).apply { gravity = Gravity.CENTER }))
         stats.addView(Ui.weight(Ui.text(this, "💪 ${prefs.workoutsToday}\ntreinos hoje", 15f).apply { gravity = Gravity.CENTER }))
         stats.addView(Ui.weight(Ui.text(this, "🔥 ${prefs.wakeStreak}\ndias a acordar", 15f).apply { gravity = Gravity.CENTER }))
         stats.addView(Ui.weight(Ui.text(this, "🦵 ${prefs.totalSquats}\nagachamentos", 15f).apply { gravity = Gravity.CENTER }))
@@ -85,6 +95,117 @@ class MainActivity : Activity() {
             card.addView(Ui.text(this, "Já tens o máximo de 60 min guardados.", 13f, Ui.MUTED))
         }
         return card
+    }
+
+    // ---------- Ganhar minutos com treinos de fora da app ----------
+
+    private fun earnCard(): LinearLayout {
+        val card = Ui.card(this)
+        card.addView(Ui.text(this, "Ganhar minutos", 20f, bold = true))
+        card.addView(Ui.text(this, "1 kcal = 1 ponto · 10 pontos = 1 minuto. 300 kcal = 30 min.", 15f, Ui.MUTED))
+
+        // Health Connect
+        val hcRow = Ui.row(this)
+        hcRow.addView(Ui.weight(Ui.text(this, "Samsung Health / Fitbit", 16f)))
+        when {
+            !HealthSync.available(this) -> card.addView(Ui.text(this,
+                "O Health Connect não está disponível neste telemóvel.", 14f, Ui.ACCENT))
+            healthConnected -> {
+                hcRow.addView(Ui.button(this, "Atualizar", primary = false) { syncHealth(showResult = true) })
+                card.addView(hcRow)
+                card.addView(Ui.text(this, "Ligado. Os treinos com calorias contam sozinhos (a cada 15 min). " +
+                    "Treinos escritos à mão não contam.", 13f, Ui.MUTED))
+            }
+            else -> {
+                hcRow.addView(Ui.button(this, "Ligar") { requestHealth() })
+                card.addView(hcRow)
+                card.addView(Ui.text(this, "No Samsung Health: Definições › Health Connect › permite partilhar " +
+                    "exercício e calorias. Na app Fitbit/Google Health faz o mesmo.", 13f, Ui.MUTED))
+            }
+        }
+
+        // Ginásio
+        val gymRow = Ui.row(this)
+        gymRow.addView(Ui.weight(Ui.text(this, if (prefs.hasGym) "Ginásio guardado" else "Ginásio", 16f)))
+        gymRow.addView(Ui.button(this, if (prefs.hasGym) "Mudar" else "Estou lá agora", primary = !prefs.hasGym) {
+            if (!Gym.hasForeground(this)) {
+                requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION,
+                    android.Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION)
+            } else saveGym()
+        })
+        card.addView(gymRow)
+        if (prefs.hasGym && !Gym.hasBackground(this)) {
+            card.addView(Ui.button(this, "Permitir localização \"sempre\"") {
+                requestPermissions(arrayOf(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+            })
+            card.addView(Ui.text(this, "Sem isto a app não sabe quando estás no ginásio.", 13f, Ui.ACCENT))
+        } else {
+            card.addView(Ui.text(this, "Ficar 20+ min no ginásio dá 5 pontos por minuto (máx. 300 por visita). " +
+                "Se o relógio também registar o treino, conta o maior dos dois." +
+                if (prefs.gymEnter > 0) "\nEstás no ginásio agora." else "", 13f, Ui.MUTED))
+        }
+        return card
+    }
+
+    private var healthConnected = false
+
+    private fun refreshHealthState() {
+        if (!HealthSync.available(this)) return
+        scope.launch {
+            val ok = try { HealthSync.hasPermissions(this@MainActivity) } catch (_: Exception) { false }
+            if (ok && prefs.healthSince == 0L) prefs.healthSince = System.currentTimeMillis()
+            if (ok != healthConnected) { healthConnected = ok; render() }
+            if (ok) syncHealth(showResult = false)
+        }
+    }
+
+    private fun requestHealth() {
+        val contract = PermissionController.createRequestPermissionResultContract()
+        tryStart { startActivityForResult(contract.createIntent(this, HealthSync.PERMISSIONS + HealthSync.BACKGROUND), REQ_HEALTH) }
+    }
+
+    private fun syncHealth(showResult: Boolean) {
+        scope.launch {
+            val list = try { HealthSync.sync(this@MainActivity) } catch (_: Exception) { emptyList() }
+            if (showResult || list.isNotEmpty()) {
+                val pts = list.sumOf { it.points }
+                Toast.makeText(this@MainActivity,
+                    if (list.isEmpty()) "Sem treinos novos" else "+$pts pontos = +${pts / 10} min 💪",
+                    Toast.LENGTH_LONG).show()
+            }
+            if (list.isNotEmpty()) render()
+        }
+    }
+
+    private fun saveGym() {
+        Toast.makeText(this, "A procurar a tua localização…", Toast.LENGTH_SHORT).show()
+        Gym.setHere(this) { ok ->
+            Toast.makeText(this, if (ok) "Ginásio guardado ✓" else "Não consegui a localização. Liga o GPS e tenta outra vez.",
+                Toast.LENGTH_LONG).show()
+            render()
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_HEALTH) {
+            refreshHealthState()
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        when (requestCode) {
+            REQ_LOCATION -> if (Gym.hasForeground(this)) saveGym()
+            REQ_BG_LOCATION -> { Gym.register(this); render() }
+        }
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 
     // ---------- Permissões ----------
@@ -128,6 +249,12 @@ class MainActivity : Activity() {
                 "Apps que nunca entram em suspensão, adiciona o LOCK Down. Sem isto, o Android pode parar o bloqueio.",
             13f, Ui.MUTED))
         return card
+    }
+
+    companion object {
+        private const val REQ_HEALTH = 11
+        private const val REQ_LOCATION = 12
+        private const val REQ_BG_LOCATION = 13
     }
 
     private fun tryStart(fix: () -> Unit) {
