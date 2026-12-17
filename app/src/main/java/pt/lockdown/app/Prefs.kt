@@ -339,21 +339,31 @@ class Prefs(ctx: Context) {
     var contactNumber: String?
         get() = str("contactNumber")
         set(v) = put("contactNumber", v)
-    var codeHash: String?
-        get() = str("codeHash")
-        set(v) = put("codeHash", v)
-    var codeExpires: Long
-        get() = long("codeExpires")
-        set(v) = put("codeExpires", v)
+    /** Segredo do autenticador da pessoa de confiança (TOTP). Nunca é mostrado depois de configurado. */
+    var totpSecret: String?
+        get() = str("totpSecret")
+        set(v) = put("totpSecret", v)
+    /** Segredo a meio de configurar (o QR que está no ecrã). */
+    var totpPending: String?
+        get() = str("totpPending")
+        set(v) = put("totpPending", v)
+    /** Passo do último código usado (cada código só serve uma vez). */
+    var totpLastUsed: Long
+        get() = long("totpLastUsed", -1L)
+        set(v) = put("totpLastUsed", v)
+    /** Último SMS de aviso à pessoa de confiança. */
     var lastCodeSent: Long
         get() = long("lastCodeSent")
         set(v) = put("lastCodeSent", v)
-
-    /** Até quando está tudo em pausa por emergência. */
-    /** Códigos de emergência errados desde o último SMS. */
+    /** Códigos errados seguidos; ao 5.º fica bloqueado 15 min. */
     var codeTries: Int
         get() = int("codeTries", 0)
         set(v) = put("codeTries", v)
+    var codeLockUntil: Long
+        get() = long("codeLockUntil")
+        set(v) = put("codeLockUntil", v)
+
+    /** Até quando está tudo em pausa por emergência. */
     var pausedUntil: Long
         get() = long("pausedUntil")
         set(v) = put("pausedUntil", v)

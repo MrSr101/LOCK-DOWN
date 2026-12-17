@@ -1298,9 +1298,11 @@ class MainActivity : AppCompatActivity() {
         return listOf(
             Category(R.drawable.ic_lock, "Permissões",
                 if (missing == 0) "Tudo ativo ✓" else "$missing por ativar", missing > 0),
-            Category(R.drawable.ic_sos, "Emergência",
-                if (contact.isNullOrBlank()) "Sem pessoa de confiança" else "Pessoa: ${prefs.contactName ?: contact}",
-                contact.isNullOrBlank()),
+            Category(R.drawable.ic_sos, "Emergência", when {
+                contact.isNullOrBlank() -> "Sem pessoa de confiança"
+                !Emergency.ready(prefs) -> "Falta o autenticador de ${prefs.contactName ?: contact}"
+                else -> "Pessoa: ${prefs.contactName ?: contact}"
+            }, !Emergency.ready(prefs)),
             Category(R.drawable.ic_fitness_center, "Treino",
                 "Treino caseiro, Duolingo e agachamentos", false),
             Category(R.drawable.ic_task_alt, "Missões",
@@ -1428,16 +1430,26 @@ class MainActivity : AppCompatActivity() {
             1 -> {
                 page.addView(W.card(this) {
                     val has = !prefs.contactNumber.isNullOrBlank()
-                    addView(W.statusDot(context, has && Emergency.hasSmsPermission(context),
-                        if (has) "Pessoa de confiança: ${prefs.contactName ?: prefs.contactNumber}" else "Sem pessoa de confiança",
-                        help = "Numa emergência, a app envia um código por SMS a esta pessoa (tu não o vês). " +
-                            "Com o código, o alarme e o bloqueio ficam em pausa durante 1 hora.\n\n" +
-                            "Para mudar de pessoa também precisas de um código."))
-                    addView(W.button(context, if (has) "Mudar pessoa (precisa de código)" else "Escolher pessoa",
-                        outlined = has) {
+                    val ready = Emergency.ready(prefs)
+                    val who = prefs.contactName ?: prefs.contactNumber
+                    addView(W.statusDot(context, ready,
+                        when {
+                            ready -> "Pessoa de confiança: $who"
+                            has -> "Falta ligar o autenticador de $who"
+                            else -> "Sem pessoa de confiança"
+                        },
+                        help = "A tua pessoa de confiança tem os códigos de emergência no autenticador dela " +
+                            "(Google Authenticator ou outro), ligado uma vez com um QR. Tu nunca os vês.\n\n" +
+                            "Com um código, o alarme e o bloqueio ficam em pausa durante 1 hora. O botão de SMS só " +
+                            "a avisa de que precisas.\n\nPara mudar de pessoa também precisas de um código."))
+                    addView(W.button(context, when {
+                        ready -> "Mudar pessoa (precisa de código)"
+                        has -> "Ligar autenticador"
+                        else -> "Escolher pessoa"
+                    }, outlined = ready) {
                         startActivity(Intent(context, EmergencyActivity::class.java).putExtra(EmergencyActivity.EXTRA_CHANGE_CONTACT, true))
                     })
-                    if (has) addView(W.button(context, "Pedir pausa de emergência", R.drawable.ic_sos, outlined = true) {
+                    if (ready) addView(W.button(context, "Pedir pausa de emergência", R.drawable.ic_sos, outlined = true) {
                         startActivity(Intent(context, EmergencyActivity::class.java))
                     })
                 })
