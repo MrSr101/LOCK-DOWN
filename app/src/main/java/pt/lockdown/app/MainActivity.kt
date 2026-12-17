@@ -2413,7 +2413,7 @@ class MainActivity : AppCompatActivity() {
             "duas vezes.\n\nPara ligar outra app: docs/LIGACOES.md no GitHub do LOCK Down."
         private const val HELP_AUTO = "Samsung Health / Fitbit: os treinos que o relógio regista dão pontos sozinhos " +
             "(300 kcal = 300 pontos = 30 min). A app verifica de 15 em 15 min. Treinos escritos à mão não contam.\n\n" +
-            "Ginásio: guarda aqui o sítio quando lá estiveres. Depois, no Treino, ligas \"Estou no ginásio\" ao chegar.""
+            "Ginásio: guarda aqui o sítio quando lá estiveres. Depois, no Treino, ligas \"Estou no ginásio\" ao chegar."
         private const val HELP_GYM = "Liga quando chegares: confirmo pela localização que estás no ginásio e começo a contar.\n\n" +
             "Pelo menos 20 min dão 5 pontos por minuto (até 300 por visita). De 10 em 10 min confirmo que ainda lá estás; " +
             "se saíres sem desligar, acabo a contagem sozinho.\n\nSe o relógio também registar o treino, conta só o maior dos dois."
