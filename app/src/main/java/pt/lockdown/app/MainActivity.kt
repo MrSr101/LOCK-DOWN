@@ -982,7 +982,8 @@ class MainActivity : AppCompatActivity() {
         })
         val coupon = prefs.couponPct
         if (coupon > 0) page.addView(W.card(this, padV = 12) {
-            addView(Ui.text(context, "Desconto de nível: -$coupon% na próxima troca", 16f, Ui.OK, bold = true))
+            addView(Ui.text(context, "Desconto de nível: -$coupon% numa troca", 16f, Ui.OK, bold = true))
+            addView(W.body(context, "Ao trocar escolhes se o usas ou o guardas para depois.", muted = true))
         })
         page.addView(W.label(this, "Recompensas"))
         val list = prefs.rewards
@@ -1011,13 +1012,22 @@ class MainActivity : AppCompatActivity() {
         page.addView(ideasCard(list))
         val history = prefs.redeemed
         if (history.isNotEmpty()) {
-            page.addView(W.label(this, "Últimas trocas"))
-            page.addView(W.card(this) {
-                for (h in history.take(8)) {
-                    val (d, n) = h.split('|', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
-                    val date = runCatching { java.time.LocalDate.parse(d).format(DateTimeFormatter.ofPattern("d MMM", pt)) }
-                        .getOrDefault(d)
-                    addView(W.body(context, "$date · $n"))
+            val spent = history.sumOf { it.split('|').getOrNull(2)?.toIntOrNull() ?: 0 }
+            page.addView(section("loja:historico", "Histórico de trocas",
+                "${history.size} ${if (history.size == 1) "troca" else "trocas"}" + if (spent > 0) " · $spent pontos" else "") {
+                for (h in history) {
+                    val f = h.split('|')
+                    val date = runCatching { java.time.LocalDate.parse(f[0]).format(DateTimeFormatter.ofPattern("d MMM", pt)) }
+                        .getOrDefault(f[0])
+                    addView(Ui.row(context, 8).apply {
+                        setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 6))
+                        addView(Ui.column(context, 0).apply {
+                            addView(Ui.text(context, f.getOrElse(1) { "" }, 16f))
+                            addView(Ui.text(context, date + (f.getOrNull(3)?.toIntOrNull()?.takeIf { it > 0 }
+                                ?.let { " · com desconto de $it%" } ?: ""), 13f, Ui.MUTED))
+                        }, LinearLayout.LayoutParams(0, -2, 1f))
+                        f.getOrNull(2)?.toIntOrNull()?.let { addView(Ui.text(context, "−$it", 16f, Ui.ACCENT, bold = true)) }
+                    })
                 }
             })
         }
@@ -1051,7 +1061,7 @@ class MainActivity : AppCompatActivity() {
         ideasBusy = true
         toast("A pensar em ideias…")
         val have = prefs.rewards.map { "${it.name} (${it.cost})" }
-        val bought = prefs.redeemed.take(10).map { it.substringAfter('|') }
+        val bought = prefs.redeemed.take(10).map { it.split('|').getOrElse(1) { "" } }
         val shown = (prefs.aiIdeas.ifEmpty { Reward.IDEAS }).map { it.first }
         scope.launch {
             val r = withContext(Dispatchers.IO) { Gemini.call(this@MainActivity, Ideas.request(have, bought, shown)) }
@@ -1063,17 +1073,30 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buyReward(r: Reward) {
-        val price = Gamify.price(prefs, r)
-        TDialog(this)
-            .setTitle("Trocar $price pontos?")
-            .setMessage(r.name + if (r.pkg != null) "\n\n${r.minutes} min em ${appName(r.pkg)}, sem gastar o saldo normal." else "")
-            .setPositiveButton("Trocar") { _, _ ->
-                if (Gamify.buy(this, r)) toast("🎉 Aproveita: ${r.name}")
-                else toast("Faltam ${price - prefs.pointsBalance} pontos.")
-                render()
-            }
-            .setNegativeButton("Cancelar", null)
-            .show()
+        val coupon = prefs.couponPct
+        val withCoupon = Gamify.price(prefs, r)
+        fun buy(use: Boolean) {
+            val price = if (use) withCoupon else r.cost
+            if (Gamify.buy(this, r, use)) toast("🎉 Aproveita: ${r.name}" + if (!use && coupon > 0) " (desconto guardado)" else "")
+            else toast("Faltam ${price - prefs.pointsBalance} pontos.")
+            render()
+        }
+        val extra = if (r.pkg != null) "\n\n${r.minutes} min em ${appName(r.pkg)}, sem gastar o saldo normal." else ""
+        val d = TDialog(this)
+        if (coupon > 0 && withCoupon < r.cost) {
+            // Escolhe: usar o desconto de nível agora ou guardá-lo para uma troca maior.
+            d.setTitle(r.name)
+                .setMessage("Tens um desconto de $coupon% (só dá para uma troca).$extra")
+                .setPositiveButton("Usar: $withCoupon pontos") { _, _ -> buy(true) }
+                .setNeutralButton("Guardar: ${r.cost} pontos") { _, _ -> buy(false) }
+                .setNegativeButton("Cancelar", null)
+        } else {
+            d.setTitle("Trocar ${r.cost} pontos?")
+                .setMessage(r.name + extra)
+                .setPositiveButton("Trocar") { _, _ -> buy(true) }
+                .setNegativeButton("Cancelar", null)
+        }
+        d.show()
     }
 
     private fun editReward(existing: Reward?) {
@@ -1163,18 +1186,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun celebrateMedals() {
-        val have = prefs.medals.keys
-        val seen = prefs.medalsSeen
-        if (seen == null) { prefs.medalsSeen = have; return } // as que já tinhas não fazem festa
-        val m = Medals.ALL.firstOrNull { it.id in have && it.id !in seen } ?: return
-        prefs.medalsSeen = seen + m.id
-        val medal = MedalView(this, m.emoji, Medals.tier(m.id), true)
+        val have = prefs.medalTiers ?: return
+        val seen = prefs.medalTiersSeen
+        if (seen == null) { prefs.medalTiersSeen = have.mapValues { it.value.first }; return } // as que já tinhas não fazem festa
+        val (m, tier) = Medals.ALL.firstNotNullOfOrNull { m ->
+            have[m.id]?.first?.takeIf { it > (seen[m.id] ?: -1) }?.let { m to it }
+        } ?: return
+        prefs.medalTiersSeen = seen + (m.id to tier)
+        val medal = MedalView(this, m.emoji, tier, true)
         val col = Ui.column(this, 12).apply {
             gravity = Gravity.CENTER_HORIZONTAL
             setPadding(0, Ui.dp(context, 24), 0, 0)
             addView(medal, LinearLayout.LayoutParams(Ui.dp(context, 140), Ui.dp(context, 168)))
             addView(Ui.text(context, m.name, 24f, bold = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
-            addView(Ui.text(context, m.how, 15f, Ui.MUTED).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+            addView(Ui.text(context, Medals.TIERS[tier], 18f, MedalView.tierColor(tier), bold = true).apply { gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(-1, -2))
+            addView(Ui.text(context, m.how(m.goals[tier]), 15f, Ui.MUTED).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
         }
         medal.scaleX = 0.2f; medal.scaleY = 0.2f; medal.rotation = -25f
         medal.animate().scaleX(1f).scaleY(1f).rotation(0f).setStartDelay(150).setDuration(700)
@@ -1247,26 +1274,42 @@ class MainActivity : AppCompatActivity() {
         page.addView(challengesCard())
         page.addView(levelCard())
 
-        val have = prefs.medals
+        val have = prefs.medalTiers ?: emptyMap()
+        val stats = Gamify.stats(this)
         page.addView(W.card(this) {
-            addView(W.title(context, "🏅 Medalhas (${have.size} de ${Medals.ALL.size})"))
+            val grades = have.values.sumOf { it.first + 1 }
+            addView(W.title(context, "🏅 Medalhas", "Cada medalha tem 12 graus: " + Medals.TIERS.joinToString(", ") +
+                ". Toca numa medalha para ver o que falta para o grau seguinte."))
+            addView(W.body(context, "$grades de ${Medals.ALL.size * Medals.TIERS.size} graus", muted = true))
             val grid = android.widget.GridLayout(context).apply { columnCount = 3 }
             for (m in Medals.ALL) {
-                val won = m.id in have
+                val tier = have[m.id]?.first ?: -1
+                val won = tier >= 0
                 grid.addView(Ui.column(context, 2).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10))
-                    addView(MedalView(context, m.emoji, Medals.tier(m.id), won),
+                    addView(MedalView(context, m.emoji, tier.coerceAtLeast(0), won),
                         LinearLayout.LayoutParams(Ui.dp(context, 64), Ui.dp(context, 76)).apply { gravity = Gravity.CENTER_HORIZONTAL })
                     addView(Ui.text(context, m.name, 12f, if (won) Ui.TEXT else Ui.MUTED).apply { gravity = Gravity.CENTER },
                         LinearLayout.LayoutParams(-1, -2))
+                    if (won) addView(Ui.text(context, Medals.TIERS[tier], 11f, MedalView.tierColor(tier), bold = true)
+                        .apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
                     setOnClickListener {
+                        val next = Medals.progress(m, stats)
+                        val msg = buildString {
+                            if (won) append("Grau: ${Medals.TIERS[tier]}. ${m.how(m.goals[tier])}")
+                            have[m.id]?.second?.let { d ->
+                                append(" (" + runCatching { java.time.LocalDate.parse(d)
+                                    .format(DateTimeFormatter.ofPattern("d 'de' MMMM", pt)) }.getOrDefault(d) + ")")
+                            }
+                            if (next != null) {
+                                if (won) append("\n\n")
+                                append("Próximo grau, ${Medals.TIERS[tier + 1]}: ${m.how(next.second)}\nTens ${next.first} de ${next.second}.")
+                            } else append("\n\nChegaste ao grau máximo!")
+                        }
                         TDialog(this@MainActivity)
                             .setTitle("${m.emoji} ${m.name}")
-                            .setMessage(m.how + (have[m.id]?.let { d ->
-                                "\n\nGanha a " + runCatching { java.time.LocalDate.parse(d)
-                                    .format(DateTimeFormatter.ofPattern("d 'de' MMMM", pt)) }.getOrDefault(d)
-                            } ?: "\n\nAinda por ganhar."))
+                            .setMessage(msg)
                             .setPositiveButton("OK", null).show()
                     }
                 }, android.widget.GridLayout.LayoutParams(android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED),
@@ -1452,7 +1495,7 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { startActivity(DoActivity.intent(context, o.mission.name, o.key, today)) }
             }, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
         })
-        if (o.mission.steps.isNotEmpty()) addView(Ui.text(context, o.mission.steps.joinToString(" → "), 14f, Ui.MUTED))
+        if (o.steps.isNotEmpty()) addView(Ui.text(context, o.steps.joinToString(" → "), 14f, Ui.MUTED))
     }.apply { setOnClickListener { editTodo(o.mission) } }
 
     /** Criar ou mudar uma tarefa com prazo: nome, prazo (hoje, amanhã, semana, mês ou um dia), hora do aviso e passos. */
@@ -1558,7 +1601,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun missionCheckRow(o: Occ, day: java.time.LocalDate, later: Int = 0): View = Ui.column(this, 2).apply {
         val done = prefs.isDone(o, day)
-        val steps = o.mission.steps
+        val steps = o.mission.stepsFor(o.minute, day)
         val stepsKey = "passos:${o.key}@$day"
         val stepsBox = Ui.column(context, 2)
         val arrow = ImageView(context).apply {
@@ -1633,7 +1676,7 @@ class MainActivity : AppCompatActivity() {
         setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8))
         addView(Ui.text(context, m.name, 17f, bold = true))
         addView(Ui.text(context, m.times.sortedBy { it.minute }.joinToString("  ·  ") { "%02d:%02d".format(it.hour, it.min) } +
-            if (m.steps.isNotEmpty()) "  ·  ${m.steps.size} passos" else "", 14f, Ui.MUTED))
+            if (m.allSteps.isNotEmpty()) "  ·  ${m.allSteps.size} passos" else "", 14f, Ui.MUTED))
         setOnClickListener { editMission(m) }
     }
 
@@ -1648,17 +1691,10 @@ class MainActivity : AppCompatActivity() {
         }
         til.addView(name)
         view.addView(til, LinearLayout.LayoutParams(-1, -2))
-        val stepsBox = TextInputLayout(this).apply { hint = "Passos pequenos (um por linha)" }
-        val steps = TextInputEditText(stepsBox.context).apply {
-            setText(existing?.steps.orEmpty().joinToString("\n"))
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-            minLines = 2
-        }
-        stepsBox.addView(steps)
-        view.addView(stepsBox, LinearLayout.LayoutParams(-1, -2))
-        view.addView(Ui.text(this, "Cada passo feito dá +${Tasks.STEP_POINTS} pontos e a missão +${Tasks.MISSION_POINTS} " +
-            "(às vezes a dobrar 🎁).", 13f, Ui.MUTED))
-        view.addView(Ui.text(this, "Cada hora tem os seus dias. Sem dias escolhidos, é só para hoje.", 13f, Ui.MUTED))
+        // Passos de cada hora (pedido do David: não faz a mesma coisa duas vezes por dia).
+        val timeSteps = times.map { it.steps.ifEmpty { existing?.steps.orEmpty() }.joinToString("\n") }.toMutableList()
+        view.addView(Ui.text(this, "Cada hora tem os seus dias e os seus passos. Sem dias escolhidos, é só para hoje. " +
+            "Cada passo feito dá +${Tasks.STEP_POINTS} pontos e a missão +${Tasks.MISSION_POINTS}.", 13f, Ui.MUTED))
         val list = Ui.column(this, 12)
         view.addView(list, LinearLayout.LayoutParams(-1, -2))
 
@@ -1685,7 +1721,7 @@ class MainActivity : AppCompatActivity() {
                             setColorFilter(Ui.MUTED)
                             contentDescription = "Tirar esta hora"
                             val p = Ui.dp(context, 8); setPadding(p, p, p, p)
-                            setOnClickListener { times.removeAt(i); fill() }
+                            setOnClickListener { times.removeAt(i); timeSteps.removeAt(i); fill() }
                         }, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
                     })
                     addView(ChipGroup(context).apply {
@@ -1698,12 +1734,25 @@ class MainActivity : AppCompatActivity() {
                             }
                         })
                     })
+                    val box = TextInputLayout(context).apply { hint = "Passos a esta hora (um por linha)" }
+                    box.addView(TextInputEditText(box.context).apply {
+                        setText(timeSteps[i])
+                        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or
+                            InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                        minLines = 2
+                        addTextChangedListener(object : TextWatcher {
+                            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                            override fun afterTextChanged(s: Editable?) { if (i < timeSteps.size) timeSteps[i] = s?.toString().orEmpty() }
+                        })
+                    })
+                    addView(box, LinearLayout.LayoutParams(-1, -2))
                 }, LinearLayout.LayoutParams(-1, -2))
             }
         }
         fill()
         view.addView(W.button(this, "Adicionar outra hora", R.drawable.ic_add, outlined = true) {
-            times.add(MTime((1..7).toSet(), (times.lastOrNull()?.minute ?: 17 * 60) + 60)); fill()
+            times.add(MTime((1..7).toSet(), (times.lastOrNull()?.minute ?: 17 * 60) + 60)); timeSteps.add(""); fill()
         })
 
         val b = TDialog(this)
@@ -1712,10 +1761,14 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("Guardar") { _, _ ->
                 val n = name.text?.toString()?.trim().orEmpty()
                 if (n.isEmpty()) { toast("Escreve o nome da missão."); return@setPositiveButton }
-                val clean = times.map { it.copy(minute = it.minute.coerceIn(0, 24 * 60 - 1)) }.distinct()
+                val lists = timeSteps.map { s -> s.lines().map { it.trim() }.filter { it.isNotEmpty() }.take(12) }
+                // Todas iguais: ficam como passos da missão. Diferentes: cada hora guarda os seus.
+                val same = lists.distinct().size <= 1
+                val clean = times.mapIndexed { i, it ->
+                    it.copy(minute = it.minute.coerceIn(0, 24 * 60 - 1), steps = if (same) emptyList() else lists.getOrElse(i) { emptyList() })
+                }.distinct()
                 val once = if (clean.any { it.days.isEmpty() }) java.time.LocalDate.now().toString() else ""
-                val stepList = steps.text?.toString().orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(12)
-                prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, clean, once, stepList))
+                prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, clean, once, if (same) lists.firstOrNull().orEmpty() else emptyList()))
                 Reminders.scheduleNext(this); render()
             }
             .setNegativeButton("Cancelar", null)
@@ -2773,7 +2826,7 @@ class MainActivity : AppCompatActivity() {
             "Crias as tuas recompensas: uma coisa tua (ex.: um episódio, uma noite de jogos) ou tempo numa app " +
             "(ex.: 30 min num jogo do telemóvel). Gastar pontos não te faz descer de nível."
         private const val HELP_LEVEL = "Sobes de nível com todos os pontos que ganhas (treinos, ginásio, foco, missões). " +
-            "Gastar na loja não te faz descer. Cada nível pede um pouco mais do que o anterior."
+            "Gastar na loja não te faz descer. Cada nível pede bastante mais do que o anterior: o nível 10 leva meses."
         private const val HELP_MOOD = "Depois de desligares o alarme, escolhes como acordaste (humor e energia). " +
             "Com o sono da Fitbit e os teus hábitos (treino, Duolingo, telemóvel longe da cama, missões), " +
             "a app mostra o que te faz acordar com mais energia no dia seguinte."

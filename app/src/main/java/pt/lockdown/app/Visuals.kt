@@ -96,18 +96,38 @@ class BarChart(ctx: Context) : View(ctx) {
  * Medalha desenhada: aro metálico (bronze, prata ou ouro), disco com brilho, fitas em baixo e o símbolo
  * ao meio. As que faltam ficam cinzentas com um cadeado.
  */
-class MedalView(ctx: Context, private val emoji: String, private val tier: Medals.Tier, private val won: Boolean) : View(ctx) {
+class MedalView(ctx: Context, private val emoji: String, private val tier: Int, private val won: Boolean) : View(ctx) {
     private val d = ctx.resources.displayMetrics.density
     private val p = Paint(Paint.ANTI_ALIAS_FLAG)
     private val text = Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     private val ribbon = Path()
 
-    private val metal: IntArray = when {
-        !won -> intArrayOf(0xFF4A3A40.toInt(), 0xFF6E5C63.toInt(), 0xFF3A2C31.toInt(), 0xFF6E5C63.toInt(), 0xFF4A3A40.toInt())
-        tier == Medals.Tier.GOLD -> intArrayOf(0xFFB8860B.toInt(), 0xFFFFE27A.toInt(), 0xFFC9952B.toInt(), 0xFFFFF2B0.toInt(), 0xFFB8860B.toInt())
-        tier == Medals.Tier.SILVER -> intArrayOf(0xFF8E9AA6.toInt(), 0xFFF2F5F8.toInt(), 0xFFA7B1BB.toInt(), 0xFFFFFFFF.toInt(), 0xFF8E9AA6.toInt())
-        else -> intArrayOf(0xFF8C4A22.toInt(), 0xFFE0A070.toInt(), 0xFF9C5A2E.toInt(), 0xFFF0B888.toInt(), 0xFF8C4A22.toInt())
+    companion object {
+        private fun c(vararg v: Long) = v.map { it.toInt() }.toIntArray()
+
+        /** Aro de cada grau (Plástico … Godlike): escuro, claro, médio, brilho, escuro. */
+        private val METALS = listOf(
+            c(0xFF4E8FB0, 0xFFBDE6F7, 0xFF7FB8D4, 0xFFE8F8FF, 0xFF4E8FB0), // plástico
+            c(0xFF5C3A1E, 0xFFB98552, 0xFF7A4E2A, 0xFFD9A877, 0xFF5C3A1E), // madeira
+            c(0xFF8C4A22, 0xFFE0A070, 0xFF9C5A2E, 0xFFF0B888, 0xFF8C4A22), // bronze
+            c(0xFF8E9AA6, 0xFFF2F5F8, 0xFFA7B1BB, 0xFFFFFFFF, 0xFF8E9AA6), // prata
+            c(0xFFB8860B, 0xFFFFE27A, 0xFFC9952B, 0xFFFFF2B0, 0xFFB8860B), // ouro
+            c(0xFF7D97A6, 0xFFE9F4FA, 0xFFAFC6D3, 0xFFFFFFFF, 0xFF7D97A6), // platina
+            c(0xFF0B6B43, 0xFF5FE0A0, 0xFF16915C, 0xFFB8FFD9, 0xFF0B6B43), // esmeralda
+            c(0xFF7A0A1E, 0xFFFF4D7A, 0xFFB0103A, 0xFFFFB3C6, 0xFF7A0A1E), // rubi
+            c(0xFF3FA9D1, 0xFFE8FDFF, 0xFF8AD8F2, 0xFFFFFFFF, 0xFF3FA9D1), // diamante
+            c(0xFF4B1F7A, 0xFFC08BFF, 0xFF6E35B0, 0xFFE6D0FF, 0xFF4B1F7A), // master
+            c(0xFF2A0606, 0xFFE8C14A, 0xFF8E1010, 0xFFFFE9A6, 0xFF2A0606), // grandmaster
+            c(0xFFFF4D4D, 0xFFFFD84D, 0xFF4DFF88, 0xFF4DC3FF, 0xFFC04DFF), // godlike (arco-íris)
+        )
+
+        /** Cor do texto do grau. */
+        fun tierColor(tier: Int): Int = METALS[tier.coerceIn(0, METALS.size - 1)][1]
     }
+
+    private val metal: IntArray = if (!won)
+        intArrayOf(0xFF4A3A40.toInt(), 0xFF6E5C63.toInt(), 0xFF3A2C31.toInt(), 0xFF6E5C63.toInt(), 0xFF4A3A40.toInt())
+    else METALS[tier.coerceIn(0, METALS.size - 1)].let { if (tier >= METALS.size - 1) it + it[0] else it }
     private val ribbonColors = if (won) intArrayOf(Ui.ACCENT, 0xFFB3262B.toInt()) else intArrayOf(0xFF3A2C31.toInt(), 0xFF2E2328.toInt())
 
     override fun onDraw(c: Canvas) {

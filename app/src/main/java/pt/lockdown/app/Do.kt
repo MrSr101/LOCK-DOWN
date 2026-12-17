@@ -358,8 +358,9 @@ class DoActivity : Activity() {
             timeText = t
             addView(t, LinearLayout.LayoutParams(-1, -2))
             // Passos da missão, para ires marcando.
-            if (occ != null && occ.mission.steps.isNotEmpty()) addView(Ui.card(context).apply {
-                occ.mission.steps.forEachIndexed { i, s ->
+            val occSteps = occ?.mission?.stepsFor(occ.minute, day).orEmpty()
+            if (occSteps.isNotEmpty()) addView(Ui.card(context).apply {
+                occSteps.forEachIndexed { i, s ->
                     addView(com.google.android.material.checkbox.MaterialCheckBox(context).apply {
                         text = s; textSize = 17f; isChecked = prefs.isStepDone(key, i, day)
                         setOnCheckedChangeListener { _, v ->

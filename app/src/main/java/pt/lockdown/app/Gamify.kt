@@ -46,6 +46,8 @@ object Gamify {
         val p = Prefs(ctx)
         val lv = Levels.of(p.totalPoints).level
         val now = System.currentTimeMillis()
+        // Níveis mais difíceis (17 dez): o nível baixa; conta a partir do nível novo, sem festa nem desconto.
+        if (!p.levels2) { p.levels2 = true; if (p.levelReached >= 0) { p.levelReached = lv; p.levelCelebrated = lv; p.setLevelAt(lv, now) } }
         val reached = p.levelReached
         if (reached < 0) {
             // Primeira vez: o nível atual conta a partir de agora, sem desconto retroativo.
@@ -74,12 +76,20 @@ object Gamify {
     fun checkMedals(ctx: Context) {
         checkLevel(ctx)
         val p = Prefs(ctx)
-        val have = p.medals
-        val won = Medals.newlyWon(stats(ctx), have.keys)
-        if (won.isEmpty()) return
+        val s = stats(ctx)
         val today = LocalDate.now().toString()
-        p.medals = have + won.associate { it.id to today }
-        for (m in won) Notify.points(ctx, "🏅 Nova medalha: ${m.emoji} ${m.name}", m.how)
+        val have = p.medalTiers
+        if (have == null) {
+            // Primeira vez com graus: as que já tens ficam ganhas, sem avisos.
+            val now = Medals.ALL.mapNotNull { m -> m.tier(s).takeIf { it >= 0 }?.let { m.id to (it to today) } }.toMap()
+            p.medalTiers = now
+            p.medalTiersSeen = now.mapValues { it.value.first }
+            return
+        }
+        val ups = Medals.upgrades(s, have.mapValues { it.value.first })
+        if (ups.isEmpty()) return
+        p.medalTiers = have + ups.associate { (m, tier) -> m.id to (tier to today) }
+        for ((m, tier) in ups) Notify.points(ctx, "🏅 ${m.emoji} ${m.name}: ${Medals.TIERS[tier]}!", m.how(m.goals[tier]))
     }
 
     /** "Data e hora automáticas" e "fuso horário automático" ligados? (com a hora à mão dava para fazer batota) */
@@ -156,15 +166,21 @@ object Gamify {
     /** Preço de [r] agora (com o desconto de nível, se houver). */
     fun price(p: Prefs, r: Reward) = LevelDiscount.price(r.cost, p.couponPct)
 
-    fun buy(ctx: Context, r: Reward): Boolean {
+    /**
+     * Troca [r]. Com [useCoupon] = false paga o preço normal e o desconto de nível fica guardado
+     * para outra troca (pedido do David, 17 dez). Fica no histórico: dia|nome|preço|desconto usado.
+     */
+    fun buy(ctx: Context, r: Reward, useCoupon: Boolean = true): Boolean {
         val p = Prefs(ctx)
-        if (!p.spendPoints(price(p, r))) return false
-        p.couponPct = 0 // o desconto é para uma troca
+        val pct = if (useCoupon) p.couponPct else 0
+        val price = LevelDiscount.price(r.cost, pct)
+        if (!p.spendPoints(price)) return false
+        if (pct > 0) p.couponPct = 0 // o desconto é para uma troca
         if (r.pkg != null && r.minutes > 0) {
             p.addPass(r.pkg, r.minutes * 60_000L)
             if (r.pkg !in p.blockedApps) p.setBlocked(r.pkg, true) // fora da loja, a app fica bloqueada
         }
-        p.redeemed = listOf("${LocalDate.now()}|${r.name}") + p.redeemed
+        p.redeemed = listOf("${LocalDate.now()}|${r.name.replace("|", " ")}|$price|$pct") + p.redeemed
         return true
     }
 }

@@ -29,7 +29,7 @@ data class AlarmDef(
 }
 
 /** Uma hora de uma missão: minuto do dia e dias da semana (1 = segunda … 7 = domingo; vazio = só no dia da missão). */
-data class MTime(val days: Set<Int>, val minute: Int) {
+data class MTime(val days: Set<Int>, val minute: Int, val steps: List<String> = emptyList()) {
     val hour get() = minute / 60
     val min get() = minute % 60
 }
@@ -66,8 +66,21 @@ data class Mission(
     val due: LocalDate? get() = Deadline.decode(once)
     val isTodo get() = once.startsWith(Deadline.PREFIX)
 
+    /**
+     * Passos para a hora [minute] no dia [d]: cada horário pode ter os seus (pedido do David, 17 dez:
+     * "não faço a mesma coisa 2x por dia"). Sem passos próprios, usa os da missão.
+     */
+    fun stepsFor(minute: Int, d: LocalDate = LocalDate.now()): List<String> {
+        val at = times.filter { it.minute == minute && it.steps.isNotEmpty() }
+        return (at.firstOrNull { d.dayOfWeek.value in it.days } ?: at.firstOrNull())?.steps ?: steps
+    }
+
+    /** Todos os passos (da missão e de cada hora), sem repetidos. */
+    val allSteps get() = (steps + times.flatMap { it.steps }).distinct()
+
     fun encode() = listOf(id, clean(name),
-        times.joinToString("/") { t -> t.days.sorted().joinToString(",") + "@" + t.minute }, once,
+        times.joinToString("/") { t -> t.days.sorted().joinToString(",") + "@" + t.minute +
+            if (t.steps.isEmpty()) "" else "@" + t.steps.map { stepClean(it) }.filter { it.isNotEmpty() }.joinToString("^") }, once,
         steps.map { clean(it).replace("~", " ").trim() }.filter { it.isNotEmpty() }.joinToString("~")).joinToString("|")
 
     companion object {
@@ -82,13 +95,15 @@ data class Mission(
                 f.size == 4 || f.size == 5 -> Mission(f[0].toIntOrNull() ?: return null, f[1],
                     f[2].split('/').mapNotNull { t ->
                         val g = t.split('@')
-                        if (g.size != 2) null else MTime(days(g[0]), g[1].toIntOrNull() ?: return@mapNotNull null)
+                        if (g.size != 2 && g.size != 3) null else MTime(days(g[0]), g[1].toIntOrNull() ?: return@mapNotNull null,
+                            g.getOrNull(2)?.split('^')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList())
                     }, f[3], f.getOrNull(4)?.split('~')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList())
                 else -> null
             }
         }
 
         private fun clean(s: String) = s.replace("|", " ").replace(";", " ").replace("/", " ")
+        private fun stepClean(s: String) = clean(s).replace("~", " ").replace("@", " ").replace("^", " ").trim()
 
         private val WEEKDAYS = setOf(1, 2, 3, 4, 5)
         private val ALL = (1..7).toSet()
@@ -108,6 +123,8 @@ data class Mission(
 /** Uma vez concreta de uma missão num dia (a mesma missão pode aparecer a várias horas). */
 data class Occ(val mission: Mission, val minute: Int) {
     val key get() = "${mission.id}:$minute"
+    /** Os passos desta vez (cada horário pode ter os seus). */
+    val steps get() = mission.stepsFor(minute)
     val time get() = "%02d:%02d".format(minute / 60, minute % 60)
 }
 
@@ -758,7 +775,7 @@ class Prefs(ctx: Context) {
     /** Últimas trocas na loja ("aaaa-mm-dd|nome"), mais recente primeiro. */
     var redeemed: List<String>
         get() = (str("redeemed") ?: "").split(';').filter { it.isNotBlank() }
-        set(v) = put("redeemed", v.take(20).joinToString(";") { it.replace(";", " ") })
+        set(v) = put("redeemed", v.take(200).joinToString(";") { it.replace(";", " ") })
 
     // ---------- Modo foco ----------
 
@@ -829,6 +846,27 @@ class Prefs(ctx: Context) {
     var medalsSeen: Set<String>?
         get() = if (p.contains("medalsSeen")) p.getStringSet("medalsSeen", emptySet()) else null
         set(v) = p.edit().putStringSet("medalsSeen", v ?: emptySet()).apply()
+
+    /** Medalhas com graus: id → (grau 0–11, dia em que lá chegou). null = ainda no sistema antigo. */
+    var medalTiers: Map<String, Pair<Int, String>>?
+        get() = str("medalhas2")?.split(',')?.mapNotNull {
+            val f = it.split('='); val tier = f.getOrNull(1)?.toIntOrNull()
+            if (f.size == 3 && tier != null) f[0] to (tier to f[2]) else null
+        }?.toMap()
+        set(v) = put("medalhas2", v?.entries?.joinToString(",") { "${it.key}=${it.value.first}=${it.value.second}" })
+
+    /** Graus já festejados no ecrã (id → grau). */
+    var medalTiersSeen: Map<String, Int>?
+        get() = str("medalhas2Vistas")?.split(',')?.mapNotNull {
+            val f = it.split('='); val tier = f.getOrNull(1)?.toIntOrNull()
+            if (f.size == 2 && tier != null) f[0] to tier else null
+        }?.toMap()
+        set(v) = put("medalhas2Vistas", v?.entries?.joinToString(",") { "${it.key}=${it.value}" })
+
+    /** Já mudou para os níveis mais difíceis (17 dez)? */
+    var levels2: Boolean
+        get() = bool("niveis2", false)
+        set(v) = put("niveis2", v)
 
     var medals: Map<String, String>
         get() = (str("medals") ?: "").split(',').mapNotNull {

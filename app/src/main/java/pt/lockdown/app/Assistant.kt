@@ -183,7 +183,7 @@ $GUIDE
                         .put("hora_manual", !Gamify.autoClock(act))
                         .put("missoes_hoje", JSONArray(p.occurrencesOn(today).map { o ->
                             JSONObject().put("nome", o.mission.name).put("hora", o.time).put("feita", p.isDone(o, today))
-                                .put("passos", JSONArray(o.mission.steps))
+                                .put("passos", JSONArray(o.mission.stepsFor(o.minute, today)))
                         }))
                         .put("tarefas_com_prazo", JSONArray(p.missions.filter { it.isTodo }.map { m ->
                             JSONObject().put("nome", m.name).put("prazo", m.due.toString())
@@ -198,9 +198,13 @@ $GUIDE
                     if (n.isEmpty() || times.isEmpty()) return out.put("erro", "falta o nome ou a hora")
                     val days = ints(args.optJSONArray("dias"))
                     val existing = p.missions.firstOrNull { it.name.equals(n, ignoreCase = true) }
-                    val steps = strs(args.optJSONArray("passos")).take(12).ifEmpty { existing?.steps ?: emptyList() }
+                    val given = strs(args.optJSONArray("passos")).take(12)
+                    val steps = given.ifEmpty { existing?.steps ?: emptyList() }
                     val once = if (days.isEmpty()) LocalDate.now().toString() else ""
-                    p.saveMission(Mission(existing?.id ?: p.newMissionId(), n, times.map { MTime(days, it) }, once, steps))
+                    // Sem passos novos, cada hora guarda os passos que já tinha.
+                    val mt = times.map { m -> MTime(days, m, if (given.isNotEmpty()) emptyList()
+                        else existing?.times?.firstOrNull { it.minute == m }?.steps.orEmpty()) }
+                    p.saveMission(Mission(existing?.id ?: p.newMissionId(), n, mt, once, steps))
                     Reminders.scheduleNext(act)
                     out.put("ok", true).put("mudada", existing != null)
                 }

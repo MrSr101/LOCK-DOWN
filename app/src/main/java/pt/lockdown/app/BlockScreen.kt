@@ -128,7 +128,7 @@ object BlockScreen {
             BlockRules.Verdict.MISSION -> {
                 val o = BlockService.overdueNow(p)
                 val today = java.time.LocalDate.now()
-                val next = o?.mission?.steps?.withIndex()?.firstOrNull { !p.isStepDone(o.key, it.index, today) }?.value
+                val next = o?.steps?.withIndex()?.firstOrNull { !p.isStepDone(o.key, it.index, today) }?.value
                 Content("Missão por fazer", o?.mission?.name ?: "Missão por fazer",
                     if (o != null) "Era às ${o.time}. O telemóvel fica assim até a fazeres." else "Já está feita.",
                     listOfNotNull(next?.let { "Próximo passo" to it },

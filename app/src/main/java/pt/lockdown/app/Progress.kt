@@ -5,10 +5,18 @@ import kotlin.math.roundToInt
 
 /** Níveis: sobes com os pontos que ganhas (gastar na loja não te faz descer). */
 object Levels {
-    val NAMES = listOf("Iniciante", "Desperto", "Focado", "Disciplinado", "Imparável", "Máquina", "Lenda", "Mito")
+    val NAMES = listOf("Iniciante", "Desperto", "Focado", "Disciplinado", "Imparável", "Máquina", "Lenda", "Mito",
+        "Titã", "Imortal")
 
-    /** Pontos para passar do nível [level] ao seguinte. */
-    fun need(level: Int) = 500 + 250 * (level - 1)
+    /**
+     * Pontos para passar do nível [level] ao seguinte: 3000 × nível^1,5 (arredondado a 500).
+     * Pedido do David (17 dez): no 1.º dia já ia no nível 3. Agora: nível 2 = 3000, nível 5 ≈ 51 mil,
+     * nível 10 ≈ 333 mil pontos no total (meses de trabalho).
+     */
+    fun need(level: Int): Int {
+        val l = level.coerceAtLeast(1).toDouble()
+        return ((3000 * Math.pow(l, 1.5) / 500).roundToInt() * 500).coerceAtLeast(3000)
+    }
 
     data class Info(val level: Int, val name: String, val into: Int, val needed: Int) {
         val left get() = needed - into
@@ -93,42 +101,69 @@ data class Stats(
     val level get() = Levels.of(totalPoints).level
 }
 
-data class Medal(val id: String, val emoji: String, val name: String, val how: String, val test: (Stats) -> Boolean)
+/**
+ * Uma medalha com 12 graus (pedido do David, 17 dez): de Plástico a Godlike.
+ * [goals]: o valor a atingir em cada grau. [how]: frase para um objetivo.
+ */
+class Medal(
+    val id: String, val emoji: String, val name: String, val goals: List<Int>,
+    val how: (Int) -> String, val value: (Stats) -> Int,
+) {
+    /** Grau atual: -1 = nenhum, 0 = Plástico … 11 = Godlike. */
+    fun tier(s: Stats): Int = goals.indexOfLast { value(s) >= it }
+}
 
 object Medals {
+    val TIERS = listOf("Plástico", "Madeira", "Bronze", "Prata", "Ouro", "Platina", "Esmeralda", "Rubi", "Diamante",
+        "Master", "Grandmaster", "Godlike")
+    val MAX = TIERS.size - 1
+
+    private val STREAK = listOf(1, 3, 7, 14, 30, 60, 90, 120, 180, 240, 300, 365)
+
+    private fun n(v: Int) = String.format(java.util.Locale.forLanguageTag("pt-PT"), "%,d", v)
+
     val ALL = listOf(
-        Medal("treino1", "💪", "Primeiro treino", "Faz o teu primeiro treino.") { it.workouts >= 1 },
-        Medal("fogo7", "🔥", "Semana a arder", "7 dias seguidos a treinar.") { it.bestWorkout >= 7 },
-        Medal("fogo30", "🌋", "Mês de fogo", "30 dias seguidos a treinar.") { it.bestWorkout >= 30 },
-        Medal("acordar3", "☀️", "Madrugador", "3 dias seguidos a acordar à primeira.") { it.bestWake >= 3 },
-        Medal("acordar7", "🏆", "Semana sem adiar", "7 dias seguidos a acordar à primeira.") { it.bestWake >= 7 },
-        Medal("acordar30", "🌅", "Mês desperto", "30 dias seguidos a acordar à primeira.") { it.bestWake >= 30 },
-        Medal("noite7", "🌙", "Sono a sério", "7 noites seguidas com o telemóvel a carregar longe da cama.") { it.bestNight >= 7 },
-        Medal("missoes1", "✅", "Dia completo", "Faz todas as missões de um dia.") { it.bonusDays >= 1 },
-        Medal("missoes7", "📋", "Semana de missões", "7 dias com todas as missões feitas.") { it.bonusDays >= 7 },
-        Medal("foco1", "🎯", "Primeiro foco", "Acaba uma sessão de foco.") { it.focusSessions >= 1 },
-        Medal("foco600", "🧠", "Mestre do foco", "10 horas de foco no total.") { it.focusMinutes >= 600 },
-        Medal("duo7", "🦉", "Coruja aplicada", "Duolingo feito em 7 dias.") { it.duoDays >= 7 },
-        Medal("agach1000", "🦵", "Pernas de aço", "1000 agachamentos no total.") { it.squats >= 1000 },
-        Medal("resistir10", "🛡️", "Resistente", "Desiste 10 vezes de abrir uma app na pausa consciente.") { it.resisted >= 10 },
-        Medal("pts1000", "⭐", "1000 pontos", "Ganha 1000 pontos no total.") { it.totalPoints >= 1000 },
-        Medal("pts10000", "🌟", "10 000 pontos", "Ganha 10 000 pontos no total.") { it.totalPoints >= 10_000 },
-        Medal("nivel5", "👑", "Nível 5", "Chega ao nível 5.") { it.level >= 5 },
-        Medal("livro100", "📚", "Leitor", "Lê 100 páginas (com resumo).") { it.pages >= 100 },
-        Medal("livro1000", "🏛️", "Biblioteca", "Lê 1000 páginas (com resumo).") { it.pages >= 1000 },
-        Medal("passos50", "🪜", "Passo a passo", "Faz 50 passos de missões.") { it.steps >= 50 },
-        Medal("surpresa1", "🎁", "Sorte grande", "Apanha uma recompensa surpresa.") { it.surprises >= 1 },
+        Medal("treinos", "💪", "Treinos", listOf(1, 5, 10, 25, 50, 100, 150, 200, 300, 400, 500, 750),
+            { if (it == 1) "Faz o teu primeiro treino." else "${n(it)} treinos no total." }) { it.workouts },
+        Medal("fogo", "🔥", "Sequência de treino", listOf(2, 3, 7, 14, 30, 60, 90, 120, 180, 240, 300, 365),
+            { "$it dias seguidos a treinar." }) { it.bestWorkout },
+        Medal("acordar", "☀️", "Acordar à primeira", STREAK,
+            { if (it == 1) "Acorda à primeira, sem adiar." else "$it dias seguidos a acordar à primeira." }) { it.bestWake },
+        Medal("noite", "🌙", "Sono a sério", STREAK,
+            { if (it == 1) "Uma noite com o telemóvel a carregar longe da cama."
+              else "$it noites seguidas com o telemóvel a carregar longe da cama." }) { it.bestNight },
+        Medal("missoes", "✅", "Dias completos", listOf(1, 3, 7, 14, 30, 60, 100, 150, 200, 250, 300, 365),
+            { if (it == 1) "Faz todas as missões de um dia." else "$it dias com todas as missões feitas." }) { it.bonusDays },
+        Medal("foco", "🎯", "Foco", listOf(25, 60, 180, 300, 600, 1200, 2400, 3600, 6000, 9000, 12000, 18000),
+            { if (it < 60) "$it min de foco no total." else "${n(it / 60)} h de foco no total." }) { it.focusMinutes },
+        Medal("duo", "🦉", "Duolingo", STREAK,
+            { if (it == 1) "Faz o Duolingo de um dia." else "Duolingo feito em $it dias." }) { it.duoDays },
+        Medal("agach", "🦵", "Agachamentos", listOf(20, 100, 250, 500, 1000, 2500, 5000, 10000, 20000, 35000, 50000, 100000),
+            { "${n(it)} agachamentos no total." }) { it.squats },
+        Medal("resistir", "🛡️", "Resistente", listOf(1, 5, 10, 25, 50, 100, 200, 300, 500, 750, 1000, 2000),
+            { if (it == 1) "Desiste uma vez de abrir uma app na pausa consciente."
+              else "Desiste ${n(it)} vezes de abrir uma app na pausa consciente." }) { it.resisted },
+        Medal("pontos", "⭐", "Pontos", listOf(1000, 5000, 10000, 25000, 50000, 100000, 200000, 350000, 500000, 750000,
+            1000000, 2000000), { "${n(it)} pontos ganhos no total." }) { it.totalPoints },
+        Medal("nivel", "👑", "Nível", listOf(2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20),
+            { "Chega ao nível $it." }) { it.level },
+        Medal("leitura", "📚", "Leitura", listOf(10, 50, 100, 250, 500, 1000, 2000, 3500, 5000, 7500, 10000, 15000),
+            { "${n(it)} páginas lidas (com resumo)." }) { it.pages },
+        Medal("passos", "🪜", "Passo a passo", listOf(10, 25, 50, 100, 250, 500, 1000, 1500, 2500, 4000, 6000, 10000),
+            { "${n(it)} passos de missões feitos." }) { it.steps },
+        Medal("surpresa", "🎁", "Sorte grande", listOf(1, 2, 3, 5, 10, 15, 20, 30, 40, 50, 75, 100),
+            { if (it == 1) "Apanha uma recompensa surpresa." else "Apanha $it recompensas surpresa." }) { it.surprises },
     )
 
-    /** Bronze, prata ou ouro: quanto custa ganhar a medalha. */
-    enum class Tier { BRONZE, SILVER, GOLD }
+    /** Graus que subiram: (medalha, grau novo) para cada medalha acima do que está em [have]. */
+    fun upgrades(s: Stats, have: Map<String, Int>): List<Pair<Medal, Int>> =
+        ALL.mapNotNull { m -> m.tier(s).takeIf { it > (have[m.id] ?: -1) }?.let { m to it } }
 
-    private val SILVER = setOf("fogo7", "acordar7", "noite7", "missoes7", "duo7", "resistir10", "livro100", "passos50", "pts10000")
-    private val GOLD = setOf("fogo30", "acordar30", "foco600", "agach1000", "nivel5", "livro1000")
-    fun tier(id: String) = when (id) { in GOLD -> Tier.GOLD; in SILVER -> Tier.SILVER; else -> Tier.BRONZE }
-
-    /** Medalhas que passaram a estar ganhas (e ainda não estavam em [have]). */
-    fun newlyWon(s: Stats, have: Set<String>) = ALL.filter { it.id !in have && it.test(s) }
+    /** "12 de 14 dias": quanto falta para o grau seguinte. */
+    fun progress(m: Medal, s: Stats): Pair<Int, Int>? {
+        val t = m.tier(s)
+        return if (t >= MAX) null else m.value(s) to m.goals[t + 1]
+    }
 }
 
 /** Modo foco: 3 pontos por minuto, só se acabares. */

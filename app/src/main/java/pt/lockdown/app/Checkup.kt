@@ -111,7 +111,7 @@ object Checkup {
         else Item("Leitura", State.WARN, "Sem chave Gemini: só a verificação simples do telemóvel.", Fix.GEMINI, "Pôr chave")
 
         // Loja
-        val last = p.redeemed.firstOrNull()?.split('|', limit = 2)
+        val last = p.redeemed.firstOrNull()?.split('|')
         out += Item("Loja", State.OK, "Saldo: ${p.pointsBalance} pontos" +
             (last?.let { " · última troca: ${it.getOrNull(1) ?: "?"} (${it[0].split('-').reversed().take(2).joinToString("/")})" } ?: " · ainda sem trocas"))
 
