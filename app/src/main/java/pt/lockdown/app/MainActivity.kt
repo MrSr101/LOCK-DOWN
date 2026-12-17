@@ -139,7 +139,7 @@ class MainActivity : AppCompatActivity() {
         val scroll = ScrollView(this).apply { addView(content); isFillViewport = true }
         container.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         scroll.post { scroll.scrollTo(0, scrollY) }
-        if (tab == TAB_DESPERTAR) {
+        if (tab == TAB_DESPERTAR && alarmSection == 0) {
             container.addView(ExtendedFloatingActionButton(this).apply {
                 text = "Novo despertador"
                 setIconResource(R.drawable.ic_add)
@@ -165,15 +165,12 @@ class MainActivity : AppCompatActivity() {
         val night = BlockRules.isBlockedTime(t.hour, t.minute)
 
         page.addView(W.card(this, highlight = true) {
-            addView(W.label(context, "Tempo de apps"))
+            addView(W.label(context, "Tempo de apps", HELP_BANK))
             addView(W.big(context, minutesText(prefs.bankMs), if (prefs.bankMs > 0) Ui.OK else Ui.TEXT))
-            addView(W.body(context,
-                when {
-                    prefs.paused -> "Pausa de emergência ativa."
-                    night -> "Agora é noite: as apps bloqueadas só abrem depois das 11:00."
-                    prefs.bankMs > 0 -> "Gasta-se só enquanto usas as apps bloqueadas."
-                    else -> "Treina para ganhar minutos. 10 pontos = 1 minuto."
-                }, muted = true))
+            when {
+                prefs.paused -> addView(W.body(context, "Pausa de emergência ativa.", muted = true))
+                night -> addView(W.body(context, "Agora é noite: as apps bloqueadas só abrem depois das 11:00.", muted = true))
+            }
             addView(Ui.row(context, 4).apply {
                 addView(W.stat(context, "${prefs.pointsToday}", "pontos hoje"))
                 addView(W.stat(context, "${prefs.workoutsToday}", "treinos hoje"))
@@ -187,7 +184,9 @@ class MainActivity : AppCompatActivity() {
             val mins = Duolingo.minutesToday(context)
             val need = prefs.duolingoMinutes
             val ok = mins >= need
-            addView(W.title(context, "🦉 Duolingo"))
+            addView(W.title(context, "🦉 Duolingo", "Todos os dias tens de fazer $need min de Duolingo antes de as " +
+                "apps bloqueadas abrirem, mesmo que tenhas minutos. Conta o tempo com o Duolingo aberto.\n\n" +
+                "Mudas os minutos em Definições › Treino. Subir conta logo; baixar ou desligar só no dia seguinte."))
             addView(W.statusDot(context, ok, if (ok) "Feito hoje ($mins min)" else "$mins de $need min hoje"))
             addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
                 max = need; progress = mins.coerceAtMost(need); trackCornerRadius = Ui.dp(context, 4)
@@ -195,8 +194,6 @@ class MainActivity : AppCompatActivity() {
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
             })
             if (!ok) {
-                addView(W.body(context, "Enquanto não fizeres o Duolingo, as apps bloqueadas não abrem, mesmo com minutos.",
-                    muted = true))
                 if (Duolingo.isInstalled(context)) addView(W.button(context, "Abrir Duolingo") { Duolingo.open(context) })
                 else addView(W.body(context, "O Duolingo não está instalado."))
             }
@@ -205,7 +202,9 @@ class MainActivity : AppCompatActivity() {
         // Treino caseiro
         val pending = prefs.pendingWorkouts.size
         page.addView(W.card(this) {
-            addView(W.title(context, "Treino caseiro"))
+            addView(W.title(context, "Treino caseiro", "Faz os exercícios com a Fitbit no pulso. Os pontos são as " +
+                "calorias que a Fitbit mediu durante o treino: 1 kcal = 1 ponto e 10 pontos = 1 minuto.\n\n" +
+                "Os pontos chegam quando a Fitbit sincronizar com o telemóvel. Mudas os exercícios em Definições › Treino."))
             addView(W.body(context, listOfNotNull(
                 if (prefs.boxingMinutes > 0) "${prefs.boxingMinutes} min shadow boxing" else null,
                 if (prefs.pushUps > 0) "${prefs.pushUps} flexões" else null,
@@ -219,24 +218,18 @@ class MainActivity : AppCompatActivity() {
                 addView(W.body(context, "⏳ $pending treino(s) à espera das calorias da Fitbit."))
                 if (healthConnected) addView(W.button(context, "Verificar agora", outlined = true) { syncHealth(true) })
             }
-            addView(W.body(context, "Os pontos são as calorias que a Fitbit mediu durante o treino (1 kcal = 1 ponto).",
-                muted = true).apply { textSize = 13f })
         })
 
         // Relógio e ginásio
         page.addView(W.card(this) {
-            addView(W.title(context, "Ganhar automaticamente"))
+            addView(W.title(context, "Ganhar automaticamente", HELP_AUTO))
             if (!HealthSync.available(context)) {
                 addView(W.body(context, "O Health Connect não está disponível neste telemóvel."))
             } else if (healthConnected) {
                 addView(W.statusDot(context, true, "Samsung Health / Fitbit ligados"))
-                addView(W.body(context, "Treinos com calorias contam sozinhos, de 15 em 15 min. Treinos escritos à mão não contam.",
-                    muted = true))
                 addView(W.button(context, "Atualizar agora", outlined = true) { syncHealth(true) })
             } else {
                 addView(W.statusDot(context, false, "Samsung Health / Fitbit"))
-                addView(W.body(context, "Liga o Health Connect para os treinos do relógio darem pontos " +
-                    "(300 kcal = 300 pontos = 30 min).", muted = true))
                 addView(W.button(context, "Ligar") { requestHealth() })
             }
             addView(View(context), LinearLayout.LayoutParams(-1, Ui.dp(context, 4)))
@@ -246,8 +239,6 @@ class MainActivity : AppCompatActivity() {
                 else -> "Ginásio guardado"
             }
             addView(W.statusDot(context, prefs.hasGym && Gym.hasBackground(context), gymText))
-            addView(W.body(context, "Ficar 20 min a 3 h no ginásio dá 5 pontos por minuto (até 300 por visita). " +
-                "Se o relógio também registar o treino, conta o maior dos dois.", muted = true))
             if (prefs.hasGym && !Gym.hasBackground(context)) {
                 addView(W.button(context, "Permitir localização \"sempre\"") {
                     requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
@@ -278,7 +269,9 @@ class MainActivity : AppCompatActivity() {
     private var streakView = 0 // 0 = treino, 1 = acordar
 
     private fun streaksCard(): View = W.card(this) {
-        addView(W.title(context, "Sequências"))
+        addView(W.title(context, "Sequências", "🔥 Treino: dias seguidos com pelo menos um treino que deu pontos.\n\n" +
+            "☀️ Acordar à primeira: dias em que desligaste o alarme e passaste a confirmação de que continuavas acordado.\n\n" +
+            "Toca num dia da fila de baixo para ver o que fizeste."))
         // escolher qual ver
         addView(MaterialButtonToggleGroup(context).apply {
             isSingleSelection = true; isSelectionRequired = true
@@ -388,8 +381,34 @@ class MainActivity : AppCompatActivity() {
     // Despertar
     // =====================================================================
 
+    private var alarmSection = 0 // 0 = despertadores, 1 = desafios
+
     private fun alarmTab(): View {
         val page = W.page(this)
+        page.addView(subTabs(listOf("Despertadores", "Desafios"), alarmSection) { alarmSection = it },
+            LinearLayout.LayoutParams(-1, -2))
+        if (alarmSection == 0) alarmsSection(page) else challengesSection(page)
+        return page
+    }
+
+    /** Pequenos separadores dentro de um separador (Despertar e Definições). */
+    private fun subTabs(names: List<String>, selected: Int, onSelect: (Int) -> Unit) =
+        com.google.android.material.tabs.TabLayout(this).apply {
+            tabMode = if (names.size > 2) com.google.android.material.tabs.TabLayout.MODE_SCROLLABLE
+            else com.google.android.material.tabs.TabLayout.MODE_FIXED
+            setBackgroundColor(Ui.BG)
+            for (t in names) addTab(newTab().setText(t))
+            getTabAt(selected)?.select()
+            addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
+                override fun onTabSelected(tab: com.google.android.material.tabs.TabLayout.Tab) {
+                    if (tab.position != selected) { onSelect(tab.position); render() }
+                }
+                override fun onTabUnselected(tab: com.google.android.material.tabs.TabLayout.Tab) {}
+                override fun onTabReselected(tab: com.google.android.material.tabs.TabLayout.Tab) {}
+            })
+        }
+
+    private fun alarmsSection(page: LinearLayout) {
         val next = Scheduler.nextOverall(this)
         page.addView(W.card(this, highlight = true) {
             addView(W.label(context, "Próximo alarme"))
@@ -402,12 +421,21 @@ class MainActivity : AppCompatActivity() {
                 addView(W.body(context, "${dayName(at)} · daqui a ${untilText(at)}", muted = true))
             }
         })
+        for (a in prefs.alarms) page.addView(alarmCard(a))
+        page.addView(W.button(this, "Testar o alarme agora", R.drawable.ic_alarm, outlined = true) {
+            AlarmService.start(this, AlarmService.MODE_TEST)
+        })
+    }
 
-        for (a in Prefs(this).alarms) page.addView(alarmCard(a))
-
-        page.addView(W.label(this, "Desafios para desligar"))
+    private fun challengesSection(page: LinearLayout) {
         page.addView(W.card(this) {
-            addView(W.body(context, "Dificuldade"))
+            addView(W.title(context, "Para desligar o alarme", "O alarme só pára depois de fazeres todos os desafios.\n\n" +
+                "Enquanto resolves, fica em silêncio. Se parares 10 segundos, volta a tocar."))
+            addView(W.body(context, "Dificuldade").also {
+                W.addHelp(it, "Dificuldade", "Fácil: somas, 3 casas de memória, números até 9.\n\n" +
+                    "Médio: multiplicações, 5 casas de memória, números até 16.\n\n" +
+                    "Difícil: contas maiores, 7 casas de memória, números até 25 e frases com os acentos certos.")
+            })
             addView(MaterialButtonToggleGroup(context).apply {
                 isSingleSelection = true
                 isSelectionRequired = true
@@ -420,11 +448,10 @@ class MainActivity : AppCompatActivity() {
                 addOnButtonCheckedListener { _, id, checked -> if (checked) prefs.difficulty = id - 500 }
                 layoutParams = LinearLayout.LayoutParams(-1, -2)
             })
-            addView(W.body(context, "Fácil: somas, 3 casas de memória, números até 9. Médio: multiplicações, 5 casas, " +
-                "até 16. Difícil: contas maiores, 7 casas, até 25 e frases com acentos exatos.", muted = true)
-                .apply { textSize = 13f })
 
-            addView(W.switchRow(context, "Agachamentos primeiro", prefs.squatsOn, "contados pelo acelerómetro") {
+            addView(W.switchRow(context, "Agachamentos primeiro", prefs.squatsOn, help = "Antes dos outros desafios tens " +
+                "de fazer agachamentos com o telemóvel na mão. O acelerómetro conta-os e não aceita só abanar o telemóvel.\n\n" +
+                "Se não contarem bem, baixa a profundidade em Definições › Treino.") {
                 prefs.squatsOn = it; render()
             })
             if (prefs.squatsOn) {
@@ -432,7 +459,9 @@ class MainActivity : AppCompatActivity() {
                     { prefs.squatReps += 1; render() }))
             }
             addView(W.stepper(context, "Outros desafios", "${prefs.challengeCount}",
-                { prefs.challengeCount -= 1; render() }, { prefs.challengeCount += 1; render() }))
+                { prefs.challengeCount -= 1; render() }, { prefs.challengeCount += 1; render() },
+                help = "Quantos desafios no ecrã aparecem depois dos agachamentos. Cada um é escolhido ao calhas " +
+                    "entre os tipos marcados em baixo."))
             addView(ChipGroup(context).apply {
                 val names = mapOf(Prefs.CONTAS to "Contas", Prefs.MEMORIA to "Memória", Prefs.FRASE to "Frase",
                     Prefs.ORDEM to "Números por ordem")
@@ -442,23 +471,18 @@ class MainActivity : AppCompatActivity() {
                 })
             })
             addView(W.switchRow(context, "Confirmar que continuo acordado", prefs.checkInOn,
-                "${prefs.checkInMinutes} min depois: uma conta rápida em ${AlarmService.CHECKIN_SECONDS} s, " +
-                    "ou o alarme volta") { prefs.checkInOn = it; render() })
+                help = "${prefs.checkInMinutes} min depois de desligares o alarme, aparece uma conta rápida. " +
+                    "Tens ${AlarmService.CHECKIN_SECONDS} segundos para responder. Se não respondes, o alarme volta a " +
+                    "tocar e esse dia não conta para a sequência ☀️.") { prefs.checkInOn = it; render() })
             if (prefs.checkInOn) {
                 addView(W.stepper(context, "Minutos depois", "${prefs.checkInMinutes}",
                     { prefs.checkInMinutes -= 1; render() }, { prefs.checkInMinutes += 1; render() }))
             }
-            addView(W.body(context, "Enquanto resolves, o alarme fica em silêncio. Se parares 10 segundos, volta a tocar.",
-                muted = true).apply { textSize = 13f })
-        })
-        page.addView(W.button(this, "Testar o alarme agora", R.drawable.ic_alarm, outlined = true) {
-            AlarmService.start(this, AlarmService.MODE_TEST)
         })
         page.addView(W.button(this, "Testar agachamentos", outlined = true) {
             startActivity(Intent(this, AlarmActivity::class.java)
                 .putExtra(AlarmActivity.EXTRA_SQUAT_TEST, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })
-        return page
     }
 
     /** "7 h 32 min", "45 min" ou "2 dias e 3 h". */
@@ -474,7 +498,7 @@ class MainActivity : AppCompatActivity() {
 
     private val ticker = object : Runnable {
         override fun run() {
-            if (tab == TAB_DESPERTAR) render()
+            if (tab == TAB_DESPERTAR && alarmSection == 0) render()
             header.postDelayed(this, 60_000L)
         }
     }
@@ -512,10 +536,10 @@ class MainActivity : AppCompatActivity() {
             val texts = Ui.column(context, 0)
             texts.addView(Ui.text(context, "%02d:%02d".format(a.hour, a.minute), 40f,
                 if (a.enabled) Ui.TEXT else Ui.MUTED, bold = true))
-            texts.addView(Ui.text(context, listOf(a.label, daysText(a.days)).filter { it.isNotBlank() }.joinToString(" · "),
-                14f, Ui.MUTED))
             val at = Scheduler.next(a)
             if (at != null) texts.addView(Ui.text(context, "⏰ Toca daqui a ${untilText(at)}", 14f, Ui.OK, bold = true))
+            texts.addView(Ui.text(context, listOf(a.label, daysText(a.days)).filter { it.isNotBlank() }.joinToString(" · "),
+                14f, Ui.MUTED))
             addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
             addView(MaterialSwitch(context).apply {
                 isChecked = a.enabled
@@ -601,8 +625,9 @@ class MainActivity : AppCompatActivity() {
                 else -> "As apps escolhidas só abrem enquanto tiveres minutos (tens ${minutesText(prefs.bankMs)})."
             }, muted = true))
         })
-        page.addView(W.body(this, "Escolhe as apps a bloquear. Juntar é imediato. Tirar uma app da lista só conta " +
-            "passadas 24 horas, para não dar para desbloquear por impulso.", muted = true))
+        page.addView(W.label(this, "Apps bloqueadas", "Escolhe as apps a bloquear. Juntar uma app é imediato.\n\n" +
+            "Tirar uma app da lista só conta passadas 24 horas, para não dar para desbloquear por impulso.\n\n" +
+            "Das 11:00 às 22:00 abrem enquanto tiveres minutos (e o Duolingo feito). Das 22:00 às 11:00 ficam sempre fechadas."))
 
         val til = TextInputLayout(this).apply { hint = "Procurar app" }
         val search = TextInputEditText(til.context).apply { setText(filter); setSingleLine() }
@@ -691,18 +716,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun settingsTab(): View {
         val page = W.page(this)
-        page.addView(com.google.android.material.tabs.TabLayout(this).apply {
-            tabMode = com.google.android.material.tabs.TabLayout.MODE_SCROLLABLE
-            setBackgroundColor(Ui.BG)
-            for (t in listOf("Permissões", "Emergência", "Treino", "Atualizações")) addTab(newTab().setText(t))
-            getTabAt(settingsSection)?.select()
-            addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
-                override fun onTabSelected(tab: com.google.android.material.tabs.TabLayout.Tab) {
-                    if (tab.position != settingsSection) { settingsSection = tab.position; render() }
-                }
-                override fun onTabUnselected(tab: com.google.android.material.tabs.TabLayout.Tab) {}
-                override fun onTabReselected(tab: com.google.android.material.tabs.TabLayout.Tab) {}
-            })
+        page.addView(subTabs(listOf("Permissões", "Emergência", "Treino", "Atualizações"), settingsSection) {
+            settingsSection = it
         }, LinearLayout.LayoutParams(-1, -2))
         when (settingsSection) {
             0 -> {
@@ -713,9 +728,10 @@ class MainActivity : AppCompatActivity() {
                 page.addView(W.card(this) {
                     val has = !prefs.contactNumber.isNullOrBlank()
                     addView(W.statusDot(context, has && Emergency.hasSmsPermission(context),
-                        if (has) "Pessoa de confiança: ${prefs.contactName ?: prefs.contactNumber}" else "Sem pessoa de confiança"))
-                    addView(W.body(context, "Para desligar o alarme ou o bloqueio numa emergência, a app envia um código por SMS " +
-                        "a esta pessoa. Só com o código fica tudo em pausa durante 1 hora.", muted = true))
+                        if (has) "Pessoa de confiança: ${prefs.contactName ?: prefs.contactNumber}" else "Sem pessoa de confiança",
+                        help = "Numa emergência, a app envia um código por SMS a esta pessoa (tu não o vês). " +
+                            "Com o código, o alarme e o bloqueio ficam em pausa durante 1 hora.\n\n" +
+                            "Para mudar de pessoa também precisas de um código."))
                     addView(W.button(context, if (has) "Mudar pessoa (precisa de código)" else "Escolher pessoa",
                         outlined = has) {
                         startActivity(Intent(context, EmergencyActivity::class.java).putExtra(EmergencyActivity.EXTRA_CHANGE_CONTACT, true))
@@ -728,26 +744,33 @@ class MainActivity : AppCompatActivity() {
             }
             2 -> {
                 page.addView(W.card(this) {
-                    addView(W.body(context, "Treino caseiro"))
+                    addView(W.body(context, "Treino caseiro").also {
+                        W.addHelp(it, "Treino caseiro", "Os exercícios que aparecem no botão \"Começar treino\" do " +
+                            "separador Treino. Mais exercício = mais calorias = mais pontos.")
+                    })
                     addView(W.stepper(context, "Shadow boxing (min)", "${prefs.boxingMinutes}",
                         { prefs.boxingMinutes -= 1; render() }, { prefs.boxingMinutes += 1; render() }))
                     addView(W.stepper(context, "Flexões", "${prefs.pushUps}", { prefs.pushUps -= 10; render() }, { prefs.pushUps += 10; render() }))
                     addView(W.stepper(context, "Abdominais", "${prefs.sitUps}", { prefs.sitUps -= 10; render() }, { prefs.sitUps += 10; render() }))
                     addView(W.stepper(context, "Agachamentos", "${prefs.homeSquats}",
                         { prefs.homeSquats -= 10; render() }, { prefs.homeSquats += 10; render() }))
-                    addView(W.body(context, "Duolingo obrigatório"))
+                    addView(W.body(context, "Duolingo obrigatório").also {
+                        W.addHelp(it, "Duolingo obrigatório", "Minutos de Duolingo por dia antes de as apps bloqueadas " +
+                            "abrirem. Carrega no − até \"não\" para desligar.\n\nSubir conta logo. Baixar ou desligar só " +
+                            "conta no dia seguinte, para não dar para fugir no momento.")
+                    })
                     addView(W.stepper(context, "Minutos por dia", if (prefs.duolingoOn) "${prefs.duolingoMinutes}" else "não",
                         { prefs.duolingoMinutes = prefs.duolingoMinutes - 5; render() },
                         { prefs.duolingoMinutes = prefs.duolingoMinutes + 5; render() }))
                     prefs.pendingDuolingo()?.let {
-                        addView(W.body(context, "A partir de amanhã: ${if (it == 0) "desligado" else "$it min"}. " +
-                            "Baixar ou desligar só conta no dia seguinte.", muted = true).apply { textSize = 13f })
+                        addView(W.body(context, "A partir de amanhã: ${if (it == 0) "desligado" else "$it min"}.",
+                            muted = true).apply { textSize = 13f })
                     }
                     addView(W.body(context, "Agachamentos do alarme"))
                     addView(W.stepper(context, "Profundidade mínima", "${prefs.squatDepthCm} cm",
-                        { prefs.squatDepthCm -= 5; render() }, { prefs.squatDepthCm += 5; render() }))
-                    addView(W.body(context, "Se os agachamentos não contarem bem, baixa a profundidade e usa \"Testar agachamentos\" " +
-                        "no separador Despertar.", muted = true).apply { textSize = 13f })
+                        { prefs.squatDepthCm -= 5; render() }, { prefs.squatDepthCm += 5; render() },
+                        help = "Quanto tens de descer em cada agachamento para contar. Se não contarem bem, baixa a " +
+                            "profundidade e experimenta em Despertar › Desafios › Testar agachamentos."))
                 })
 
             }
@@ -756,8 +779,9 @@ class MainActivity : AppCompatActivity() {
                     val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
                     addView(W.body(context, "LOCK Down $v (${Updater.currentVersion(context)})"))
                     if (!Updater.canInstall(context)) {
-                        addView(W.statusDot(context, false, "Atualizar sozinha"))
-                        addView(W.body(context, "Permite que o LOCK Down instale apps para se atualizar sozinho.", muted = true))
+                        addView(W.statusDot(context, false, "Atualizar sozinha",
+                            help = "Permite que o LOCK Down instale apps, para se atualizar sozinho com a versão nova " +
+                                "do GitHub. Verifica de 6 em 6 horas."))
                         addView(W.button(context, "Permitir") {
                             tryStart { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
                         })
@@ -783,6 +807,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun permissionsCard(): View = W.card(this) {
+        addView(W.title(context, "Permissões", "Tudo a verde = o alarme e o bloqueio funcionam a sério. Toca em " +
+            "\"Ativar\" nas que estão a vermelho.\n\n" +
+            "Se aparecer \"Definição restrita\": Definições › Aplicações › LOCK Down › ⋮ › Permitir definições restritas.\n\n" +
+            "Samsung: Definições › Bateria › Limites de utilização em segundo plano › Apps que nunca entram em " +
+            "suspensão › adiciona o LOCK Down."))
         val nm = getSystemService(NotificationManager::class.java)
         val pm = getSystemService(PowerManager::class.java)
         val rows = listOf(
@@ -821,10 +850,6 @@ class MainActivity : AppCompatActivity() {
                 })
             })
         }
-        addView(W.body(context, "Se aparecer \"Definição restrita\": Definições › Aplicações › LOCK Down › ⋮ › " +
-            "Permitir definições restritas.", muted = true).apply { textSize = 13f })
-        addView(W.body(context, "Samsung: Definições › Bateria › Limites de utilização em segundo plano › " +
-            "Apps que nunca entram em suspensão › adiciona o LOCK Down.", muted = true).apply { textSize = 13f })
     }
 
     private fun tryStart(fix: () -> Unit) {
@@ -858,6 +883,13 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_HEALTH = 11
         private const val REQ_LOCATION = 12
         private const val REQ_BG_LOCATION = 13
+        private const val HELP_BANK = "Ganhas minutos a treinar: 1 kcal = 1 ponto e 10 pontos = 1 minuto. Não há máximo.\n\n" +
+            "Os minutos só se gastam enquanto usas as apps bloqueadas. Das 22:00 às 11:00 ficam sempre fechadas, " +
+            "mesmo com minutos."
+        private const val HELP_AUTO = "Samsung Health / Fitbit: os treinos que o relógio regista dão pontos sozinhos " +
+            "(300 kcal = 300 pontos = 30 min). A app verifica de 15 em 15 min. Treinos escritos à mão não contam.\n\n" +
+            "Ginásio: ficar entre 20 min e 3 h no ginásio dá 5 pontos por minuto (até 300 por visita). Se o relógio " +
+            "também registar o treino, conta só o maior dos dois."
         const val RELEASE_URL = "https://github.com/MrSr101/LOCK-DOWN/releases/tag/ultima"
     }
 }

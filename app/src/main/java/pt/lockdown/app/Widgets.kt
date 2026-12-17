@@ -1,7 +1,12 @@
 package pt.lockdown.app
 
 import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Typeface
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ReplacementSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -9,6 +14,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.card.MaterialCardView
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.materialswitch.MaterialSwitch
 
 /** Peças de interface Material 3 construídas em código. */
@@ -39,12 +45,68 @@ object W {
         }
     }
 
-    fun title(ctx: Context, s: String) = Ui.text(ctx, s, 20f, bold = true)
+    fun title(ctx: Context, s: String, help: String? = null) =
+        Ui.text(ctx, s, 20f, bold = true).also { if (help != null) addHelp(it, s, help) }
 
-    fun label(ctx: Context, s: String) = Ui.text(ctx, s, 13f, Ui.MUTED).apply {
-        isAllCaps = true
+    fun label(ctx: Context, s: String, help: String? = null) = Ui.text(ctx, s.uppercase(), 13f, Ui.MUTED).apply {
         letterSpacing = 0.08f
         typeface = Typeface.DEFAULT_BOLD
+        if (help != null) addHelp(this, s, help)
+    }
+
+    /**
+     * Junta um pequeno "?" no fim do texto. Tocar no texto (ou no "?") abre a explicação,
+     * em vez de ter descrições compridas por baixo de cada opção.
+     */
+    fun <T : TextView> addHelp(tv: T, title: String, text: String): T {
+        tv.text = SpannableStringBuilder(tv.text).append("\u00A0\u00A0").apply {
+            val at = length
+            append("?")
+            setSpan(HelpBadge(Ui.MUTED, dp(tv.context, 1).toFloat().coerceAtLeast(1.5f)), at, at + 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        tv.contentDescription = "$title. Toca para saber o que faz."
+        tv.setOnClickListener { showHelp(tv.context, title, text) }
+        return tv
+    }
+
+    fun showHelp(ctx: Context, title: String, text: String) {
+        MaterialAlertDialogBuilder(ctx)
+            .setTitle(title)
+            .setMessage(text)
+            .setPositiveButton("Percebi", null)
+            .show()
+    }
+
+    /** Círculo pequeno com "?" desenhado ao lado do texto. */
+    private class HelpBadge(private val color: Int, private val stroke: Float) : ReplacementSpan() {
+        override fun getSize(paint: Paint, text: CharSequence?, start: Int, end: Int, fm: Paint.FontMetricsInt?): Int {
+            if (fm != null) {
+                val p = paint.fontMetricsInt
+                fm.ascent = p.ascent; fm.descent = p.descent; fm.top = p.top; fm.bottom = p.bottom
+            }
+            return (paint.textSize * 1.2f).toInt()
+        }
+
+        override fun draw(canvas: Canvas, text: CharSequence?, start: Int, end: Int, x: Float,
+                          top: Int, y: Int, bottom: Int, paint: Paint) {
+            val size = paint.textSize * 1.1f
+            val fm = paint.fontMetrics
+            val cx = x + paint.textSize * 0.6f
+            val cy = y + (fm.ascent + fm.descent) / 2f
+            val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE; strokeWidth = stroke; this.color = this@HelpBadge.color
+            }
+            canvas.drawCircle(cx, cy, size / 2f - stroke, ring)
+            val q = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                this.color = this@HelpBadge.color
+                textSize = paint.textSize * 0.7f
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+            }
+            val qm = q.fontMetrics
+            canvas.drawText("?", cx, cy - (qm.ascent + qm.descent) / 2f, q)
+        }
     }
 
     fun body(ctx: Context, s: CharSequence, muted: Boolean = false) =
@@ -68,16 +130,19 @@ object W {
         }
     }
 
-    fun switchRow(ctx: Context, s: String, on: Boolean, sub: String? = null, set: (Boolean) -> Unit) = Ui.row(ctx, 12).apply {
+    fun switchRow(ctx: Context, s: String, on: Boolean, sub: String? = null, help: String? = null,
+                  set: (Boolean) -> Unit) = Ui.row(ctx, 12).apply {
         val texts = Ui.column(ctx, 2)
-        texts.addView(Ui.text(ctx, s, 16f))
+        texts.addView(Ui.text(ctx, s, 16f).also { if (help != null) addHelp(it, s, help) })
         if (sub != null) texts.addView(Ui.text(ctx, sub, 13f, Ui.MUTED))
         addView(texts, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         addView(MaterialSwitch(ctx).apply { isChecked = on; setOnCheckedChangeListener { _, v -> set(v) } })
     }
 
-    fun stepper(ctx: Context, s: String, value: String, minus: () -> Unit, plus: () -> Unit) = Ui.row(ctx, 8).apply {
-        addView(Ui.text(ctx, s, 16f), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+    fun stepper(ctx: Context, s: String, value: String, minus: () -> Unit, plus: () -> Unit, help: String? = null) =
+        Ui.row(ctx, 8).apply {
+        addView(Ui.text(ctx, s, 16f).also { if (help != null) addHelp(it, s, help) },
+            LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
         fun small(t: String, f: () -> Unit) =
             MaterialButton(ctx, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
                 text = t; textSize = 18f; minWidth = dp(ctx, 48); minimumWidth = dp(ctx, 48)
@@ -98,6 +163,7 @@ object W {
         layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
     }
 
-    fun statusDot(ctx: Context, ok: Boolean, s: String): TextView =
+    fun statusDot(ctx: Context, ok: Boolean, s: String, help: String? = null): TextView =
         Ui.text(ctx, (if (ok) "●  " else "○  ") + s, 15f, if (ok) Ui.OK else Ui.ACCENT, bold = true)
+            .also { if (help != null) addHelp(it, s, help) }
 }
