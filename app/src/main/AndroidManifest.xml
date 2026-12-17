@@ -198,5 +198,11 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Bloqueio de apps escolhidas pelo utilizador em horas definidas" />
         </service>
+        <!-- Ligações: outras apps tuas (ex.: Rota Curva) mandam atividades e ganhas pontos (docs/LIGACOES.md).
+             Sem permissão de propósito: o LOCK Down vê quem chama e só conta apps que aceitaste. -->
+        <provider
+            android:name=".LinkProvider"
+            android:authorities="pt.lockdown.app.ligacoes"
+            android:exported="true" />
     </application>
 </manifest>

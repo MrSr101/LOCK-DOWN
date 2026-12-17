@@ -116,6 +116,7 @@ class MainActivity : AppCompatActivity() {
     private fun openSection(i: Intent) {
         val section = i.getIntExtra(EXTRA_SECTION, -1)
         if (section >= 0 && i.getIntExtra(EXTRA_TAB, 0) == TAB_DESPERTAR) alarmSection = section
+        if (section >= 0 && i.getIntExtra(EXTRA_TAB, 0) == TAB_DEFINICOES) settingsSection = section
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -291,6 +292,14 @@ class MainActivity : AppCompatActivity() {
             if (prefs.hasGym && !Gym.hasBackground(context)) {
                 addView(W.button(context, "Permitir localização \"sempre\"") {
                     requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+                })
+            }
+            for (a in LinkHub.apps(context).filter { !it.waiting }) {
+                val types = a.types.mapNotNull { Links.type(it) }
+                addView(W.statusDot(context, a.on, "${a.name}: " + types.joinToString(" · ") {
+                    "${it.emoji} ${it.perHour} pontos/hora"
+                }.ifEmpty { "ligada" }).apply {
+                    setOnClickListener { openSettings(SETTINGS_LINKS) }
                 })
             }
             addView(W.button(context, if (prefs.hasGym) "Estou no ginásio: mudar para aqui" else "Estou no ginásio agora",
@@ -1296,7 +1305,73 @@ class MainActivity : AppCompatActivity() {
             Category(R.drawable.ic_settings, "Atualizações",
                 "LOCK Down $v (${Updater.currentVersion(this)})" + if (Updater.canInstall(this)) "" else " · falta permitir",
                 !Updater.canInstall(this)),
+            LinkHub.apps(this).let { apps ->
+                val waiting = apps.count { it.waiting }
+                Category(R.drawable.ic_link, "Ligações", when {
+                    waiting > 0 -> "$waiting à espera de aceitares"
+                    apps.none { it.on } -> "Nenhuma app ligada"
+                    else -> apps.filter { it.on }.joinToString(", ") { it.name } + " ✓"
+                }, waiting > 0)
+            },
         )
+    }
+
+    private fun openSettings(section: Int) {
+        settingsSection = section
+        tab = TAB_DEFINICOES
+        nav.selectedItemId = TAB_DEFINICOES
+        render()
+    }
+
+    private fun linksPage(page: LinearLayout) {
+        val apps = LinkHub.apps(this).sortedBy { if (it.waiting) 0 else if (it.on) 1 else 2 }
+        if (apps.isEmpty()) page.addView(W.card(this) {
+            addView(W.body(context, "Ainda nenhuma app está ligada."))
+            addView(W.body(context, "Quando a Rota Curva (ou outra app tua) mandar uma viagem, aparece aqui para aceitares.",
+                muted = true).apply { textSize = 13f })
+        })
+        val fmt = java.time.format.DateTimeFormatter.ofPattern("d/M HH:mm")
+        for (a in apps) page.addView(W.card(this, highlight = a.waiting) {
+            val types = a.types.mapNotNull { Links.type(it) }
+            addView(Ui.text(context, "${types.firstOrNull()?.emoji ?: "🔗"} ${a.name}", 18f, bold = true))
+            addView(W.statusDot(context, a.on, when {
+                a.waiting -> "À espera que aceites"
+                a.on -> "Ligada"
+                else -> "Desligada"
+            }))
+            if (types.isNotEmpty()) addView(W.body(context, types.joinToString("\n") {
+                "${it.name}: ${it.perHour} pontos por hora"
+            }, muted = true).apply { textSize = 13f })
+            if (a.points > 0) addView(W.body(context, "Já te deu ${a.points} pontos" + if (a.last > 0) " · última: " +
+                java.time.Instant.ofEpochMilli(a.last).atZone(java.time.ZoneId.systemDefault()).format(fmt) else "",
+                muted = true).apply { textSize = 13f })
+            if (a.waiting) {
+                val n = LinkHub.waitingReports(context, a.pkg).size
+                val pts = LinkHub.waitingPoints(context, a.pkg)
+                if (n > 0) addView(W.body(context, "$n à espera: +$pts pontos quando aceitares."))
+                addView(W.button(context, "Aceitar", R.drawable.ic_check) {
+                    val got = LinkHub.accept(context, a.pkg)
+                    toast(if (got > 0) "${a.name} ligada: +$got pontos" else "${a.name} ligada")
+                    render()
+                })
+                addView(W.button(context, "Recusar", outlined = true) { LinkHub.remove(context, a.pkg); render() })
+            } else {
+                addView(W.switchRow(context, "Dar pontos", a.on) { on -> LinkHub.setOn(context, a.pkg, on); render() })
+                addView(W.button(context, "Remover", R.drawable.ic_delete, outlined = true) {
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle("Remover ${a.name}?")
+                        .setMessage("Os pontos que já te deu ficam. Se voltar a mandar alguma coisa, aparece aqui para aceitares outra vez.")
+                        .setPositiveButton("Remover") { _, _ -> LinkHub.remove(this@MainActivity, a.pkg); render() }
+                        .setNegativeButton("Cancelar", null)
+                        .show()
+                })
+            }
+        })
+        page.addView(W.card(this) {
+            addView(W.label(context, "O que conta"))
+            for (t in Links.TYPES) addView(W.body(context, "${t.emoji} ${t.name}: ${t.pointsPerMin} pontos por minuto em andamento " +
+                "(${t.perHour} por hora), até ${t.maxMinPerDay / 60} h por dia."))
+        })
     }
 
     private fun settingsTab(): View {
@@ -1325,8 +1400,13 @@ class MainActivity : AppCompatActivity() {
             setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 4))
             setOnClickListener { settingsSection = -1; render() }
         })
-        page.addView(W.title(this, categories()[settingsSection].title, if (settingsSection == 0) HELP_PERMS else null))
+        page.addView(W.title(this, categories()[settingsSection].title, when (settingsSection) {
+            0 -> HELP_PERMS
+            SETTINGS_LINKS -> HELP_LINKS
+            else -> null
+        }))
         when (settingsSection) {
+            SETTINGS_LINKS -> linksPage(page)
             3 -> {
                 page.addView(W.card(this) {
                     addView(W.stepper(context, "Avisar antes (horas)", "${prefs.missionPreHours}",
@@ -1507,6 +1587,8 @@ class MainActivity : AppCompatActivity() {
         const val TAB_DEFINICOES = 4
         const val TAB_MISSOES = 5
         const val EXTRA_SECTION = "section"
+        /** Definições › Ligações (a 6.ª categoria). */
+        const val SETTINGS_LINKS = 5
         private const val REQ_CAMERA = 14
         private const val REQ_NOTIF = 10
         private const val REQ_HEALTH = 11
@@ -1549,6 +1631,11 @@ class MainActivity : AppCompatActivity() {
         private const val HELP_BANK = "Ganhas minutos a treinar: 1 kcal = 1 ponto e 10 pontos = 1 minuto. Não há máximo.\n\n" +
             "Os minutos só se gastam enquanto usas as apps bloqueadas. Das 22:00 às 11:00 ficam sempre fechadas, " +
             "mesmo com minutos."
+        private const val HELP_LINKS = "Outras apps tuas podem dar-te pontos. A Rota Curva dá 300 pontos por " +
+            "hora de mota (5 por minuto em andamento, até 6 h por dia).\n\n" +
+            "Uma app nova só conta depois de a aceitares aqui. O que mandar antes fica à espera e conta quando aceitas.\n\n" +
+            "O LOCK Down confirma cada viagem: velocidade média possível, nada no futuro, e a mesma viagem nunca conta " +
+            "duas vezes.\n\nPara ligar outra app: docs/LIGACOES.md no GitHub do LOCK Down."
         private const val HELP_AUTO = "Samsung Health / Fitbit: os treinos que o relógio regista dão pontos sozinhos " +
             "(300 kcal = 300 pontos = 30 min). A app verifica de 15 em 15 min. Treinos escritos à mão não contam.\n\n" +
             "Ginásio: ficar entre 20 min e 3 h no ginásio dá 5 pontos por minuto (até 300 por visita). Se o relógio " +
