@@ -73,7 +73,9 @@ class WebBlockVpn : VpnService() {
     private fun handle(udp: Packets.Udp, out: FileOutputStream) {
         val name = Dns.name(udp.payload)
         val p = Prefs(this)
-        val domains = if (p.paused) emptySet() else WebRules.domainsFor(p.effectiveBlocked(System.currentTimeMillis()))
+        val t = java.time.LocalTime.now()
+        val holiday = p.vacationToday && !BlockRules.isBlockedTime(t.hour, t.minute)
+        val domains = if (p.paused || holiday) emptySet() else WebRules.domainsFor(p.effectiveBlocked(System.currentTimeMillis()))
         val front = WebBlock.browserFront(this)
         if (name != null && WebRules.block(name, front, domains)) {
             write(out, Packets.build(udp.dst, udp.src, 53, udp.srcPort, Dns.nxdomain(udp.payload)))

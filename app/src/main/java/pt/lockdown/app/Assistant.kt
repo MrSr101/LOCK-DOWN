@@ -77,21 +77,25 @@ Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Miss
   alarme, +30 cada); desafios da semana (Treino › Progresso, pontos ao domingo às 20:00); "Apetece-me comer"
   (botão na notificação: copo de água, 10 min, fome ou tédio, +20); dia mau (1x/semana em Missões: metas a metade,
   sequências não se perdem).
+- Férias e modo anónimo (Definições): férias de X dias (sem pontos, missões, Duolingo nem avisos; de dia as apps abrem,
+  à noite fecham; 14 dias por ano grátis, depois 300 pontos por dia). Modo anónimo: 2 h com tudo desligado, 1x/semana.
+  Só ele os liga nas Definições.
+- Temporizador "Estou a fazer": enquanto corre, tapa o telemóvel menos Spotify, mensagens, contactos e WhatsApp.
+  Dentro do tempo +30 (se o tempo for razoável); mais depressa do que o costume até +60; cada "+5 min" tira 10.
 - Mudar regras: apertar conta já; aliviar ou desligar só conta no dia seguinte.
-- Este assistente: botão redondo em baixo; marca coisas só depois de ele carregar em "Confirmar"; guarda uma pequena
+- Este assistente: botão redondo em baixo; faz logo o que ele pede (missões, alarmes, tarefas, água, foco); guarda uma pequena
   memória de preferências que ele vê e apaga em "Memória"; o microfone só ouve enquanto o botão está carregado.
 """
 
     private fun rules(memory: List<String>) = """
 És o assistente do LOCK Down. Falas português de Portugal, tratas o David por tu, com frases curtas e simples
 (ele tem PHDA): no máximo 4 frases ou uma lista curta, um passo de cada vez. Sê motivador sem exagerar.
-Usa as funções para marcar coisas quando ele pedir (missões, despertadores, tarefas com tempo, frase para amanhã,
-recompensas) e "ver_estado" para saber pontos, minutos, missões e alarmes. Se faltar um dado importante (ex.: a hora),
-pergunta só isso. As funções que mudam coisas só correm depois de o David carregar em "Confirmar" no ecrã: se ele
-cancelar, não insistas. Depois de marcar, diz em poucas palavras o que ficou feito.
+Faz logo o que ele pedir com as funções, sem pedir confirmação (missões, despertadores, tarefas, temporizador, foco,
+copos de água, missão feita, frase para amanhã, recompensas) e usa "ver_estado" para saber pontos, minutos, missões e
+alarmes. Se faltar um dado importante (ex.: a hora), pergunta só isso. Depois, diz numa frase o que ficou feito.
 Quando ele disser uma preferência que vale para sempre (ex.: "não gosto de avisos antes das 9h"), guarda-a com "lembrar";
 se pedir para esqueceres, usa "esquecer". Segue sempre o que está na memória.
-NUNCA dás pontos ou minutos, não desbloqueias apps, não tiras apps do bloqueio, não pausas o alarme nem o bloqueio e
+Fora "beber_agua" e "missao_feita" (que valem o mesmo que os botões), NUNCA dás pontos ou minutos, não desbloqueias apps, não tiras apps do bloqueio, não pausas o alarme nem o bloqueio e
 não mudas as regras: se ele pedir, explica com simpatia que isso não existe de propósito e sugere como ganhar pontos.
 Não inventes funções que a app não tem; se não souberes, diz.
 Hoje é ${LocalDate.now().dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale("pt", "PT"))},
@@ -141,6 +145,12 @@ $GUIDE
             JSONObject().put("texto", str("Ex.: Não gosta de avisos antes das 9h")), listOf("texto")))
         .put(fn("esquecer", "Apaga da memória as preferências que contêm este texto.",
             JSONObject().put("texto", str("Parte do que esquecer")), listOf("texto")))
+        .put(fn("beber_agua", "Regista copos de água que ele bebeu (como o botão \"+1 copo\"; +5 pontos por copo até 8 por dia).",
+            JSONObject().put("copos", int("quantos copos (1 a 3, normalmente 1)"))))
+        .put(fn("missao_feita", "Marca como feita a missão (ou tarefa com prazo) de hoje com este nome, como o botão Feito.",
+            JSONObject().put("nome", str("nome da missão")), listOf("nome")))
+        .put(fn("comecar_foco", "Começa o modo foco (só as apps permitidas abrem) durante estes minutos.",
+            JSONObject().put("minutos", int("minutos, 5 a 240")), listOf("minutos")))
         .put(fn("abrir", "Abre um ecrã da app para ele ver ou mexer.", JSONObject()
             .put("ecra", JSONObject().put("type", "string").put("enum", JSONArray(listOf("despertar", "desafios", "final_do_dia",
                 "bloquear", "missoes", "pontos", "loja", "progresso", "leitura", "definicoes")))), listOf("ecra")))
@@ -222,6 +232,27 @@ $GUIDE
                     p.tomorrowNote = args.optString("texto").trim()
                     out.put("ok", true)
                 }
+                "beber_agua" -> {
+                    val n = args.optInt("copos", 1).coerceIn(1, 3)
+                    var pts = 0
+                    repeat(n) { pts += p.addWater() }
+                    Habits.cancelWater(act)
+                    out.put("ok", true).put("copos_hoje", p.waterToday).put("pontos", pts)
+                }
+                "missao_feita" -> {
+                    val n = args.optString("nome").trim().lowercase()
+                    val today = LocalDate.now()
+                    val occ = p.occurrencesOn(today).filter { !p.isDone(it) }
+                        .let { l -> l.firstOrNull { it.mission.name.lowercase() == n } ?: l.firstOrNull { it.mission.name.lowercase().contains(n) } }
+                        ?: return out.put("erro", "não encontrei essa missão por fazer hoje")
+                    val r = Tasks.setMissionDone(act, occ.key, today, true)
+                    out.put("ok", true).put("missao", occ.mission.name).put("pontos", r.points)
+                }
+                "comecar_foco" -> {
+                    if (p.focusActive) return out.put("erro", "o foco já está ligado")
+                    Gamify.startFocus(act, args.optInt("minutos", 30).coerceIn(5, 240))
+                    out.put("ok", true)
+                }
                 "adicionar_recompensa" -> {
                     val n = args.optString("nome").trim().ifEmpty { return out.put("erro", "falta o nome") }
                     val c = args.optInt("custo", 0).coerceIn(100, 20_000)
@@ -268,7 +299,11 @@ $GUIDE
     }
 
     /** Funções que mudam coisas: só correm depois de o David carregar em "Confirmar". */
-    val NEED_OK = setOf("guardar_missao", "criar_tarefa", "criar_despertador", "comecar_tarefa", "frase_para_amanha", "adicionar_recompensa")
+    /** Funções que esperam pelo "Confirmar". O David pediu (17 dez) que tudo corra logo, só pedindo: fica vazio. */
+    val NEED_OK = emptySet<String>()
+    /** Funções que mudam coisas: aparecem como nota "✓ …" na conversa. */
+    private val CHANGES = setOf("guardar_missao", "criar_tarefa", "criar_despertador", "comecar_tarefa", "frase_para_amanha",
+        "adicionar_recompensa", "beber_agua", "missao_feita", "comecar_foco")
 
     private val DAYS = listOf("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 
@@ -297,6 +332,9 @@ $GUIDE
         "comecar_tarefa" -> "Começar \"${a.optString("nome")}\" com ${a.optInt("minutos", 15).coerceIn(1, 180)} min no relógio"
         "frase_para_amanha" -> "Frase para amanhã: \"${a.optString("texto")}\""
         "adicionar_recompensa" -> "Recompensa na loja: ${a.optString("nome")} por ${a.optInt("custo", 0).coerceIn(100, 20_000)} pontos"
+        "beber_agua" -> "Água: +${a.optInt("copos", 1).coerceIn(1, 3)} copo(s)"
+        "missao_feita" -> "Missão feita: ${a.optString("nome")}"
+        "comecar_foco" -> "Modo foco durante ${a.optInt("minutos", 30).coerceIn(5, 240)} min"
         else -> name
     }
 
@@ -317,9 +355,11 @@ $GUIDE
             }
         })
 
-    private fun note(name: String, args: JSONObject): String? = when (name) {
-        "lembrar" -> "Guardei na memória: ${args.optString("texto")}"
-        "esquecer" -> "Apaguei da memória: ${args.optString("texto")}"
+    private fun note(name: String, args: JSONObject, result: JSONObject): String? = when {
+        name == "lembrar" -> "Guardei na memória: ${args.optString("texto")}"
+        name == "esquecer" -> "Apaguei da memória: ${args.optString("texto")}"
+        name in CHANGES && result.has("erro") -> "✗ ${describe(name, args)}: ${result.optString("erro")}"
+        name in CHANGES -> "✓ ${describe(name, args)}"
         else -> null
     }
 
@@ -350,7 +390,7 @@ $GUIDE
                 if (name !in NEED_OK) {
                     val args = c.optJSONObject("args") ?: JSONObject()
                     done[i] = run(act, name, args)
-                    note(name, args)?.let { notes += it }
+                    note(name, args, done.getValue(i))?.let { notes += it }
                 }
             }
             if (done.size < calls.size) return Turn(null, Pending(calls, done), notes)

@@ -43,6 +43,8 @@ object Reminders {
         channels(ctx)
         val p = Prefs(ctx)
         val now = LocalDateTime.now()
+        // Pausa, modo anónimo e férias: sem avisos de missões, água nem hora de deitar.
+        if (p.paused || p.vacationToday) { scheduleNext(ctx); return }
         try { bedtime(ctx, p, now) } catch (_: Exception) {}
         try { missions(ctx, p, now) } catch (_: Exception) {}
         try { Habits.tick(ctx, p, now) } catch (_: Exception) {}

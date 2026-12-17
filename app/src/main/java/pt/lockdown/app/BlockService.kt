@@ -153,6 +153,7 @@ class BlockService : Service() {
                 try { Reminders.tick(this@BlockService) } catch (_: Exception) {}
                 try { webWatch() } catch (_: Exception) {}
                 try { Gym.watch(this@BlockService) } catch (_: Exception) {}
+                try { Prefs(this@BlockService).chargeVacationToday() } catch (_: Exception) {}
                 try { Gamify.checkMedals(this@BlockService) } catch (_: Exception) {}
                 try { refreshStatus() } catch (_: Exception) {}
                 try { permissionNag(now) } catch (_: Exception) {}
@@ -197,6 +198,8 @@ class BlockService : Service() {
         var verdict = BlockRules.decide(fg, blocked, t.hour, t.minute, prefs.bankMs, prefs.paused, duoDone,
             focus = prefs.focusActive, focusAllowed = prefs.focusAllowed, passMs = fg?.let { prefs.passMs(it) } ?: 0L,
             clockOk = autoClock(now))
+        // Férias: de dia as apps abrem sem gastar minutos nem pedir o Duolingo; a noite continua fechada.
+        if (prefs.vacationToday && verdict in VACATION_FREE) verdict = BlockRules.Verdict.ALLOWED
         var target = fg
         // "Estou a fazer" a correr: o telemóvel todo fica tapado pelo temporizador, menos as apps permitidas.
         if (prefs.doRunning && foreground != null && foreground != packageName && !DoLock.allowed(this, foreground) && !inCall()) {
@@ -216,7 +219,7 @@ class BlockService : Service() {
             target = foreground
         }
         // Bloqueio de sites ligado mas sem funcionar (VPN desligada, DNS privado com nome): o navegador fica fechado.
-        if (verdict == BlockRules.Verdict.ALLOWED && fg != null && !prefs.paused && prefs.webBlock &&
+        if (verdict == BlockRules.Verdict.ALLOWED && fg != null && !prefs.paused && !prefs.vacationToday && prefs.webBlock &&
             (!WebBlockVpn.running || webDnsBypass) && fg in WebBlock.browsers(this)) verdict = BlockRules.Verdict.WEB
         // Pausa obrigatória depois de X minutos seguidos nas apps marcadas (mesmo com minutos no banco).
         if ((verdict == BlockRules.Verdict.SPENDING || verdict == BlockRules.Verdict.PASS) &&
@@ -469,6 +472,8 @@ class BlockService : Service() {
         const val NOTIF_ID = 2
 
         @Volatile private var instance: BlockService? = null
+        private val VACATION_FREE = setOf(BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO,
+            BlockRules.Verdict.SPENDING, BlockRules.Verdict.PASS)
         /** O vigia está a correr (para o "Está tudo a funcionar?"). */
         val isRunning get() = instance != null
         /** Última volta do ciclo do vigia. */
@@ -507,7 +512,7 @@ class BlockService : Service() {
         /** A missão mais antiga por fazer que já devia tapar o ecrã (ou null). */
         fun overdueNow(p: Prefs): Occ? {
             val delay = p.coverDelay
-            if (delay < 0 || p.paused || p.focusActive || p.badToday) return null
+            if (delay < 0 || p.paused || p.focusActive || p.badToday || p.vacationToday) return null
             val dt = java.time.LocalDateTime.now()
             val today = dt.toLocalDate()
             val nowMin = dt.hour * 60 + dt.minute

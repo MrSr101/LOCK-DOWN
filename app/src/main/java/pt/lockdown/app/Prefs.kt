@@ -285,6 +285,7 @@ class Prefs(ctx: Context) {
 
     /** 10 pontos = 1 minuto. */
     fun addPoints(points: Int) = synchronized(BANK) {
+        if (pointsFrozen) return@synchronized
         bankMs += points * 6_000L
         val today = today()
         val before = if (str("pointsDay") == today) int("pointsToday", 0) else 0
@@ -471,6 +472,48 @@ class Prefs(ctx: Context) {
 
     val badDays: Set<LocalDate> get() = dates("badDays")
     val badToday get() = LocalDate.now() in badDays
+
+    // ---------- Férias e modo anónimo ----------
+
+    val vacationDays: Set<LocalDate> get() = dates("ferias")
+    val vacationToday get() = LocalDate.now() in vacationDays
+    /** Último dia das férias marcadas (ou null se não há férias de hoje para a frente). */
+    val vacationEnd: LocalDate? get() = vacationDays.filter { it >= LocalDate.now() }.maxOrNull()
+    fun startVacation(days: Int) {
+        saveDates("ferias", vacationDays + Vacation.plan(LocalDate.now(), days))
+        chargeVacationToday()
+    }
+    /** Acabar as férias: hoje e os dias que faltavam deixam de contar. */
+    fun endVacation() = saveDates("ferias", vacationDays.filter { it < LocalDate.now() }.toSet())
+    /** Cobra o dia de hoje se já passaste as 2 semanas do ano (uma vez por dia). */
+    fun chargeVacationToday() = synchronized(BANK) {
+        val today = LocalDate.now()
+        if (!vacationToday || str("feriasPaga") == today.toString()) return@synchronized
+        put("feriasPaga", today.toString())
+        val c = Vacation.costFor(vacationDays, today)
+        if (c > 0) bankMs -= c * 6_000L
+    }
+
+    val incognitoDays: Set<LocalDate> get() = dates("anonimo")
+    var incognitoUntil: Long
+        get() = long("anonimoAte")
+        set(v) = put("anonimoAte", v)
+    val incognito get() = System.currentTimeMillis() < incognitoUntil
+    fun canUseIncognito() = !Incognito.usedThisWeek(incognitoDays, LocalDate.now())
+    /** 2 h com tudo desligado (usa a mesma pausa da emergência, sem código). */
+    fun startIncognito() {
+        addDate("anonimo", LocalDate.now())
+        incognitoUntil = System.currentTimeMillis() + Incognito.HOURS * 3_600_000L
+        pausedUntil = maxOf(pausedUntil, incognitoUntil)
+    }
+    fun endIncognito() {
+        if (pausedUntil == incognitoUntil) pausedUntil = System.currentTimeMillis()
+        incognitoUntil = 0L
+    }
+    /** Nas férias e no modo anónimo não se ganham nem perdem pontos. */
+    val pointsFrozen get() = vacationToday || incognito
+    /** Dias que não quebram as sequências: dia mau e férias. */
+    val streakSkip: Set<LocalDate> get() = badDays + vacationDays
     fun canUseBadDay() = !BadDay.usedThisWeek(badDays, LocalDate.now())
     fun useBadDay() = addDate("badDays", LocalDate.now())
 
@@ -599,8 +642,8 @@ class Prefs(ctx: Context) {
     /** Dias em que acordaste à primeira (desligaste o alarme e passaste a confirmação). */
     val wakeDays: Set<LocalDate> get() = dates("wakeDays")
 
-    val workoutStreak get() = Streaks.current(workoutDays, skip = badDays)
-    val wakeStreak get() = Streaks.current(wakeDays, skip = badDays)
+    val workoutStreak get() = Streaks.current(workoutDays, skip = streakSkip)
+    val wakeStreak get() = Streaks.current(wakeDays, skip = streakSkip)
     val bestWorkoutStreak get() = maxOf(Streaks.best(workoutDays), int("bestWorkoutStreak", 0))
     val bestWakeStreak get() = maxOf(Streaks.best(wakeDays), int("bestWakeStreak", 0))
     val trainedToday get() = LocalDate.now() in workoutDays
@@ -945,7 +988,7 @@ class Prefs(ctx: Context) {
         addDate("chargedNights", night)
         put("bestNightStreak", bestNightStreak)
     }
-    val nightStreak get() = Streaks.current(chargedNights, skip = badDays)
+    val nightStreak get() = Streaks.current(chargedNights, skip = streakSkip)
     val bestNightStreak get() = maxOf(Streaks.best(chargedNights), int("bestNightStreak", 0))
 
     // ---------- Gemini (assistente e leitura) ----------
@@ -1024,7 +1067,7 @@ class Prefs(ctx: Context) {
 
     /** Tira pontos (e os minutos que valem). Os "pontos hoje" podem ficar negativos. */
     fun losePoints(points: Int, penalty: Boolean = true) = synchronized(BANK) {
-        if (points <= 0) return@synchronized
+        if (points <= 0 || pointsFrozen) return@synchronized
         bankMs -= points * 6_000L
         val today = today()
         val before = if (str("pointsDay") == today) int("pointsToday", 0) else 0

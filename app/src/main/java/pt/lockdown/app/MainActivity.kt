@@ -249,7 +249,9 @@ class MainActivity : AppCompatActivity() {
             addView(W.label(context, "Tempo de apps", HELP_BANK))
             addView(W.big(context, minutesText(prefs.bankMs), if (prefs.bankMs > 0) Ui.OK else Ui.TEXT))
             when {
+                prefs.incognito -> addView(W.body(context, "Modo anónimo: os pontos não contam.", muted = true))
                 prefs.paused -> addView(W.body(context, "Pausa de emergência ativa.", muted = true))
+                prefs.vacationToday -> addView(W.body(context, "De férias: os pontos não contam.", muted = true))
                 night -> addView(W.body(context, "Agora é noite: as apps bloqueadas só abrem depois das 11:00.", muted = true))
             }
             addView(Ui.row(context, 4).apply {
@@ -1928,13 +1930,17 @@ class MainActivity : AppCompatActivity() {
             addView(W.label(context, "Agora"))
             addView(W.big(context, when {
                 !ready -> "Desligado"
+                prefs.incognito -> "Anónimo"
                 prefs.paused -> "Em pausa"
+                prefs.vacationToday -> "Férias"
                 night -> "Noite"
                 else -> "Dia"
             }, if (ready) Ui.TEXT else Ui.ACCENT, 34f))
             addView(W.body(context, when {
                 !ready -> "Faltam permissões: vai a Definições e ativa as que estão a vermelho."
+                prefs.incognito -> "Modo anónimo: tudo desligado até às ${BlockService.clock(prefs.incognitoUntil)}."
                 prefs.paused -> "Pausa de emergência. Volta ao normal sozinho."
+                prefs.vacationToday -> "De férias: de dia as apps abrem sem gastar minutos; à noite fecham."
                 night -> "Até às 11:00 as apps escolhidas não abrem, nem com minutos."
                 else -> "As apps escolhidas só abrem enquanto tiveres minutos (tens ${minutesText(prefs.bankMs)})."
             }, muted = true))
@@ -2075,6 +2081,11 @@ class MainActivity : AppCompatActivity() {
             Checkup.summary(Checkup.items(this, healthInfo)).let { (s, bad) ->
                 Category(R.drawable.ic_check, "Está tudo a funcionar?", s, bad)
             },
+            Category(R.drawable.ic_timer, "Férias e modo anónimo", when {
+                prefs.incognito -> "Anónimo até às ${BlockService.clock(prefs.incognitoUntil)}"
+                prefs.vacationToday -> "De férias até ${prefs.vacationEnd?.let { "${it.dayOfMonth}/${it.monthValue}" } ?: "hoje"}"
+                else -> "Férias: ${Vacation.usedUntil(prefs.vacationDays, java.time.LocalDate.now())} de ${Vacation.FREE_DAYS} dias usados"
+            }, false),
         )
     }
 
@@ -2303,6 +2314,64 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
+    /** Dias escolhidos para as próximas férias (antes de carregar em Começar). */
+    private var vacationPick = 7
+
+    /** Definições › Férias e modo anónimo (pedido do David, 17 dez). */
+    private fun vacationPage(page: LinearLayout) {
+        val today = java.time.LocalDate.now()
+        val used = Vacation.usedUntil(prefs.vacationDays, today)
+        page.addView(W.card(this) {
+            addView(W.title(context, "Modo férias", "Escolhes quantos dias. Nas férias não ganhas nem perdes pontos, não há " +
+                "missões, Duolingo nem avisos, e as sequências não se perdem. De dia as apps abrem sem gastar minutos; das " +
+                "22h às 11h ficam fechadas como sempre. Os despertadores continuam (desliga-os se quiseres).\n\n" +
+                "Até ${Vacation.FREE_DAYS} dias por ano é grátis. Cada dia a mais custa ${Vacation.COST} pontos."))
+            if (prefs.vacationToday) {
+                val end = prefs.vacationEnd
+                addView(W.statusDot(context, true, "De férias até " + (end?.let { "${it.dayOfMonth}/${it.monthValue}" } ?: "hoje")))
+                addView(W.body(context, "$used de ${Vacation.FREE_DAYS} dias grátis usados este ano.", muted = true))
+                addView(W.button(context, "Acabar as férias", outlined = true) {
+                    MaterialAlertDialogBuilder(this@MainActivity).setTitle("Acabar as férias agora?")
+                        .setMessage("Tudo volta ao normal já. Hoje e os dias que faltavam não contam.")
+                        .setPositiveButton("Acabar") { _, _ -> prefs.endVacation(); render() }
+                        .setNegativeButton("Cancelar", null).show()
+                })
+            } else {
+                val days = vacationPick
+                val cost0 = Vacation.costOf(prefs.vacationDays, today, days)
+                addView(W.stepper(context, "Dias", "$days",
+                    { vacationPick = (days - 1).coerceAtLeast(1); render() },
+                    { vacationPick = (days + 1).coerceAtMost(Vacation.MAX_DAYS); render() }))
+                addView(W.body(context, "$used de ${Vacation.FREE_DAYS} dias grátis usados este ano." +
+                    if (cost0 > 0) " Estas custam $cost0 pontos." else "", muted = true))
+                addView(W.button(context, "Começar férias hoje") {
+                    val cost = Vacation.costOf(prefs.vacationDays, today, days)
+                    MaterialAlertDialogBuilder(this@MainActivity).setTitle("Férias de $days dias?")
+                        .setMessage("A partir de hoje." + if (cost > 0) " Custa $cost pontos (passas as 2 semanas do ano)." else "")
+                        .setPositiveButton("Começar") { _, _ -> prefs.startVacation(days); render() }
+                        .setNegativeButton("Cancelar", null).show()
+                })
+            }
+        })
+        page.addView(W.card(this) {
+            addView(W.title(context, "Modo anónimo", "${Incognito.HOURS} h com a app toda desligada: nada bloqueia, nada " +
+                "avisa, nada toca (nem o despertador) e os pontos não contam. Uma vez por semana (segunda a domingo)."))
+            when {
+                prefs.incognito -> {
+                    addView(W.statusDot(context, true, "Ligado até às ${BlockService.clock(prefs.incognitoUntil)}"))
+                    addView(W.button(context, "Acabar já", outlined = true) { prefs.endIncognito(); render() })
+                }
+                !prefs.canUseIncognito() -> addView(W.body(context, "Já usaste esta semana. Volta a dar na segunda.", muted = true))
+                else -> addView(W.button(context, "Ligar ${Incognito.HOURS} h") {
+                    MaterialAlertDialogBuilder(this@MainActivity).setTitle("Modo anónimo durante ${Incognito.HOURS} h?")
+                        .setMessage("Só dá uma vez por semana. Mesmo que acabes antes, conta como usado.")
+                        .setPositiveButton("Ligar") { _, _ -> prefs.startIncognito(); render() }
+                        .setNegativeButton("Cancelar", null).show()
+                })
+            }
+        })
+    }
+
     private fun applyFix(fix: Checkup.Fix) = tryStart {
         val pkg = Uri.parse("package:$packageName")
         when (fix) {
@@ -2398,6 +2467,7 @@ class MainActivity : AppCompatActivity() {
         }))
         when (settingsSection) {
             SETTINGS_CHECK -> checkPage(page)
+            SETTINGS_VACATION -> vacationPage(page)
             SETTINGS_LINKS -> linksPage(page)
             SETTINGS_CLEAN -> cleanupPage(page)
             SETTINGS_AI -> aiPage(page)
@@ -2627,6 +2697,7 @@ class MainActivity : AppCompatActivity() {
         const val SETTINGS_CLEAN = 6
         const val SETTINGS_AI = 7
         const val SETTINGS_CHECK = 8
+        const val SETTINGS_VACATION = 9
         private const val REQ_LOCATION_CHECK = 18
         private val WARN = android.graphics.Color.parseColor("#F5B544")
         private const val HELP_CHECK = "Cada forma de ganhar ou gastar pontos, e se está a funcionar agora:\n\n" +
