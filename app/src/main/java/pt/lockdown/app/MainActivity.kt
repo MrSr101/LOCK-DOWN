@@ -225,7 +225,7 @@ class MainActivity : AppCompatActivity() {
                 else -> "Ginásio guardado"
             }
             addView(W.statusDot(context, prefs.hasGym && Gym.hasBackground(context), gymText))
-            addView(W.body(context, "Ficar 20+ min no ginásio dá 5 pontos por minuto (até 300 por visita). " +
+            addView(W.body(context, "Ficar 20 min a 3 h no ginásio dá 5 pontos por minuto (até 300 por visita). " +
                 "Se o relógio também registar o treino, conta o maior dos dois.", muted = true))
             if (prefs.hasGym && !Gym.hasBackground(context)) {
                 addView(W.button(context, "Permitir localização \"sempre\"") {
@@ -238,6 +238,14 @@ class MainActivity : AppCompatActivity() {
                     requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
                         Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION)
                 } else saveGym()
+            })
+            if (prefs.hasGym) addView(W.button(context, "Apagar ginásio", R.drawable.ic_delete, outlined = true) {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle("Apagar o ginásio guardado?")
+                    .setMessage("A visita em curso não dá pontos. Depois guardas o sítio certo quando lá estiveres.")
+                    .setPositiveButton("Apagar") { _, _ -> Gym.clear(this@MainActivity); render() }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
             })
         })
 

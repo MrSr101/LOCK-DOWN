@@ -17,7 +17,7 @@ import com.google.android.gms.location.Priority
 
 /**
  * Ginásio por localização: guardas o sítio uma vez e, sempre que lá ficas pelo menos 20 minutos,
- * ganhas 5 pontos por minuto (máximo 300 pontos = 30 min por visita).
+ * ganhas 5 pontos por minuto (máximo 300 pontos = 30 min por visita). Visitas com mais de 3 h não contam.
  * Se o relógio também registar o treino, conta o maior dos dois (não soma duas vezes).
  */
 object Gym {
@@ -73,8 +73,21 @@ object Gym {
         } catch (_: SecurityException) {}
     }
 
+    /** Mais de 3 horas seguidas "no ginásio" não é treino (é casa ou trabalho): não conta. */
+    const val MAX_MINUTES = 180
+
     fun points(minutes: Long): Int =
-        if (minutes < MIN_MINUTES) 0 else (minutes * POINTS_PER_MIN).toInt().coerceAtMost(MAX_POINTS)
+        if (minutes < MIN_MINUTES || minutes > MAX_MINUTES) 0
+        else (minutes * POINTS_PER_MIN).toInt().coerceAtMost(MAX_POINTS)
+
+    /** Apaga o ginásio guardado (e a visita em curso, sem dar pontos). */
+    fun clear(ctx: Context) {
+        try { LocationServices.getGeofencingClient(ctx).removeGeofences(pending(ctx)) } catch (_: Exception) {}
+        val p = Prefs(ctx)
+        p.gymLat = Double.NaN
+        p.gymLon = Double.NaN
+        p.gymEnter = 0L
+    }
 }
 
 class GymReceiver : BroadcastReceiver() {
