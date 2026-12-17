@@ -97,8 +97,8 @@ object Checkup {
             !p.hasGym -> Item("Ginásio", State.OFF, "Sítio do ginásio por guardar.", Fix.GYM_PLACE, "Guardar")
             !Gym.hasForeground(ctx) -> Item("Ginásio", State.BAD, "Falta a localização.", Fix.LOCATION, "Permitir")
             !lm.isLocationEnabled -> Item("Ginásio", State.BAD, "A localização do telemóvel está desligada.", Fix.LOCATION_ON, "Ligar")
-            !Gym.hasBackground(ctx) -> Item("Ginásio", State.WARN,
-                "O botão \"Estou no ginásio\" funciona. Para avisar quando chegas falta a localização \"Permitir sempre\".",
+            !Gym.hasBackground(ctx) -> Item("Ginásio", State.BAD,
+                "Falta a localização \"Permitir sempre\": sem ela o \"Estou no ginásio\" não liga.",
                 Fix.BG_LOCATION, "Permitir")
             else -> Item("Ginásio", State.OK, "Sítio guardado, localização ligada" +
                 (p.gymCheckedAt.takeIf { it > 0 }?.let { " · última confirmação ${whenText(it)}" } ?: ""))
