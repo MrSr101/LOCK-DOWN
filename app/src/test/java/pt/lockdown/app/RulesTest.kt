@@ -60,11 +60,5 @@ class RulesTest {
         assertEquals("a b c", AlarmDef.decode(b.encode())!!.label)
     }
 
-    @Test fun codigoDeEmergencia() {
-        val code = Emergency.newCode()
-        assertEquals(6, code.length)
-        assertTrue(code.all { it.isDigit() })
-        assertEquals(Emergency.hash(code), Emergency.hash(code))
-        assertFalse(Emergency.hash(code) == Emergency.hash("000000x"))
-    }
+    // Códigos de emergência: ver TotpTest.
 }
