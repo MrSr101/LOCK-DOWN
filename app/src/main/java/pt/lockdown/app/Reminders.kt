@@ -102,8 +102,12 @@ object Reminders {
         val awake = p.morningSent == today.toString() || Plan.minutesSinceBed(nowMin, bed) == null
         for (o in p.occurrencesOn(today)) {
             if (p.isDone(o, today)) { nm(ctx).cancel(missionNotifId(o)); continue }
+            // Acabou o dia da missão (hora de deitar) ou ainda não chegou o primeiro aviso de hoje (é a de ontem):
+            // a notificação, que não se tira à mão, sai.
+            if (nowMin >= Plan.missionEnd(o.minute, bed)) { nm(ctx).cancel(missionNotifId(o)); continue }
             if (p.doKey == o.key && p.doUntil > System.currentTimeMillis()) continue // já estás a fazer
-            val slot = Plan.lastDue(Plan.missionSlots(o.minute, bed, p.missionPreHours), nowMin) ?: continue
+            val slot = Plan.lastDue(Plan.missionSlots(o.minute, bed, p.missionPreHours), nowMin)
+                ?: run { nm(ctx).cancel(missionNotifId(o)); null } ?: continue
             if (slot <= p.lastReminder(o.key)) continue
             p.setLastReminder(o.key, slot)
             if (awake) missionNotification(ctx, o, today, Plan.phase(slot, o.minute), o.minute - nowMin)
@@ -147,14 +151,29 @@ object Reminders {
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open(ctx, MainActivity.TAB_MISSOES, 0))
             .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), "Feito", done).build())
-            .setAutoCancel(true)
-        // Na hora (ou depois): "Estou a fazer" abre o temporizador com tempo à escolha.
+            .setAutoCancel(phase == Plan.Phase.BEFORE)
+        // Na hora (ou depois): "Estou a fazer" abre o temporizador com tempo à escolha, e o aviso não se tira
+        // (deslizar faz com que volte 5 s depois); sai com Feito.
         if (phase != Plan.Phase.BEFORE) {
+            n.setOngoing(true).setDeleteIntent(Sticky.onDelete(ctx, Sticky.MISSION, o.key, day.toString()))
             val doing = PendingIntent.getActivity(ctx, missionNotifId(o) + 500_000,
                 DoActivity.intent(ctx, o.mission.name, o.key, day), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             n.addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_timer), "Estou a fazer", doing).build())
         }
         try { nm(ctx).notify(missionNotifId(o), n.build()) } catch (_: SecurityException) {}
+    }
+
+    /** Tiraste o aviso de uma missão por fazer: volta (só se ainda for hoje, antes de deitar e por fazer). */
+    fun repost(ctx: Context, key: String, day: String) {
+        val p = Prefs(ctx)
+        val now = LocalDateTime.now()
+        val today = now.toLocalDate()
+        if (day != today.toString()) return
+        val o = p.occurrencesOn(today).firstOrNull { it.key == key } ?: return
+        if (p.isDone(o, today) || (p.doKey == o.key && p.doUntil > System.currentTimeMillis())) return
+        val nowMin = now.hour * 60 + now.minute
+        if (nowMin < o.minute || nowMin >= Plan.missionEnd(o.minute, Night.bedMinute(p))) return
+        missionNotification(ctx, o, today, Plan.phase(nowMin, o.minute), o.minute - nowMin)
     }
 
     /**

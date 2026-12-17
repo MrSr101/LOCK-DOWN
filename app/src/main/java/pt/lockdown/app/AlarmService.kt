@@ -62,6 +62,7 @@ class AlarmService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        running = this
         val prefs = Prefs(this)
         if (intent?.action == ACTION_STOP) {
             finishRinging()
@@ -261,6 +262,7 @@ class AlarmService : Service() {
     }
 
     override fun onDestroy() {
+        if (running === this) running = null
         handler.removeCallbacks(loop)
         player?.release()
         tone?.release()
@@ -283,6 +285,7 @@ class AlarmService : Service() {
             .setContentText(text)
             .setCategory(Notification.CATEGORY_ALARM)
             .setOngoing(true)
+            .setDeleteIntent(Sticky.onDelete(this, Sticky.ALARM))
             .setContentIntent(full)
             .setFullScreenIntent(full, true)
             .build()
@@ -301,6 +304,14 @@ class AlarmService : Service() {
 
         /** Modo que está a tocar agora, ou null. */
         @Volatile var currentMode: String? = null
+        @Volatile private var running: AlarmService? = null
+
+        /** Tiraram a notificação do alarme enquanto toca: volta a pô-la. */
+        fun repost() {
+            val s = running ?: return
+            val m = currentMode ?: return
+            try { s.getSystemService(NotificationManager::class.java).notify(NOTIF_ID, s.notification(m)) } catch (_: Exception) {}
+        }
 
         fun start(ctx: Context, mode: String) {
             ctx.startForegroundService(Intent(ctx, AlarmService::class.java).putExtra(EXTRA_MODE, mode))

@@ -236,6 +236,7 @@ class DoService : Service(), TextToSpeech.OnInitListener {
                 .setWhen(p.doUntil)
                 .setShowWhen(true)
                 .setOngoing(true)
+                .setDeleteIntent(Sticky.onDelete(ctx, Sticky.DO))
                 .setContentIntent(open(ctx))
                 .actions(ctx)
                 .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_delete), "Parar",

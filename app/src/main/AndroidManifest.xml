@@ -187,6 +187,10 @@
             android:exported="false" />
 
         <receiver
+            android:name=".StickyReceiver"
+            android:exported="false" />
+
+        <receiver
             android:name=".LockWidget"
             android:exported="false"
             android:label="LOCK Down">

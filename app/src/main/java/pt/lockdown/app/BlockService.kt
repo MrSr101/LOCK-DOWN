@@ -88,6 +88,7 @@ class BlockService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
+            .setDeleteIntent(Sticky.onDelete(this, Sticky.STATUS)) // tiraste-a? volta daqui a 5 s
         if (!art) return b.setStyle(Notification.BigTextStyle().bigText("$text\n${data.nudge}")).build()
         try {
             // Largura útil de uma notificação: o ecrã menos as margens.
@@ -449,6 +450,12 @@ class BlockService : Service() {
         }
 
         /** Tempo gasto hoje nas apps bloqueadas (inclui o que ainda não foi guardado). */
+        /** A notificação permanente foi tirada à mão: volta a pô-la. */
+        fun repost(ctx: Context) {
+            val s = instance
+            if (s != null) s.refreshStatus(force = true) else start(ctx)
+        }
+
         fun clock(ms: Long): String = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
             .toLocalTime().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
 

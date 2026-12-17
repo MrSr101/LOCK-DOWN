@@ -95,7 +95,7 @@ object Gamify {
         ctx.getSystemService(NotificationManager::class.java).cancel(ID_FOCUS)
     }
 
-    private fun focusNotification(ctx: Context) {
+    fun focusNotification(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_FOCUS, "Modo foco", NotificationManager.IMPORTANCE_LOW))
         val p = Prefs(ctx)
@@ -110,6 +110,7 @@ object Gamify {
             .setWhen(p.focusUntil)
             .setShowWhen(true)
             .setOngoing(true)
+            .setDeleteIntent(Sticky.onDelete(ctx, Sticky.FOCUS))
             .setContentIntent(open)
             .build()
         try { nm.notify(ID_FOCUS, n) } catch (_: SecurityException) {}
