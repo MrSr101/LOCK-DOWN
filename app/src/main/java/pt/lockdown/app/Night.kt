@@ -15,10 +15,10 @@ object Plan {
     /** Durante quanto tempo depois da hora de deitar se insiste para pôr a carregar. */
     const val BED_NAG_MINUTES = 120
     const val BED_NAG_EVERY_MS = 10 * 60_000L
-    /** Avisos de cada missão: à hora marcada e depois de 2 em 2 horas, até às 22:00 (no máximo 4). */
-    const val MISSION_EVERY = 120
-    const val MISSION_LAST = 22 * 60
-    const val MISSION_MAX = 4
+    /** Avisos de cada missão: de hora a hora antes; de 30 em 30 min durante 2 h depois; depois de 5 em 5 min. */
+    const val AFTER_EVERY = 30
+    const val AFTER_WINDOW = 120
+    const val LATE_EVERY = 5
     const val MORNING = 11 * 60
 
     /** Minutos desde a hora de deitar, se estamos entre a hora de deitar e as 11:00; senão null. */
@@ -34,19 +34,40 @@ object Plan {
         return now.minusMinutes(since.toLong()).toLocalDate()
     }
 
-    /** Horas (minutos do dia) dos avisos de uma missão marcada para [start]. */
-    fun missionSlots(start: Int): List<Int> {
-        val out = mutableListOf(start)
-        var t = start + MISSION_EVERY
-        while (t < MISSION_LAST && out.size < MISSION_MAX) { out.add(t); t += MISSION_EVERY }
+    /** Fim dos avisos de uma missão: a hora de deitar (ou meia-noite, se a missão for depois dela). */
+    fun missionEnd(start: Int, bed: Int) = if (bed > start) bed else 24 * 60
+
+    /**
+     * Horas (minutos do dia) dos avisos de uma missão marcada para [start]:
+     * [preHours] avisos antes (de hora a hora), à hora certa, de 30 em 30 min durante 2 h
+     * e depois de 5 em 5 min, até à hora de deitar.
+     */
+    fun missionSlots(start: Int, bed: Int, preHours: Int): List<Int> {
+        val end = missionEnd(start, bed)
+        val out = mutableListOf<Int>()
+        for (k in preHours downTo 1) start.minus(60 * k).takeIf { it >= 0 }?.let { out += it }
+        out += start
+        var t = start + AFTER_EVERY
+        while (t <= start + AFTER_WINDOW && t < end) { out += t; t += AFTER_EVERY }
+        t = start + AFTER_WINDOW + LATE_EVERY
+        while (t < end) { out += t; t += LATE_EVERY }
         return out
     }
 
-    /** Quantos avisos já deviam ter saído até [now]. */
-    fun slotsDue(start: Int, now: Int) = missionSlots(start).count { it <= now }
+    /** O último aviso que já devia ter saído até [now], ou null. */
+    fun lastDue(slots: List<Int>, now: Int) = slots.lastOrNull { it <= now }
 
     /** Próximo aviso depois de [now], ou null. */
-    fun nextSlot(start: Int, now: Int) = missionSlots(start).firstOrNull { it > now }
+    fun nextSlot(slots: List<Int>, now: Int) = slots.firstOrNull { it > now }
+
+    enum class Phase { BEFORE, NOW, AFTER, LATE }
+
+    fun phase(slot: Int, start: Int) = when {
+        slot < start -> Phase.BEFORE
+        slot == start -> Phase.NOW
+        slot <= start + AFTER_WINDOW -> Phase.AFTER
+        else -> Phase.LATE
+    }
 }
 
 /** Hora de deitar: lembrar de pôr a carregar longe da cama e ligar o "Não incomodar". */

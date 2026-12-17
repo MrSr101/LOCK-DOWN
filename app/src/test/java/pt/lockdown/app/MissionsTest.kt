@@ -33,29 +33,47 @@ class MissionsTest {
         assertNull(Plan.nightOf(LocalDateTime.of(2026, 12, 21, 12, 0), bed))
     }
 
-    @Test fun missionRemindersEveryTwoHoursUntil22() {
-        assertEquals(listOf(19 * 60, 21 * 60), Plan.missionSlots(19 * 60))
-        assertEquals(listOf(8 * 60, 10 * 60, 12 * 60, 14 * 60), Plan.missionSlots(8 * 60)) // no máximo 4
-        assertEquals(listOf(22 * 60 + 30), Plan.missionSlots(22 * 60 + 30)) // depois das 22:00 só um aviso
-        assertEquals(0, Plan.slotsDue(19 * 60, 18 * 60 + 59))
-        assertEquals(1, Plan.slotsDue(19 * 60, 19 * 60))
-        assertEquals(2, Plan.slotsDue(19 * 60, 23 * 60))
-        assertEquals(21 * 60, Plan.nextSlot(19 * 60, 19 * 60))
-        assertNull(Plan.nextSlot(19 * 60, 21 * 60))
+    @Test fun missionRemindersBeforeAndAfter() {
+        val bed = 23 * 60
+        val slots = Plan.missionSlots(19 * 60, bed, 3)
+        // antes: 16:00, 17:00, 18:00 · à hora: 19:00 · depois: 19:30 … 21:00 · depois de 5 em 5 min até às 23:00
+        assertEquals(listOf(16 * 60, 17 * 60, 18 * 60, 19 * 60, 19 * 60 + 30, 20 * 60, 20 * 60 + 30, 21 * 60),
+            slots.take(8))
+        assertEquals(21 * 60 + 5, slots[8])
+        assertEquals(22 * 60 + 55, slots.last())
+        assertTrue(slots.all { it < bed })
+        assertEquals(Plan.Phase.BEFORE, Plan.phase(18 * 60, 19 * 60))
+        assertEquals(Plan.Phase.NOW, Plan.phase(19 * 60, 19 * 60))
+        assertEquals(Plan.Phase.AFTER, Plan.phase(21 * 60, 19 * 60))
+        assertEquals(Plan.Phase.LATE, Plan.phase(21 * 60 + 5, 19 * 60))
+        assertEquals(20 * 60, Plan.lastDue(slots, 20 * 60 + 10))
+        assertEquals(20 * 60 + 30, Plan.nextSlot(slots, 20 * 60 + 10))
+        assertNull(Plan.lastDue(slots, 15 * 60))
+        // sem avisos antes; missão depois da hora de deitar só avisa até à meia-noite
+        assertEquals(8 * 60, Plan.missionSlots(8 * 60, bed, 0).first())
+        assertEquals(listOf(23 * 60 + 30), Plan.missionSlots(23 * 60 + 30, bed, 0))
+        // a missão das 00:30 não avisa às 23:30 do dia anterior
+        assertEquals(30, Plan.missionSlots(30, bed, 2).first())
     }
 
-    @Test fun missionDaysAndEncoding() {
-        val m = Mission(7, "Levar o lixo", setOf(2, 4), 21, 15)
+    @Test fun missionWithSeveralTimes() {
+        val m = Mission(7, "Levar os irmãos", listOf(MTime(setOf(1, 2, 3, 4, 5), 8 * 60), MTime(setOf(3), 15 * 60)))
         assertEquals(m, Mission.decode(m.encode()))
-        assertTrue(m.dueOn(LocalDate.of(2026, 12, 22))) // terça
-        assertFalse(m.dueOn(LocalDate.of(2026, 12, 21))) // segunda
-        val once = Mission(8, "Ir aos correios", emptySet(), 10, 0, "2026-12-17")
+        assertEquals(listOf(8 * 60, 15 * 60), m.timesOn(LocalDate.of(2026, 12, 23))) // quarta
+        assertEquals(listOf(8 * 60), m.timesOn(LocalDate.of(2026, 12, 22))) // terça
+        assertFalse(m.dueOn(LocalDate.of(2026, 12, 26))) // sábado
+        val once = Mission(8, "Ir aos correios", listOf(MTime(emptySet(), 10 * 60)), "2026-12-17")
         assertEquals(once, Mission.decode(once.encode()))
         assertTrue(once.dueOn(LocalDate.of(2026, 12, 17)))
         assertFalse(once.dueOn(LocalDate.of(2026, 12, 18)))
+        assertTrue(once.isOnce)
+        // missões guardadas pela versão 0.3 continuam a funcionar
+        val old = Mission.decode("2|Limpar a cozinha|1,2,3,4,5,6,7|19|0|")!!
+        assertEquals(listOf(MTime((1..7).toSet(), 19 * 60)), old.times)
         assertEquals("Limpar a cozinha", Mission.DEFAULTS.first { it.id == 2 }.name)
-        // separadores não estragam a lista
-        assertEquals("a b c", Mission.decode(Mission(1, "a|b;c", setOf(1), 9, 0).encode())!!.name)
+        assertEquals("a b c d", Mission.decode(Mission(1, "a|b;c/d", listOf(MTime(setOf(1), 540))).encode())!!.name)
+        assertEquals("7:900", Occ(m, 15 * 60).key)
+        assertEquals("15:00", Occ(m, 15 * 60).time)
     }
 
     @Test fun photoSimilarity() {

@@ -63,7 +63,7 @@ object Summary {
         var done = 0
         var d = start
         while (!d.isAfter(today)) {
-            for (m in p.missionsOn(d)) { due++; if (p.isDone(m.id, d)) done++ }
+            for (o in p.occurrencesOn(d)) { due++; if (p.isDone(o, d)) done++ }
             d = d.plusDays(1)
         }
         val used = p.dayLog("used")

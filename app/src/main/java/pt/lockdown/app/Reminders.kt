@@ -89,17 +89,24 @@ object Reminders {
 
     // ---------- Missões ----------
 
+    const val BONUS_POINTS = 1000
+
+    /** Notificação de cada vez de uma missão (a mesma missão pode ter várias horas). */
+    fun missionNotifId(o: Occ) = 10_000 + o.mission.id * 1440 + o.minute
+
     private fun missions(ctx: Context, p: Prefs, now: LocalDateTime) {
         val today = now.toLocalDate()
         val nowMin = now.hour * 60 + now.minute
+        val bed = Night.bedMinute(p)
         if (nowMin >= Plan.MORNING && p.morningSent != today.toString()) morning(ctx)
-        for (m in p.missionsOn(today)) {
-            if (p.isDone(m.id, today)) { nm(ctx).cancel(missionNotifId(m.id)); continue }
-            val due = Plan.slotsDue(m.minuteOfDay, nowMin)
-            if (due > p.remindersSent(m.id)) {
-                p.setRemindersSent(m.id, due)
-                missionNotification(ctx, m, today, first = due == 1)
-            }
+        // Antes de desligares o alarme (de madrugada), não há avisos de missões.
+        val awake = p.morningSent == today.toString() || Plan.minutesSinceBed(nowMin, bed) == null
+        for (o in p.occurrencesOn(today)) {
+            if (p.isDone(o, today)) { nm(ctx).cancel(missionNotifId(o)); continue }
+            val slot = Plan.lastDue(Plan.missionSlots(o.minute, bed, p.missionPreHours), nowMin) ?: continue
+            if (slot <= p.lastReminder(o.key)) continue
+            p.setLastReminder(o.key, slot)
+            if (awake) missionNotification(ctx, o, today, Plan.phase(slot, o.minute), o.minute - nowMin)
         }
     }
 
@@ -109,29 +116,59 @@ object Reminders {
         val p = Prefs(ctx)
         val today = LocalDate.now()
         p.morningSent = today.toString()
-        val list = p.missionsOn(today).filter { !p.isDone(it.id, today) }
+        val list = p.occurrencesOn(today).filter { !p.isDone(it, today) }
         if (list.isEmpty()) return
         notify(ctx, ID_MORNING, CH_MISSIONS, "📋 Missões de hoje (${list.size})",
-            list.joinToString("\n") { "• %02d:%02d  %s".format(it.hour, it.minute, it.name) },
+            list.joinToString("\n") { "• ${it.time}  ${it.mission.name}" } +
+                "\nTodas feitas = +$BONUS_POINTS pontos 🎁",
             open(ctx, MainActivity.TAB_MISSOES, 0))
     }
 
-    private fun missionNotification(ctx: Context, m: Mission, day: LocalDate, first: Boolean) {
-        val done = PendingIntent.getBroadcast(ctx, missionNotifId(m.id),
-            Intent(ctx, MissionReceiver::class.java).putExtra(MissionReceiver.EXTRA_ID, m.id)
+    private fun missionNotification(ctx: Context, o: Occ, day: LocalDate, phase: Plan.Phase, minutesLeft: Int) {
+        val done = PendingIntent.getBroadcast(ctx, missionNotifId(o),
+            Intent(ctx, MissionReceiver::class.java).putExtra(MissionReceiver.EXTRA_KEY, o.key)
                 .putExtra(MissionReceiver.EXTRA_DAY, day.toString()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-        val hour = "%02d:%02d".format(m.hour, m.minute)
+        val name = o.mission.name
+        val (title, text) = when (phase) {
+            Plan.Phase.BEFORE -> {
+                val h = (minutesLeft + 59) / 60
+                "⏳ Daqui a $h h: $name" to "Às ${o.time}. Já te vais preparando."
+            }
+            Plan.Phase.NOW -> "✅ $name" to "Está na hora (${o.time}). Carrega em Feito quando acabares."
+            Plan.Phase.AFTER -> "⏰ $name" to "Ainda por fazer (era às ${o.time}). Já está?"
+            Plan.Phase.LATE -> "🚨 $name" to "Já passaram mais de 2 h. Faz agora e carrega em Feito. " +
+                "Todas feitas = +$BONUS_POINTS pontos."
+        }
         val n = Notification.Builder(ctx, CH_MISSIONS)
             .setSmallIcon(R.drawable.ic_check)
-            .setContentTitle("✅ ${m.name}")
-            .setContentText(if (first) "Está na hora ($hour). Carrega em Feito quando acabares."
-                else "Ainda por fazer (era para as $hour). Já está?")
+            .setContentTitle(title)
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open(ctx, MainActivity.TAB_MISSOES, 0))
             .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), "Feito", done).build())
             .setAutoCancel(true)
             .build()
-        try { nm(ctx).notify(missionNotifId(m.id), n) } catch (_: SecurityException) {}
+        try { nm(ctx).notify(missionNotifId(o), n) } catch (_: SecurityException) {}
+    }
+
+    /**
+     * Marca uma vez de uma missão como feita (ou por fazer). Se ficarem todas as de hoje feitas,
+     * dá o prémio (uma vez por dia). Devolve true se deu o prémio agora.
+     */
+    fun setDone(ctx: Context, key: String, day: LocalDate, done: Boolean): Boolean {
+        val p = Prefs(ctx)
+        p.setDone(key, day, done)
+        p.occurrencesOn(day).firstOrNull { it.key == key }?.let { nm(ctx).cancel(missionNotifId(it)) }
+        val today = LocalDate.now()
+        if (!done || day != today || p.missionBonusDay == today.toString()) return false
+        val all = p.occurrencesOn(today)
+        if (all.isEmpty() || !all.all { p.isDone(it, today) }) return false
+        p.missionBonusDay = today.toString()
+        p.addPoints(BONUS_POINTS)
+        Notify.points(ctx, "🎉 Missões de hoje todas feitas!",
+            "+$BONUS_POINTS pontos = +${BONUS_POINTS / 10} min de apps. Grande dia! 💪")
+        return true
     }
 
     // ---------- Comum ----------
@@ -174,11 +211,17 @@ object Reminders {
                     .atZone(ZoneId.systemDefault()).toLocalDateTime().coerceAtLeast(now.plusMinutes(1))
             }
         }
-        for (m in p.missionsOn(today)) {
-            if (p.isDone(m.id, today)) continue
-            Plan.nextSlot(m.minuteOfDay, nowMin)?.let { c += today.atTime(it / 60, it % 60) }
+        val bed = Night.bedMinute(p)
+        for (o in p.occurrencesOn(today)) {
+            if (p.isDone(o, today)) continue
+            Plan.nextSlot(Plan.missionSlots(o.minute, bed, p.missionPreHours), nowMin)
+                ?.let { c += today.atTime(it / 60, it % 60) }
         }
-        for (m in p.missionsOn(today.plusDays(1))) c += today.plusDays(1).atTime(m.hour, m.minute)
+        val tomorrow = today.plusDays(1)
+        for (o in p.occurrencesOn(tomorrow)) {
+            val first = Plan.missionSlots(o.minute, bed, p.missionPreHours).first()
+            c += tomorrow.atTime(first / 60, first % 60)
+        }
         c += if (nowMin < Plan.MORNING) today.atTime(11, 0) else today.plusDays(1).atTime(11, 0)
         val at = c.filter { it.isAfter(now) }.minOrNull() ?: return
         Scheduler.scheduleReminders(ctx, at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
@@ -188,16 +231,14 @@ object Reminders {
 /** Botão "Feito" nas notificações das missões. */
 class MissionReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
-        val id = intent.getIntExtra(EXTRA_ID, -1)
-        if (id < 0) return
+        val key = intent.getStringExtra(EXTRA_KEY) ?: return
         val day = intent.getStringExtra(EXTRA_DAY)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
-        Prefs(ctx).setDone(id, day, true)
-        ctx.getSystemService(NotificationManager::class.java).cancel(Reminders.missionNotifId(id))
+        Reminders.setDone(ctx, key, day, true)
         try { BlockService.start(ctx) } catch (_: Exception) {} // atualiza a notificação permanente
     }
 
     companion object {
-        const val EXTRA_ID = "id"
+        const val EXTRA_KEY = "key"
         const val EXTRA_DAY = "day"
     }
 }

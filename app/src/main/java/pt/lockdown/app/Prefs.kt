@@ -28,42 +28,68 @@ data class AlarmDef(
     }
 }
 
+/** Uma hora de uma missão: minuto do dia e dias da semana (1 = segunda … 7 = domingo; vazio = só no dia da missão). */
+data class MTime(val days: Set<Int>, val minute: Int) {
+    val hour get() = minute / 60
+    val min get() = minute % 60
+}
+
 /**
- * Uma missão (tarefa do dia). Dias: 1 = segunda … 7 = domingo.
- * Sem dias, é só para o dia [once] (aaaa-mm-dd).
+ * Uma missão (tarefa). Pode ter várias horas, cada uma nos seus dias
+ * (ex.: levar os irmãos às 08:00 nos dias úteis e às 15:00 à quarta).
+ * Horas sem dias são só para o dia [once] (aaaa-mm-dd).
  */
 data class Mission(
     val id: Int,
     val name: String,
-    val days: Set<Int>,
-    val hour: Int,
-    val minute: Int,
+    val times: List<MTime>,
     val once: String = "",
 ) {
-    fun dueOn(d: LocalDate) = if (days.isEmpty()) once == d.toString() else d.dayOfWeek.value in days
-    val minuteOfDay get() = hour * 60 + minute
+    /** Horas (minuto do dia) em que esta missão conta no dia [d]. */
+    fun timesOn(d: LocalDate): List<Int> = times.filter {
+        if (it.days.isEmpty()) once == d.toString() else d.dayOfWeek.value in it.days
+    }.map { it.minute }.distinct().sorted()
 
-    fun encode() = listOf(id, name.replace("|", " ").replace(";", " "), days.sorted().joinToString(","),
-        hour, minute, once).joinToString("|")
+    fun dueOn(d: LocalDate) = timesOn(d).isNotEmpty()
+    val isOnce get() = times.all { it.days.isEmpty() }
+
+    fun encode() = listOf(id, name.replace("|", " ").replace(";", " ").replace("/", " "),
+        times.joinToString("/") { t -> t.days.sorted().joinToString(",") + "@" + t.minute }, once).joinToString("|")
 
     companion object {
         fun decode(s: String): Mission? {
             val f = s.split('|')
-            if (f.size < 6) return null
-            return Mission(
-                f[0].toIntOrNull() ?: return null, f[1],
-                f[2].split(',').mapNotNull { it.toIntOrNull() }.toSet(),
-                f[3].toIntOrNull() ?: return null, f[4].toIntOrNull() ?: return null, f[5],
-            )
+            fun days(x: String) = x.split(',').mapNotNull { it.toIntOrNull() }.toSet()
+            return when {
+                // formato antigo (0.3): id|nome|dias|hora|minuto|só-hoje
+                f.size >= 6 -> Mission(f[0].toIntOrNull() ?: return null, f[1],
+                    listOf(MTime(days(f[2]), (f[3].toIntOrNull() ?: return null) * 60 + (f[4].toIntOrNull() ?: return null))),
+                    f[5])
+                f.size == 4 -> Mission(f[0].toIntOrNull() ?: return null, f[1],
+                    f[2].split('/').mapNotNull { t ->
+                        val g = t.split('@')
+                        if (g.size != 2) null else MTime(days(g[0]), g[1].toIntOrNull() ?: return@mapNotNull null)
+                    }, f[3])
+                else -> null
+            }
         }
+
+        private val WEEKDAYS = setOf(1, 2, 3, 4, 5)
+        private val ALL = (1..7).toSet()
 
         /** As missões que o David pediu, para começar. */
         val DEFAULTS = listOf(
-            Mission(1, "Levar os irmãos", setOf(1, 2, 3, 4, 5), 8, 0),
-            Mission(2, "Limpar a cozinha", (1..7).toSet(), 19, 0),
-            Mission(3, "Levar o lixo", (1..7).toSet(), 21, 0),
+            Mission(1, "Levar os irmãos", listOf(MTime(WEEKDAYS, 8 * 60))),
+            Mission(2, "Limpar a cozinha", listOf(MTime(ALL, 19 * 60))),
+            Mission(3, "Levar o lixo", listOf(MTime(ALL, 21 * 60))),
         )
     }
+}
+
+/** Uma vez concreta de uma missão num dia (a mesma missão pode aparecer a várias horas). */
+data class Occ(val mission: Mission, val minute: Int) {
+    val key get() = "${mission.id}:$minute"
+    val time get() = "%02d:%02d".format(minute / 60, minute % 60)
 }
 
 /** Um período que já deu pontos (ginásio, treino caseiro, treino do relógio). */
@@ -431,35 +457,47 @@ class Prefs(ctx: Context) {
         if (i >= 0) list[i] = m else list.add(m)
         // missões "só hoje" de dias que já passaram saem da lista
         val today = LocalDate.now().toString()
-        missions = list.filter { it.days.isNotEmpty() || it.once >= today }.sortedBy { it.minuteOfDay }
+        missions = list.filter { !it.isOnce || it.once >= today }.sortedBy { it.times.minOfOrNull { t -> t.minute } ?: 0 }
     }
 
     fun deleteMission(id: Int) { missions = missions.filter { it.id != id } }
     fun newMissionId() = (missions.maxOfOrNull { it.id } ?: 0) + 1
 
-    fun missionsOn(d: LocalDate = LocalDate.now()) = missions.filter { it.dueOn(d) }.sortedBy { it.minuteOfDay }
+    /** Todas as vezes de todas as missões no dia [d], por hora. */
+    fun occurrencesOn(d: LocalDate = LocalDate.now()): List<Occ> =
+        missions.flatMap { m -> m.timesOn(d).map { Occ(m, it) } }.sortedBy { it.minute }
 
     private val doneSet: Set<String> get() = p.getStringSet("missionsDone", emptySet()) ?: emptySet()
 
-    fun isDone(id: Int, d: LocalDate = LocalDate.now()) = "$id@$d" in doneSet
+    fun isDone(o: Occ, d: LocalDate = LocalDate.now()) = "${o.key}@$d" in doneSet
 
-    fun setDone(id: Int, d: LocalDate, done: Boolean) {
+    fun setDone(key: String, d: LocalDate, done: Boolean) {
         val cut = LocalDate.now().minusDays(70).toString()
         val keep = doneSet.filter { it.substringAfter('@') >= cut }.toMutableSet()
-        if (done) keep.add("$id@$d") else keep.remove("$id@$d")
+        if (done) keep.add("$key@$d") else keep.remove("$key@$d")
         p.edit().putStringSet("missionsDone", keep).apply()
     }
 
-    /** Quantos avisos de cada missão já saíram hoje. */
-    fun remindersSent(id: Int): Int =
+    /** Último aviso (minuto do dia) que já saiu hoje para cada vez de uma missão; -1 = nenhum. */
+    fun lastReminder(key: String): Int =
         if (str("mFiredDay") == today()) (str("mFired") ?: "").split(',')
-            .firstOrNull { it.startsWith("$id=") }?.substringAfter('=')?.toIntOrNull() ?: 0 else 0
+            .firstOrNull { it.startsWith("$key=") }?.substringAfter('=')?.toIntOrNull() ?: -1 else -1
 
-    fun setRemindersSent(id: Int, n: Int) {
+    fun setLastReminder(key: String, minute: Int) {
         val cur = if (str("mFiredDay") == today()) (str("mFired") ?: "").split(',').filter { it.isNotBlank() } else emptyList()
         put("mFiredDay", today())
-        put("mFired", (cur.filterNot { it.startsWith("$id=") } + "$id=$n").joinToString(","))
+        put("mFired", (cur.filterNot { it.startsWith("$key=") } + "$key=$minute").joinToString(","))
     }
+
+    /** Quantas horas antes da missão começam os avisos (de hora a hora). */
+    var missionPreHours: Int
+        get() = int("missionPreHours", 3)
+        set(v) = put("missionPreHours", v.coerceIn(0, 12))
+
+    /** Dia em que já se ganhou o prémio de todas as missões feitas. */
+    var missionBonusDay: String?
+        get() = str("missionBonusDay")
+        set(v) = put("missionBonusDay", v)
 
     /** Dia em que já saiu o aviso da manhã com as missões. */
     var morningSent: String?

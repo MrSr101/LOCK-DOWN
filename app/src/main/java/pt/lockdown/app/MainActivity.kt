@@ -79,7 +79,10 @@ class MainActivity : AppCompatActivity() {
             menu.add(Menu.NONE, TAB_TREINO, 3, "Treino").setIcon(R.drawable.ic_fitness_center)
             menu.add(Menu.NONE, TAB_DEFINICOES, 4, "Definições").setIcon(R.drawable.ic_settings)
             selectedItemId = tab
-            setOnItemSelectedListener { item -> tab = item.itemId; render(); true }
+            setOnItemSelectedListener { item ->
+                if (item.itemId != tab) settingsSection = -1 // Definições abre sempre na lista
+                tab = item.itemId; render(); true
+            }
         }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -94,6 +97,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         setContentView(root)
+        onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (tab == TAB_DEFINICOES && settingsSection >= 0) { settingsSection = -1; render(); return }
+                isEnabled = false
+                onBackPressedDispatcher.onBackPressed()
+                isEnabled = true
+            }
+        })
         AlarmService.createChannel(this)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -589,8 +600,8 @@ class MainActivity : AppCompatActivity() {
     private fun missionsTab(): View {
         val page = W.page(this)
         val today = java.time.LocalDate.now()
-        val todays = prefs.missionsOn(today)
-        val doneN = todays.count { prefs.isDone(it.id, today) }
+        val todays = prefs.occurrencesOn(today)
+        val doneN = todays.count { prefs.isDone(it, today) }
         page.addView(W.card(this, highlight = true) {
             addView(W.label(context, "Hoje", HELP_MISSIONS))
             if (todays.isEmpty()) {
@@ -603,8 +614,11 @@ class MainActivity : AppCompatActivity() {
                     trackThickness = Ui.dp(context, 8)
                     layoutParams = LinearLayout.LayoutParams(-1, -2)
                 })
-                for (m in todays) addView(missionCheckRow(m, today))
-                if (all) addView(W.body(context, "Tudo feito! 💪", muted = true))
+                addView(W.body(context, if (prefs.missionBonusDay == today.toString())
+                    "🎉 +${Reminders.BONUS_POINTS} pontos ganhos hoje!" else
+                    "🎁 Todas feitas = +${Reminders.BONUS_POINTS} pontos (${Reminders.BONUS_POINTS / 10} min)",
+                    muted = !all).apply { if (all) setTextColor(Ui.OK) })
+                for (o in todays) addView(missionCheckRow(o, today))
             }
         })
         page.addView(W.label(this, "Todas as missões"))
@@ -614,80 +628,106 @@ class MainActivity : AppCompatActivity() {
         return page
     }
 
-    private fun missionCheckRow(m: Mission, day: java.time.LocalDate): View = Ui.row(this, 8).apply {
-        val done = prefs.isDone(m.id, day)
+    private fun missionCheckRow(o: Occ, day: java.time.LocalDate): View = Ui.row(this, 8).apply {
+        val done = prefs.isDone(o, day)
         val box = com.google.android.material.checkbox.MaterialCheckBox(context).apply {
             isChecked = done
             setOnCheckedChangeListener { _, v ->
-                prefs.setDone(m.id, day, v)
-                if (v) getSystemService(NotificationManager::class.java).cancel(Reminders.missionNotifId(m.id))
+                if (Reminders.setDone(context, o.key, day, v)) toast("🎉 Todas feitas! +${Reminders.BONUS_POINTS} pontos")
                 BlockService.start(context)
                 render()
             }
         }
         addView(box)
-        addView(Ui.text(context, m.name, 17f, if (done) Ui.MUTED else Ui.TEXT, bold = !done).apply {
+        addView(Ui.text(context, o.mission.name, 17f, if (done) Ui.MUTED else Ui.TEXT, bold = !done).apply {
             if (done) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
         }, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(Ui.text(context, "%02d:%02d".format(m.hour, m.minute), 14f, Ui.MUTED))
+        addView(Ui.text(context, o.time, 14f, Ui.MUTED))
         setOnClickListener { box.toggle() }
     }
 
-    private fun missionDays(m: Mission) = if (m.days.isEmpty()) "Só hoje" else daysText(m.days)
+    private fun timeLine(t: MTime) = "⏰ %02d:%02d · %s".format(t.hour, t.min, if (t.days.isEmpty()) "Só hoje" else daysText(t.days))
 
     private fun missionCard(m: Mission) = W.card(this) {
         addView(Ui.text(context, m.name, 20f, bold = true))
-        addView(Ui.text(context, "⏰ %02d:%02d · %s".format(m.hour, m.minute, missionDays(m)), 14f, Ui.MUTED))
+        for (t in m.times.sortedBy { it.minute }) addView(Ui.text(context, timeLine(t), 14f, Ui.MUTED))
     }.apply { setOnClickListener { editMission(m) } }
 
     private fun editMission(existing: Mission?) {
-        var m = existing ?: Mission(prefs.newMissionId(), "", (1..7).toSet(), 18, 0)
+        val times = (existing?.times ?: listOf(MTime((1..7).toSet(), 18 * 60))).toMutableList()
         val view = Ui.column(this, 14).apply {
-            val pad = Ui.dp(context, 24); setPadding(pad, Ui.dp(context, 8), pad, 0)
+            val pad = Ui.dp(context, 24); setPadding(pad, Ui.dp(context, 8), pad, Ui.dp(context, 8))
         }
         val til = TextInputLayout(this).apply { hint = "O que é preciso fazer" }
         val name = TextInputEditText(til.context).apply {
-            setText(m.name); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            setText(existing?.name.orEmpty()); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
         til.addView(name)
         view.addView(til, LinearLayout.LayoutParams(-1, -2))
-        val time = Ui.text(this, "⏰ %02d:%02d".format(m.hour, m.minute), 34f, bold = true).apply {
-            gravity = Gravity.CENTER
-            setOnClickListener {
-                val picker = MaterialTimePicker.Builder()
-                    .setTimeFormat(TimeFormat.CLOCK_24H).setHour(m.hour).setMinute(m.minute)
-                    .setTitleText("Hora do aviso").build()
-                picker.addOnPositiveButtonClickListener {
-                    m = m.copy(hour = picker.hour, minute = picker.minute)
-                    text = "⏰ %02d:%02d".format(m.hour, m.minute)
-                }
-                picker.show(supportFragmentManager, "missao")
+        view.addView(Ui.text(this, "Cada hora tem os seus dias. Sem dias escolhidos, é só para hoje.", 13f, Ui.MUTED))
+        val list = Ui.column(this, 12)
+        view.addView(list, LinearLayout.LayoutParams(-1, -2))
+
+        fun fill() {
+            list.removeAllViews()
+            times.forEachIndexed { i, t ->
+                list.addView(Ui.column(this, 6).apply {
+                    background = Ui.round(Ui.CARD2, Ui.dp(context, 16).toFloat())
+                    val pad = Ui.dp(context, 12); setPadding(pad, pad, pad, pad)
+                    addView(Ui.row(context, 8).apply {
+                        addView(Ui.text(context, "⏰ %02d:%02d".format(t.hour, t.min), 28f, bold = true).apply {
+                            setOnClickListener {
+                                val picker = MaterialTimePicker.Builder()
+                                    .setTimeFormat(TimeFormat.CLOCK_24H).setHour(t.hour).setMinute(t.min)
+                                    .setTitleText("Hora do aviso").build()
+                                picker.addOnPositiveButtonClickListener {
+                                    times[i] = times[i].copy(minute = picker.hour * 60 + picker.minute); fill()
+                                }
+                                picker.show(supportFragmentManager, "missao")
+                            }
+                        }, LinearLayout.LayoutParams(0, -2, 1f))
+                        if (times.size > 1) addView(ImageView(context).apply {
+                            setImageResource(R.drawable.ic_delete)
+                            setColorFilter(Ui.MUTED)
+                            contentDescription = "Tirar esta hora"
+                            val p = Ui.dp(context, 8); setPadding(p, p, p, p)
+                            setOnClickListener { times.removeAt(i); fill() }
+                        }, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
+                    })
+                    addView(ChipGroup(context).apply {
+                        for (d in 1..7) addView(Chip(context).apply {
+                            text = java.time.DayOfWeek.of(d).getDisplayName(TextStyle.SHORT, pt).take(3)
+                            isCheckable = true; isChecked = d in times[i].days
+                            setOnCheckedChangeListener { _, v ->
+                                val cur = times[i].days
+                                times[i] = times[i].copy(days = if (v) cur + d else cur - d)
+                            }
+                        })
+                    })
+                }, LinearLayout.LayoutParams(-1, -2))
             }
         }
-        view.addView(time, LinearLayout.LayoutParams(-1, -2))
-        view.addView(Ui.text(this, "Toca na hora para mudar. Sem dias escolhidos, é só para hoje.", 13f, Ui.MUTED)
-            .apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
-        view.addView(ChipGroup(this).apply {
-            for (d in 1..7) addView(Chip(context).apply {
-                text = java.time.DayOfWeek.of(d).getDisplayName(TextStyle.SHORT, pt).take(3)
-                isCheckable = true; isChecked = d in m.days
-                setOnCheckedChangeListener { _, v -> m = m.copy(days = if (v) m.days + d else m.days - d) }
-            })
+        fill()
+        view.addView(W.button(this, "Adicionar outra hora", R.drawable.ic_add, outlined = true) {
+            times.add(MTime((1..7).toSet(), (times.lastOrNull()?.minute ?: 17 * 60) + 60)); fill()
         })
+
         val b = MaterialAlertDialogBuilder(this)
             .setTitle(if (existing == null) "Nova missão" else "Missão")
-            .setView(view)
+            .setView(ScrollView(this).apply { addView(view) })
             .setPositiveButton("Guardar") { _, _ ->
                 val n = name.text?.toString()?.trim().orEmpty()
                 if (n.isEmpty()) { toast("Escreve o nome da missão."); return@setPositiveButton }
-                val once = if (m.days.isEmpty()) java.time.LocalDate.now().toString() else ""
-                prefs.saveMission(m.copy(name = n, once = once))
+                val clean = times.map { it.copy(minute = it.minute.coerceIn(0, 24 * 60 - 1)) }.distinct()
+                val once = if (clean.any { it.days.isEmpty() }) java.time.LocalDate.now().toString() else ""
+                prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, clean, once))
                 Reminders.scheduleNext(this); render()
             }
             .setNegativeButton("Cancelar", null)
         if (existing != null) b.setNeutralButton("Apagar") { _, _ ->
+            val nm = getSystemService(NotificationManager::class.java)
+            for (t in existing.times) nm.cancel(Reminders.missionNotifId(Occ(existing, t.minute)))
             prefs.deleteMission(existing.id)
-            getSystemService(NotificationManager::class.java).cancel(Reminders.missionNotifId(existing.id))
             render()
         }
         b.show()
@@ -920,14 +960,70 @@ class MainActivity : AppCompatActivity() {
     // Definições
     // =====================================================================
 
-    private var settingsSection = 0
+    /** -1 = lista de categorias; 0… = a categoria aberta. */
+    private var settingsSection = -1
+
+    private data class Category(val icon: Int, val title: String, val summary: String, val warn: Boolean)
+
+    private fun categories(): List<Category> {
+        val missing = permissionRows().count { !it.second }
+        val contact = prefs.contactNumber
+        val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
+        return listOf(
+            Category(R.drawable.ic_lock, "Permissões",
+                if (missing == 0) "Tudo ativo ✓" else "$missing por ativar", missing > 0),
+            Category(R.drawable.ic_sos, "Emergência",
+                if (contact.isNullOrBlank()) "Sem pessoa de confiança" else "Pessoa: ${prefs.contactName ?: contact}",
+                contact.isNullOrBlank()),
+            Category(R.drawable.ic_fitness_center, "Treino",
+                "Treino caseiro, Duolingo e agachamentos", false),
+            Category(R.drawable.ic_task_alt, "Missões",
+                if (prefs.missionPreHours == 0) "Sem avisos antes" else "Avisos a partir de ${prefs.missionPreHours} h antes", false),
+            Category(R.drawable.ic_settings, "Atualizações",
+                "LOCK Down $v (${Updater.currentVersion(this)})" + if (Updater.canInstall(this)) "" else " · falta permitir",
+                !Updater.canInstall(this)),
+        )
+    }
 
     private fun settingsTab(): View {
         val page = W.page(this)
-        page.addView(subTabs(listOf("Permissões", "Emergência", "Treino", "Atualizações"), settingsSection) {
-            settingsSection = it
-        }, LinearLayout.LayoutParams(-1, -2))
+        if (settingsSection < 0) {
+            page.addView(W.card(this) {
+                categories().forEachIndexed { i, c ->
+                    addView(Ui.row(context, 14).apply {
+                        setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8))
+                        addView(ImageView(context).apply {
+                            setImageResource(c.icon)
+                            setColorFilter(if (c.warn) Ui.ACCENT else Ui.TEXT)
+                        }, LinearLayout.LayoutParams(Ui.dp(context, 26), Ui.dp(context, 26)))
+                        val texts = Ui.column(context, 2)
+                        texts.addView(Ui.text(context, c.title, 18f, bold = true))
+                        texts.addView(Ui.text(context, c.summary, 14f, if (c.warn) Ui.ACCENT else Ui.MUTED))
+                        addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+                        addView(Ui.text(context, "›", 26f, Ui.MUTED))
+                        setOnClickListener { settingsSection = i; render() }
+                    })
+                }
+            })
+            return page
+        }
+        page.addView(Ui.text(this, "‹  Definições", 16f, Ui.ACCENT, bold = true).apply {
+            setPadding(0, Ui.dp(context, 4), 0, Ui.dp(context, 4))
+            setOnClickListener { settingsSection = -1; render() }
+        })
+        page.addView(W.title(this, categories()[settingsSection].title, if (settingsSection == 0) HELP_PERMS else null))
         when (settingsSection) {
+            3 -> {
+                page.addView(W.card(this) {
+                    addView(W.stepper(context, "Avisar antes (horas)", "${prefs.missionPreHours}",
+                        { prefs.missionPreHours -= 1; Reminders.scheduleNext(context); render() },
+                        { prefs.missionPreHours += 1; Reminders.scheduleNext(context); render() },
+                        help = "Quantas horas antes de cada missão começam os avisos, de hora a hora. " +
+                            "Ex.: 3 = avisos 3 h, 2 h e 1 h antes. 0 = sem avisos antes."))
+                    addView(W.body(context, "Depois da hora: de 30 em 30 min durante 2 h, depois de 5 em 5 min até " +
+                        "carregares em Feito (ou até à hora de deitar).", muted = true).apply { textSize = 13f })
+                })
+            }
             0 -> {
                 page.addView(permissionsCard())
 
@@ -1014,15 +1110,11 @@ class MainActivity : AppCompatActivity() {
         return page
     }
 
-    private fun permissionsCard(): View = W.card(this) {
-        addView(W.title(context, "Permissões", "Tudo a verde = o alarme e o bloqueio funcionam a sério. Toca em " +
-            "\"Ativar\" nas que estão a vermelho.\n\n" +
-            "Se aparecer \"Definição restrita\": Definições › Aplicações › LOCK Down › ⋮ › Permitir definições restritas.\n\n" +
-            "Samsung: Definições › Bateria › Limites de utilização em segundo plano › Apps que nunca entram em " +
-            "suspensão › adiciona o LOCK Down."))
+    private fun permissionRows(): List<Triple<String, Boolean, () -> Unit>> {
+        val context = this
         val nm = getSystemService(NotificationManager::class.java)
         val pm = getSystemService(PowerManager::class.java)
-        val rows = listOf(
+        return listOf(
             Triple("Proteção: sem \"Forçar paragem\" nem desinstalar", Protection.isActive(context)) {
                 startActivity(Protection.enableIntent(context))
             },
@@ -1057,6 +1149,10 @@ class MainActivity : AppCompatActivity() {
                 startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
             } else null,
         )
+    }
+
+    private fun permissionsCard(): View = W.card(this) {
+        val rows = permissionRows()
         for ((label, ok, fix) in rows) {
             addView(Ui.row(context, 10).apply {
                 addView(W.statusDot(context, ok, label), LinearLayout.LayoutParams(0, -2, 1f))
@@ -1102,10 +1198,16 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_HEALTH = 11
         private const val REQ_LOCATION = 12
         private const val REQ_BG_LOCATION = 13
-        private const val HELP_MISSIONS = "As tuas tarefas, cada uma com os dias da semana em que conta.\n\n" +
-            "À hora marcada recebes um aviso com o botão Feito. Se ainda não estiver feita, volto a lembrar de 2 em 2 " +
-            "horas (até às 22:00). De manhã, quando desligas o alarme, aparece a lista do dia.\n\n" +
-            "Toca numa missão para mudar o nome, a hora ou os dias."
+        private const val HELP_PERMS = "Tudo a verde = o alarme e o bloqueio funcionam a sério. Toca em " +
+            "\"Ativar\" nas que estão a vermelho.\n\n" +
+            "Se aparecer \"Definição restrita\": Definições › Aplicações › LOCK Down › ⋮ › Permitir definições restritas.\n\n" +
+            "Samsung: Definições › Bateria › Limites de utilização em segundo plano › Apps que nunca entram em " +
+            "suspensão › adiciona o LOCK Down."
+        private const val HELP_MISSIONS = "As tuas tarefas. Cada missão pode ter várias horas, cada uma nos seus dias.\n\n" +
+            "Avisos: de hora a hora antes (3 h antes, muda em Definições › Missões), à hora certa com o botão Feito, " +
+            "de 30 em 30 min durante 2 h e depois de 5 em 5 min até fazeres (ou até à hora de deitar).\n\n" +
+            "Todas as missões do dia feitas = +1000 pontos (100 min de apps).\n\n" +
+            "Toca numa missão para mudar o nome, as horas ou os dias."
         private const val HELP_BED = "À hora de deitar peço para pores o telemóvel a carregar longe da cama e volto a " +
             "lembrar de 10 em 10 minutos (durante 2 horas) até o ligares ao carregador. Cada noite a carregar conta " +
             "para a sequência 🌙.\n\nAo domingo, à mesma hora, chega o resumo da semana."

@@ -59,25 +59,20 @@ class BlockService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        refreshStatus()
+        refreshStatus(force = true)
         return START_STICKY
     }
 
-    private var lastStatusText = ""
+    private var lastStatus: StatusData? = null
 
-    /** Notificação permanente: sequências e se já treinaste hoje. */
-    private fun statusNotification(): Notification {
-        val p = Prefs(this)
-        val title = "🔥 ${p.workoutStreak} dias a treinar  ·  ☀️ ${p.wakeStreak} a acordar à primeira"
-        val mins = p.bankMs / 60_000L
-        val duo = if (p.duolingoOn) (if (duoDone) "  ·  🦉 ✅" else "  ·  🦉 por fazer") else ""
-        val todays = p.missionsOn()
-        val missions = if (todays.isEmpty()) "" else "  ·  📋 ${todays.count { p.isDone(it.id) }}/${todays.size} missões"
-        val text = (if (p.trainedToday) "Hoje: ✅ treino feito" else "Hoje: ⏳ ainda não treinaste") + duo + missions +
-            "  ·  $mins min de apps" + if (p.paused) "  ·  pausa de emergência" else ""
-        lastStatusText = title + text
+    /** Notificação permanente: um pequeno painel com as sequências, o treino de hoje e as missões. */
+    private fun statusNotification(data: StatusData = StatusData.from(this, Prefs(this), duoDone)): Notification {
+        val title = "🔥 ${data.workoutStreak} dias a treinar  ·  ☀️ ${data.wakeStreak} a acordar à primeira"
+        val text = (if (data.trainedToday) "Hoje: treino feito" else "Hoje: ainda não treinaste") +
+            (if (data.missionsTotal > 0) "  ·  missões ${data.missionsDone}/${data.missionsTotal}" else "") +
+            "  ·  ${data.bankMin} min de apps" + if (data.paused) "  ·  pausa de emergência" else ""
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        return Notification.Builder(this, CHANNEL)
+        val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_local_fire_department)
             .setContentTitle(title)
             .setContentText(text)
@@ -85,12 +80,32 @@ class BlockService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
-            .build()
+        try {
+            // Largura útil de uma notificação: o ecrã menos as margens.
+            val w = (resources.displayMetrics.widthPixels - 48 * resources.displayMetrics.density).toInt()
+            val small = android.widget.RemoteViews(packageName, R.layout.notif_art).apply {
+                setImageViewBitmap(R.id.art, StatusArt.small(this@BlockService, data, w))
+                setContentDescription(R.id.art, "$title. $text")
+            }
+            val big = android.widget.RemoteViews(packageName, R.layout.notif_art).apply {
+                setImageViewBitmap(R.id.art, StatusArt.big(this@BlockService, data, w))
+                setContentDescription(R.id.art, "$title. $text. ${data.nudge}")
+            }
+            b.setStyle(Notification.DecoratedCustomViewStyle())
+                .setCustomContentView(small)
+                .setCustomBigContentView(big)
+        } catch (_: Exception) {
+            b.setStyle(Notification.BigTextStyle().bigText("$text\n${data.nudge}"))
+        }
+        return b.build()
     }
 
-    private fun refreshStatus() {
-        val n = statusNotification()
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, n)
+    /** Só redesenha quando alguma coisa mudou. */
+    private fun refreshStatus(force: Boolean = false) {
+        val data = StatusData.from(this, Prefs(this), duoDone)
+        if (!force && data == lastStatus) return
+        lastStatus = data
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, statusNotification(data))
     }
 
     private val loop = object : Runnable {
