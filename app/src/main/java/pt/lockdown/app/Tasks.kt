@@ -48,6 +48,18 @@ object Tasks {
             p.givenFor(onTimeId(key, day))?.let { p.losePoints(it, penalty = false); p.setGiven(onTimeId(key, day), null) }
         }
         val bonus = Reminders.setDone(ctx, key, day, done)
+        // Tarefa com prazo feita: sai da lista (e o aviso dela também).
+        if (done) {
+            val id = key.substringBefore(':').toIntOrNull()
+            val minute = key.substringAfter(':').toIntOrNull()
+            p.missions.firstOrNull { it.id == id && it.isTodo }?.let { m ->
+                if (minute != null) try {
+                    ctx.getSystemService(android.app.NotificationManager::class.java).cancel(Reminders.missionNotifId(Occ(m, minute)))
+                } catch (_: Exception) {}
+                p.deleteMission(m.id)
+                p.todosDone = p.todosDone + 1
+            }
+        }
         return Result(pts, surprise, bonus)
     }
 

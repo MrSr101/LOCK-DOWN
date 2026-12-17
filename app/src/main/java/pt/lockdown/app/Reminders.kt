@@ -112,6 +112,13 @@ object Reminders {
             p.setLastReminder(o.key, slot)
             if (awake) missionNotification(ctx, o, today, Plan.phase(slot, o.minute), o.minute - nowMin)
         }
+        // Tarefas com prazo que ainda não chegou: um aviso por dia, à hora delas ("fazes hoje?").
+        for (o in todosAhead(p, today)) {
+            if (nowMin < o.minute || nowMin >= Plan.missionEnd(o.minute, bed) || p.lastReminder(o.key) >= o.minute) continue
+            if (p.doKey == o.key && p.doUntil > System.currentTimeMillis()) continue
+            p.setLastReminder(o.key, o.minute)
+            if (awake) missionNotification(ctx, o, today, Plan.Phase.BEFORE, 0)
+        }
     }
 
     /** De manhã (ao desligar o alarme, ou às 11:00): a lista de missões de hoje. */
@@ -121,12 +128,21 @@ object Reminders {
         val today = LocalDate.now()
         p.morningSent = today.toString()
         val list = p.occurrencesOn(today).filter { !p.isDone(it, today) }
-        if (list.isEmpty()) return
+        val ahead = todosAhead(p, today)
+        if (list.isEmpty() && ahead.isEmpty()) return
         notify(ctx, ID_MORNING, CH_MISSIONS, "📋 Missões de hoje (${list.size})",
             list.joinToString("\n") { "• ${it.time}  ${it.mission.name}" } +
+                ahead.joinToString("") { "\n📌 ${Deadline.label(it.mission.due!!, today)}: ${it.mission.name}" } +
                 "\nTodas feitas = +$BONUS_POINTS pontos 🎁",
             open(ctx, MainActivity.TAB_MISSOES, 0))
     }
+
+    /** Tarefas com prazo depois de [day] (ainda não contam como missões do dia). */
+    fun todosAhead(p: Prefs, day: LocalDate): List<Occ> = p.missions.mapNotNull { m ->
+        val due = m.due ?: return@mapNotNull null
+        val t = m.times.firstOrNull()?.minute ?: return@mapNotNull null
+        if (due > day) Occ(m, t) else null
+    }.sortedBy { it.mission.due }
 
     private fun missionNotification(ctx: Context, o: Occ, day: LocalDate, phase: Plan.Phase, minutesLeft: Int) {
         val done = PendingIntent.getBroadcast(ctx, missionNotifId(o),
@@ -134,7 +150,11 @@ object Reminders {
                 .putExtra(MissionReceiver.EXTRA_DAY, day.toString()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val name = o.mission.name
-        val (title, text) = when (phase) {
+        val due = o.mission.due
+        val ahead = due != null && due > day
+        val (title, text) = when {
+            ahead -> "📌 $name" to "Prazo: ${Deadline.label(due!!, day).lowercase()}. Fazes hoje? Ficas livre dela."
+            else -> when (phase) {
             Plan.Phase.BEFORE -> {
                 val h = (minutesLeft + 59) / 60
                 "⏳ Daqui a $h h: $name" to "Às ${o.time}. Já te vais preparando."
@@ -143,6 +163,7 @@ object Reminders {
             Plan.Phase.AFTER -> "⏰ $name" to "Ainda por fazer (era às ${o.time}). Já está?"
             Plan.Phase.LATE -> "🚨 $name" to "Já passaram mais de 2 h. Faz agora e carrega em Feito. " +
                 "Todas feitas = +$BONUS_POINTS pontos."
+            }
         }
         val n = Notification.Builder(ctx, CH_MISSIONS)
             .setSmallIcon(R.drawable.ic_check)
@@ -151,11 +172,12 @@ object Reminders {
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open(ctx, MainActivity.TAB_MISSOES, 0))
             .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), "Feito", done).build())
-            .setAutoCancel(phase == Plan.Phase.BEFORE)
+            .setAutoCancel(phase == Plan.Phase.BEFORE || ahead)
         // Na hora (ou depois): "Estou a fazer" abre o temporizador com tempo à escolha, e o aviso não se tira
-        // (deslizar faz com que volte 5 s depois); sai com Feito.
-        if (phase != Plan.Phase.BEFORE) {
-            n.setOngoing(true).setDeleteIntent(Sticky.onDelete(ctx, Sticky.MISSION, o.key, day.toString()))
+        // (deslizar faz com que volte 5 s depois); sai com Feito. Tarefas antes do prazo: aviso normal.
+        if (phase != Plan.Phase.BEFORE && !ahead) n.setOngoing(true)
+            .setDeleteIntent(Sticky.onDelete(ctx, Sticky.MISSION, o.key, day.toString()))
+        if (phase != Plan.Phase.BEFORE || ahead) {
             val doing = PendingIntent.getActivity(ctx, missionNotifId(o) + 500_000,
                 DoActivity.intent(ctx, o.mission.name, o.key, day), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
             n.addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_timer), "Estou a fazer", doing).build())
@@ -242,7 +264,9 @@ object Reminders {
             Plan.nextSlot(Plan.missionSlots(o.minute, bed, p.missionPreHours), nowMin)
                 ?.let { c += today.atTime(it / 60, it % 60) }
         }
+        for (o in todosAhead(p, today)) if (o.minute > nowMin && p.lastReminder(o.key) < o.minute) c += today.atTime(o.minute / 60, o.minute % 60)
         val tomorrow = today.plusDays(1)
+        for (o in todosAhead(p, tomorrow)) c += tomorrow.atTime(o.minute / 60, o.minute % 60)
         for (o in p.occurrencesOn(tomorrow)) {
             val first = Plan.missionSlots(o.minute, bed, p.missionPreHours).first()
             c += tomorrow.atTime(first / 60, first % 60)

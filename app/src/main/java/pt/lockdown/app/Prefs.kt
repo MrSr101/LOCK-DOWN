@@ -48,11 +48,23 @@ data class Mission(
     val steps: List<String> = emptyList(),
 ) {
     /** Horas (minuto do dia) em que esta missão conta no dia [d]. */
-    fun timesOn(d: LocalDate): List<Int> = times.filter {
-        if (it.days.isEmpty()) once == d.toString() else d.dayOfWeek.value in it.days
-    }.map { it.minute }.distinct().sorted()
+    fun timesOn(d: LocalDate): List<Int> {
+        val deadline = due
+        return times.filter {
+            when {
+                it.days.isNotEmpty() -> d.dayOfWeek.value in it.days
+                // tarefa com prazo: conta no dia do prazo e em todos os dias a seguir até estar feita
+                deadline != null -> d >= deadline
+                else -> once == d.toString()
+            }
+        }.map { it.minute }.distinct().sorted()
+    }
 
     val isOnce get() = times.all { it.days.isEmpty() }
+
+    /** Tarefa com prazo ([once] = "ate:aaaa-mm-dd"): desaparece quando está feita. */
+    val due: LocalDate? get() = Deadline.decode(once)
+    val isTodo get() = once.startsWith(Deadline.PREFIX)
 
     fun encode() = listOf(id, clean(name),
         times.joinToString("/") { t -> t.days.sorted().joinToString(",") + "@" + t.minute }, once,
@@ -671,10 +683,15 @@ class Prefs(ctx: Context) {
         if (i >= 0) list[i] = m else list.add(m)
         // missões "só hoje" de dias que já passaram saem da lista
         val today = LocalDate.now().toString()
-        missions = list.filter { !it.isOnce || it.once >= today }.sortedBy { it.times.minOfOrNull { t -> t.minute } ?: 0 }
+        missions = list.filter { !it.isOnce || it.isTodo || it.once >= today }.sortedBy { it.times.minOfOrNull { t -> t.minute } ?: 0 }
     }
 
     fun deleteMission(id: Int) { missions = missions.filter { it.id != id } }
+
+    /** Tarefas com prazo acabadas (para as estatísticas). */
+    var todosDone: Int
+        get() = int("todosDone", 0)
+        set(v) = put("todosDone", v)
 
     /** Uma vez: as missões que vieram de origem recebem os passos sugeridos. */
     fun seedDefaultSteps() {

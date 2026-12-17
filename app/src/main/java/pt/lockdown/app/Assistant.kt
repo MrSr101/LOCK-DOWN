@@ -64,6 +64,8 @@ Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Miss
   lembretes em voz alta de 5 em 5 min). Avisos antes, à hora, depois de 30 em 30 min e de 5 em 5 min.
   Ecrã inteiro (Definições › Missões): uma missão por fazer tapa o telemóvel 30 min depois da hora (ajustável) até
   carregar em "Já fiz" (mantido) ou "Estou a fazer". Nunca tapa chamadas, mapas, SOS nem o LOCK Down; nunca de noite.
+- Tarefas com prazo (Missões): coisas para fazer uma vez, com prazo hoje, amanhã, esta semana, este mês ou um dia.
+  Até ao prazo, um aviso por dia; no dia do prazo (e se atrasar) contam como missões. Feitas = +50 e desaparecem.
 - Final do dia: hora de deitar, pôr o telemóvel a carregar longe da cama, "Não incomodar", resumo semanal ao domingo.
 - Loja: trocar pontos por recompensas dele ou por tempo numa app. Progresso: nível, medalhas, como acorda, gráfico.
 - Emergência: a pessoa de confiança tem um código no autenticador dela; com o código, tudo pausa 1 hora.
@@ -113,6 +115,11 @@ $GUIDE
             .put("horas", arr("Horas no formato HH:MM", "string"))
             .put("dias", arr("Dias da semana (1 = segunda … 7 = domingo). Vazio = só hoje.", "integer"))
             .put("passos", arr("Passos pequenos, por ordem (opcional)", "string")), listOf("nome", "horas")))
+        .put(fn("criar_tarefa", "Cria uma tarefa para fazer uma vez, com prazo (desaparece quando estiver feita).", JSONObject()
+            .put("nome", str("O que é preciso fazer"))
+            .put("prazo", str("hoje, amanha, semana, mes, ou uma data aaaa-mm-dd"))
+            .put("hora", str("Hora do aviso HH:MM (opcional, por defeito 20:00)"))
+            .put("passos", arr("Passos pequenos, por ordem (opcional)", "string")), listOf("nome", "prazo")))
         .put(fn("criar_despertador", "Cria um despertador novo.", JSONObject()
             .put("hora", str("HH:MM"))
             .put("dias", arr("Dias da semana (1 = segunda … 7 = domingo)", "integer"))
@@ -162,6 +169,9 @@ $GUIDE
                             JSONObject().put("nome", o.mission.name).put("hora", o.time).put("feita", p.isDone(o, today))
                                 .put("passos", JSONArray(o.mission.steps))
                         }))
+                        .put("tarefas_com_prazo", JSONArray(p.missions.filter { it.isTodo }.map { m ->
+                            JSONObject().put("nome", m.name).put("prazo", m.due.toString())
+                        }))
                         .put("despertadores", JSONArray(p.alarms.map { a ->
                             "%02d:%02d %s%s".format(a.hour, a.minute, a.days.sorted().joinToString(","), if (a.enabled) "" else " (desligado)")
                         }))
@@ -177,6 +187,15 @@ $GUIDE
                     p.saveMission(Mission(existing?.id ?: p.newMissionId(), n, times.map { MTime(days, it) }, once, steps))
                     Reminders.scheduleNext(act)
                     out.put("ok", true).put("mudada", existing != null)
+                }
+                "criar_tarefa" -> {
+                    val n = args.optString("nome").trim().ifEmpty { return out.put("erro", "falta o nome") }
+                    val due = Deadline.parse(args.optString("prazo"), LocalDate.now()) ?: return out.put("erro", "prazo inválido")
+                    val t = hm(args.optString("hora")) ?: Deadline.DEFAULT_MINUTE
+                    p.saveMission(Mission(p.newMissionId(), n, listOf(MTime(emptySet(), t)), Deadline.encode(due),
+                        strs(args.optJSONArray("passos")).take(12)))
+                    Reminders.scheduleNext(act)
+                    out.put("ok", true).put("prazo", due.toString())
                 }
                 "criar_despertador" -> {
                     val t = hm(args.optString("hora")) ?: return out.put("erro", "hora inválida")
@@ -243,7 +262,7 @@ $GUIDE
     }
 
     /** Funções que mudam coisas: só correm depois de o David carregar em "Confirmar". */
-    val NEED_OK = setOf("guardar_missao", "criar_despertador", "comecar_tarefa", "frase_para_amanha", "adicionar_recompensa")
+    val NEED_OK = setOf("guardar_missao", "criar_tarefa", "criar_despertador", "comecar_tarefa", "frase_para_amanha", "adicionar_recompensa")
 
     private val DAYS = listOf("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 
@@ -261,6 +280,11 @@ $GUIDE
             val steps = strs(a.optJSONArray("passos"))
             "Missão \"${a.optString("nome")}\" às ${strs(a.optJSONArray("horas")).joinToString(", ")}, " +
                 daysText(ints(a.optJSONArray("dias"))) + if (steps.isNotEmpty()) "\n   Passos: ${steps.joinToString(" → ")}" else ""
+        }
+        "criar_tarefa" -> {
+            val due = Deadline.parse(a.optString("prazo"), LocalDate.now())
+            "Tarefa \"${a.optString("nome")}\": " + (due?.let { Deadline.label(it, LocalDate.now()).lowercase() } ?: a.optString("prazo")) +
+                ", aviso às " + (a.optString("hora").ifBlank { "20:00" })
         }
         "criar_despertador" -> "Despertador às ${a.optString("hora")}, ${daysText(ints(a.optJSONArray("dias")).ifEmpty { (1..7).toSet() })}" +
             a.optString("nome").takeIf { it.isNotBlank() }?.let { " (\"$it\")" }.orEmpty()
@@ -478,7 +502,7 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
                 "Antes de mudar alguma coisa mostro-te o que vou fazer e só faço se carregares em Confirmar.", false)
             list.addView(ChipGroup(this).apply {
                 for (s in listOf("Como ganho mais pontos?", "Põe um despertador às 7:30 nos dias úteis",
-                    "Cria a missão estudar às 18:00", "Vou arrumar o quarto em 20 minutos")) addView(Chip(context).apply {
+                    "Tenho de marcar o dentista esta semana", "Vou arrumar o quarto em 20 minutos")) addView(Chip(context).apply {
                     text = s; setOnClickListener { send(s) }
                 })
             })

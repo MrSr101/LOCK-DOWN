@@ -1126,11 +1126,144 @@ class MainActivity : AppCompatActivity() {
                 startActivity(DoActivity.intent(context, ""))
             })
         })
+        // Tarefas com prazo (uma vez só). As de hoje e as atrasadas já estão na lista de cima.
+        page.addView(W.label(this, "Tarefas com prazo", HELP_TODO))
+        val ahead = Reminders.todosAhead(prefs, today)
+        val dueNow = todays.count { it.mission.isTodo }
+        if (ahead.isEmpty() && dueNow == 0) page.addView(W.body(this,
+            "Coisas para fazer uma vez: hoje, amanhã, esta semana ou este mês. Desaparecem quando as acabas.", muted = true))
+        if (dueNow > 0) page.addView(W.body(this, "$dueNow para hoje (ou atrasadas) na lista de cima.", muted = true))
+        for (o in ahead) page.addView(todoCard(o, today))
+        page.addView(W.button(this, "Nova tarefa com prazo", R.drawable.ic_add, outlined = true) { editTodo(null) })
+
         page.addView(W.label(this, "Todas as missões"))
-        val all = prefs.missions
+        val all = prefs.missions.filter { !it.isTodo }
         if (all.isEmpty()) page.addView(W.body(this, "Ainda não tens missões. Carrega em \"Nova missão\".", muted = true))
         for (m in all) page.addView(missionCard(m))
         return page
+    }
+
+    /** Uma tarefa com prazo que ainda não chegou: acabar já, começar com tempo, ou tocar para mudar. */
+    private fun todoCard(o: Occ, today: java.time.LocalDate) = W.card(this) {
+        addView(Ui.row(context, 8).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            addView(com.google.android.material.checkbox.MaterialCheckBox(context).apply {
+                setOnCheckedChangeListener { _, v ->
+                    if (!v) return@setOnCheckedChangeListener
+                    val r = Tasks.setMissionDone(context, o.key, today, true)
+                    toast("✅ ${o.mission.name}: feita e tirada da lista. ${r.text().orEmpty()}".trim())
+                    if (prefs.doKey == o.key) DoService.stop(context)
+                    BlockService.start(context)
+                    render()
+                }
+            })
+            addView(Ui.column(context, 0).apply {
+                addView(Ui.text(context, o.mission.name, 17f, bold = true))
+                addView(Ui.text(context, "${Deadline.label(o.mission.due!!, today)} · aviso às ${o.time}", 14f, Ui.MUTED))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_timer)
+                setColorFilter(if (prefs.doKey == o.key && prefs.doRunning) Ui.OK else Ui.ACCENT)
+                contentDescription = "Estou a fazer"
+                val p = Ui.dp(context, 8); setPadding(p, p, p, p)
+                setOnClickListener { startActivity(DoActivity.intent(context, o.mission.name, o.key, today)) }
+            }, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
+        })
+        if (o.mission.steps.isNotEmpty()) addView(Ui.text(context, o.mission.steps.joinToString(" → "), 14f, Ui.MUTED))
+    }.apply { setOnClickListener { editTodo(o.mission) } }
+
+    /** Criar ou mudar uma tarefa com prazo: nome, prazo (hoje, amanhã, semana, mês ou um dia), hora do aviso e passos. */
+    private fun editTodo(existing: Mission?) {
+        val today = java.time.LocalDate.now()
+        val now = LocalTime.now()
+        var due = existing?.due ?: today
+        // Para hoje, o aviso fica pelo menos 1 h à frente (senão tapava o ecrã logo).
+        var minute = existing?.times?.firstOrNull()?.minute
+            ?: maxOf(Deadline.DEFAULT_MINUTE, ((now.hour * 60 + now.minute + 60 + 14) / 15 * 15).coerceAtMost(23 * 60 + 45))
+        val view = Ui.column(this, 12).apply {
+            val pad = Ui.dp(context, 24); setPadding(pad, Ui.dp(context, 8), pad, Ui.dp(context, 8))
+        }
+        val til = TextInputLayout(this).apply { hint = "O que tens de fazer" }
+        val name = TextInputEditText(til.context).apply {
+            setText(existing?.name.orEmpty()); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        til.addView(name)
+        view.addView(til, LinearLayout.LayoutParams(-1, -2))
+        view.addView(W.label(this, "Prazo"))
+        val dueText = W.body(this, "", muted = true)
+        val other = Chip(this).apply { isCheckable = true }
+        val chips = ChipGroup(this).apply { isSingleSelection = true }
+        fun refresh() {
+            dueText.text = "${Deadline.label(due, today)} (${due.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM"))}). " +
+                "Até lá, um aviso por dia às %02d:%02d; no dia do prazo, todos os avisos.".format(minute / 60, minute % 60)
+            val preset = Deadline.Kind.values().firstOrNull { Deadline.of(it, today) == due }
+            other.text = if (preset == null) "Dia ${due.format(java.time.format.DateTimeFormatter.ofPattern("dd/MM"))}" else "Escolher dia"
+        }
+        for (k in Deadline.Kind.values()) chips.addView(Chip(this).apply {
+            text = k.label; isCheckable = true; isChecked = Deadline.of(k, today) == due
+            setOnClickListener { due = Deadline.of(k, today); isChecked = true; refresh() }
+        })
+        other.isChecked = Deadline.Kind.values().none { Deadline.of(it, today) == due }
+        other.setOnClickListener {
+            val picker = com.google.android.material.datepicker.MaterialDatePicker.Builder.datePicker()
+                .setTitleText("Até que dia?")
+                .setSelection(due.atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toEpochMilli())
+                .setCalendarConstraints(com.google.android.material.datepicker.CalendarConstraints.Builder()
+                    .setValidator(com.google.android.material.datepicker.DateValidatorPointForward.now()).build())
+                .build()
+            picker.addOnPositiveButtonClickListener { ms ->
+                due = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneOffset.UTC).toLocalDate().coerceAtLeast(today)
+            }
+            // Escolheu ou desistiu: os chips mostram o prazo que ficou.
+            picker.addOnDismissListener {
+                val preset = Deadline.Kind.values().firstOrNull { Deadline.of(it, today) == due }
+                for (i in 0 until chips.childCount) (chips.getChildAt(i) as? Chip)?.let { c ->
+                    c.isChecked = if (c === other) preset == null else preset?.label == c.text
+                }
+                refresh()
+            }
+            picker.show(supportFragmentManager, "prazo")
+        }
+        chips.addView(other)
+        view.addView(chips)
+        view.addView(dueText)
+        val timeBtn = W.button(this, "", R.drawable.ic_alarm, outlined = true) {}
+        fun timeLabel() { timeBtn.text = "Aviso às %02d:%02d".format(minute / 60, minute % 60) }
+        timeLabel()
+        timeBtn.setOnClickListener {
+            val picker = MaterialTimePicker.Builder().setTimeFormat(TimeFormat.CLOCK_24H)
+                .setHour(minute / 60).setMinute(minute % 60).setTitleText("Hora do aviso").build()
+            picker.addOnPositiveButtonClickListener { minute = picker.hour * 60 + picker.minute; timeLabel(); refresh() }
+            picker.show(supportFragmentManager, "tarefa")
+        }
+        view.addView(timeBtn)
+        val stepsBox = TextInputLayout(this).apply { hint = "Passos pequenos (opcional, um por linha)" }
+        val steps = TextInputEditText(stepsBox.context).apply {
+            setText(existing?.steps.orEmpty().joinToString("\n"))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 2
+        }
+        stepsBox.addView(steps)
+        view.addView(stepsBox, LinearLayout.LayoutParams(-1, -2))
+        refresh()
+
+        val b = MaterialAlertDialogBuilder(this)
+            .setTitle(if (existing == null) "Nova tarefa com prazo" else "Tarefa com prazo")
+            .setView(ScrollView(this).apply { addView(view) })
+            .setPositiveButton("Guardar") { _, _ ->
+                val n = name.text?.toString()?.trim().orEmpty()
+                if (n.isEmpty()) { toast("Escreve o que tens de fazer."); return@setPositiveButton }
+                val stepList = steps.text?.toString().orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(12)
+                prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, listOf(MTime(emptySet(), minute)),
+                    Deadline.encode(due), stepList))
+                Reminders.scheduleNext(this)
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+        if (existing != null) b.setNeutralButton("Apagar") { _, _ ->
+            prefs.deleteMission(existing.id); Reminders.scheduleNext(this); render()
+        }
+        b.show()
     }
 
     private fun missionCheckRow(o: Occ, day: java.time.LocalDate): View = Ui.column(this, 2).apply {
@@ -1150,7 +1283,8 @@ class MainActivity : AppCompatActivity() {
             addView(Ui.text(context, o.mission.name, 17f, if (done) Ui.MUTED else Ui.TEXT, bold = !done).apply {
                 if (done) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
             }, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(Ui.text(context, o.time, 14f, Ui.MUTED))
+            val late = o.mission.due?.let { it < day } == true
+            addView(Ui.text(context, if (late) "Atrasada" else o.time, 14f, if (late) Ui.ACCENT else Ui.MUTED))
             // ▶ "Estou a fazer": tempo à escolha, círculo a encolher e lembretes em voz alta.
             if (!done) addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_timer)
@@ -1994,6 +2128,11 @@ class MainActivity : AppCompatActivity() {
         const val HELP_MINDFUL = "Antes de abrir uma app bloqueada com os teus minutos, esperas 10 segundos, vês " +
             "quanto já gastaste hoje e uma frase para pensares duas vezes. Se desistires, conta para a medalha Resistente. " +
             "Depois de entrares, só volta a aparecer se saíres da app mais de 3 minutos."
+        private const val HELP_TODO = "Tarefas para fazer uma vez, com prazo: hoje, amanhã, esta semana (até domingo), " +
+            "este mês ou um dia à escolha.\n\n" +
+            "Até ao prazo: um aviso por dia, à hora que escolheste (\"Fazes hoje?\"). No dia do prazo (e depois, se " +
+            "ficar atrasada) conta como uma missão: todos os avisos e o ecrã inteiro se a tiveres ligado.\n\n" +
+            "Quando a marcas como feita ganhas os pontos de uma missão e ela desaparece da lista."
         private const val HELP_MISSIONS = "As tuas tarefas. Cada missão pode ter várias horas, cada uma nos seus dias.\n\n" +
             "Avisos: de hora a hora antes (3 h antes, muda em Definições › Missões), à hora certa com o botão Feito, " +
             "de 30 em 30 min durante 2 h e depois de 5 em 5 min até fazeres (ou até à hora de deitar).\n\n" +
