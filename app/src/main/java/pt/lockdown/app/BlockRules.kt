@@ -1,7 +1,7 @@
 package pt.lockdown.app
 
 /**
- * Regras fixas do bloqueio. Não há botão para desligar.
+ * Regras do bloqueio. Não há botão para desligar (só a emergência, com código de outra pessoa).
  *  - Das 22:00 às 11:00: sempre fechado, mesmo com minutos ganhos.
  *  - Das 11:00 às 22:00: fechado, a não ser que tenhas minutos ganhos com treinos.
  */
@@ -12,7 +12,7 @@ object BlockRules {
     /** Acaba às 11:00. */
     const val END_MINUTE = 11 * 60
 
-    val PACKAGES = setOf(
+    val DEFAULT_PACKAGES = setOf(
         "com.instagram.android",
         "com.instagram.lite",
         "com.facebook.katana",
@@ -22,17 +22,35 @@ object BlockRules {
         "com.ss.android.ugc.trill",      // TikTok (outras regiões)
     )
 
+    /** Nunca se podem bloquear: precisas delas para emergências e para gerir o telemóvel. */
+    val NEVER_BLOCK = setOf(
+        "pt.lockdown.app",
+        "com.android.settings",
+        "com.android.systemui",
+        "com.samsung.android.dialer",
+        "com.google.android.dialer",
+        "com.android.dialer",
+        "com.samsung.android.incallui",
+        "com.android.phone",
+        "com.sec.android.app.launcher",
+    )
+
     fun isBlockedTime(hour: Int, minute: Int): Boolean {
         val m = hour * 60 + minute
         return m >= START_MINUTE || m < END_MINUTE
     }
 
-    fun isWatched(pkg: String?) = pkg != null && pkg in PACKAGES
-
     enum class Verdict { ALLOWED, NIGHT, NO_TIME, SPENDING }
 
-    fun decide(pkg: String?, hour: Int, minute: Int, bankMs: Long): Verdict = when {
-        !isWatched(pkg) -> Verdict.ALLOWED
+    fun decide(
+        pkg: String?,
+        blocked: Set<String>,
+        hour: Int,
+        minute: Int,
+        bankMs: Long,
+        paused: Boolean = false,
+    ): Verdict = when {
+        pkg == null || pkg !in blocked || pkg in NEVER_BLOCK || paused -> Verdict.ALLOWED
         isBlockedTime(hour, minute) -> Verdict.NIGHT
         bankMs <= 0L -> Verdict.NO_TIME
         else -> Verdict.SPENDING

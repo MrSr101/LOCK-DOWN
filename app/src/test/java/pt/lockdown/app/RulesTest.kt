@@ -8,6 +8,8 @@ import org.junit.Test
 import java.time.LocalDateTime
 
 class RulesTest {
+    private val blocked = BlockRules.DEFAULT_PACKAGES + "com.whatsapp"
+
     @Test fun horasDeBloqueio() {
         assertTrue(BlockRules.isBlockedTime(22, 0))
         assertTrue(BlockRules.isBlockedTime(23, 59))
@@ -20,15 +22,19 @@ class RulesTest {
     @Test fun appsBloqueadas() {
         val ig = "com.instagram.android"
         // noite: fechado mesmo com minutos
-        assertEquals(BlockRules.Verdict.NIGHT, BlockRules.decide(ig, 23, 0, 30 * 60_000L))
-        assertEquals(BlockRules.Verdict.NIGHT, BlockRules.decide("com.zhiliaoapp.musically", 7, 0, 30 * 60_000L))
+        assertEquals(BlockRules.Verdict.NIGHT, BlockRules.decide(ig, blocked, 23, 0, 30 * 60_000L))
+        assertEquals(BlockRules.Verdict.NIGHT, BlockRules.decide("com.whatsapp", blocked, 7, 0, 30 * 60_000L))
         // dia: só com minutos
-        assertEquals(BlockRules.Verdict.NO_TIME, BlockRules.decide(ig, 15, 0, 0L))
-        assertEquals(BlockRules.Verdict.SPENDING, BlockRules.decide(ig, 15, 0, 60_000L))
-        // outras apps nunca
-        assertEquals(BlockRules.Verdict.ALLOWED, BlockRules.decide("com.whatsapp", 23, 0, 0L))
-        assertEquals(BlockRules.Verdict.ALLOWED, BlockRules.decide(null, 23, 0, 0L))
-        assertFalse(BlockRules.isWatched("com.android.chrome"))
+        assertEquals(BlockRules.Verdict.NO_TIME, BlockRules.decide(ig, blocked, 15, 0, 0L))
+        assertEquals(BlockRules.Verdict.SPENDING, BlockRules.decide(ig, blocked, 15, 0, 60_000L))
+        // apps fora da lista
+        assertEquals(BlockRules.Verdict.ALLOWED, BlockRules.decide("com.spotify.music", blocked, 23, 0, 0L))
+        assertEquals(BlockRules.Verdict.ALLOWED, BlockRules.decide(null, blocked, 23, 0, 0L))
+        // emergência
+        assertEquals(BlockRules.Verdict.ALLOWED, BlockRules.decide(ig, blocked, 23, 0, 0L, paused = true))
+        // definições e telefone nunca
+        assertEquals(BlockRules.Verdict.ALLOWED,
+            BlockRules.decide("com.android.settings", blocked + "com.android.settings", 23, 0, 0L))
     }
 
     @Test fun proximoAlarme() {
@@ -42,5 +48,20 @@ class RulesTest {
         // à mesma hora exata: passa para a semana seguinte
         assertEquals(LocalDateTime.of(2026, 12, 23, 23, 0), Scheduler.nextAlarm(now, 23, 0, setOf(3)))
         assertNull(Scheduler.nextAlarm(now, 7, 0, emptySet()))
+    }
+
+    @Test fun guardarDespertador() {
+        val a = AlarmDef(3, 6, 45, setOf(1, 3, 5), true, "Ginásio")
+        assertEquals(a, AlarmDef.decode(a.encode()))
+        val b = AlarmDef(4, 8, 0, emptySet(), false, "a|b;c")
+        assertEquals("a b c", AlarmDef.decode(b.encode())!!.label)
+    }
+
+    @Test fun codigoDeEmergencia() {
+        val code = Emergency.newCode()
+        assertEquals(6, code.length)
+        assertTrue(code.all { it.isDigit() })
+        assertEquals(Emergency.hash(code), Emergency.hash(code))
+        assertFalse(Emergency.hash(code) == Emergency.hash("000000x"))
     }
 }

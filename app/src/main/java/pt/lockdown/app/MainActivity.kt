@@ -1,50 +1,107 @@
 package pt.lockdown.app
 
 import android.Manifest
-import android.app.Activity
 import android.app.NotificationManager
-import android.app.TimePickerDialog
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
 import android.provider.Settings
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.Gravity
-import android.widget.CheckBox
+import android.view.Menu
+import android.view.View
+import android.view.WindowInsets
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AppCompatActivity
 import androidx.health.connect.client.PermissionController
+import com.google.android.material.bottomnavigation.BottomNavigationView
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.button.MaterialButtonToggleGroup
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+import com.google.android.material.materialswitch.MaterialSwitch
+import com.google.android.material.navigation.NavigationBarView
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import com.google.android.material.timepicker.MaterialTimePicker
+import com.google.android.material.timepicker.TimeFormat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.time.Duration
+import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
-/** Ecrã principal: permissões, definições do despertador e estado do bloqueio. */
-class MainActivity : Activity() {
+/** Ecrã principal com 4 separadores: Despertar, Bloquear, Treino e Definições. */
+class MainActivity : AppCompatActivity() {
     private lateinit var prefs: Prefs
-    private lateinit var content: LinearLayout
+    private lateinit var header: TextView
+    private lateinit var container: FrameLayout
+    private lateinit var nav: BottomNavigationView
     private val pt = Locale.forLanguageTag("pt-PT")
     private val scope = MainScope()
+    private var tab = TAB_TREINO
+    private var healthConnected = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
-        content = Ui.column(this, 16)
-        Ui.applyInsets(content, Ui.dp(this, 16))
-        setContentView(ScrollView(this).apply { setBackgroundColor(Ui.BG); addView(content) })
+        tab = savedInstanceState?.getInt("tab") ?: intent.getIntExtra(EXTRA_TAB, TAB_TREINO)
+
+        header = Ui.text(this, "", 28f, bold = true).apply {
+            setPadding(Ui.dp(context, 20), Ui.dp(context, 12), Ui.dp(context, 20), Ui.dp(context, 4))
+        }
+        container = FrameLayout(this)
+        nav = BottomNavigationView(this).apply {
+            labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
+            menu.add(Menu.NONE, TAB_DESPERTAR, 0, "Despertar").setIcon(R.drawable.ic_alarm)
+            menu.add(Menu.NONE, TAB_BLOQUEAR, 1, "Bloquear").setIcon(R.drawable.ic_lock)
+            menu.add(Menu.NONE, TAB_TREINO, 2, "Treino").setIcon(R.drawable.ic_fitness_center)
+            menu.add(Menu.NONE, TAB_DEFINICOES, 3, "Definições").setIcon(R.drawable.ic_settings)
+            selectedItemId = tab
+            setOnItemSelectedListener { item -> tab = item.itemId; render(); true }
+        }
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Ui.BG)
+            addView(header, LinearLayout.LayoutParams(-1, -2))
+            addView(container, LinearLayout.LayoutParams(-1, 0, 1f))
+            addView(nav, LinearLayout.LayoutParams(-1, -2))
+            setOnApplyWindowInsetsListener { v, insets ->
+                val bars = insets.getInsets(WindowInsets.Type.systemBars())
+                v.setPadding(bars.left, bars.top, bars.right, 0)
+                insets
+            }
+        }
+        setContentView(root)
         AlarmService.createChannel(this)
         if (Build.VERSION.SDK_INT >= 33 &&
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
         }
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt("tab", tab)
     }
 
     override fun onResume() {
@@ -55,99 +112,153 @@ class MainActivity : Activity() {
         }
         BlockService.start(this)
         Scheduler.scheduleWatchdog(this)
+        Scheduler.scheduleAlarm(this)
         Gym.register(this)
         render()
         refreshHealthState()
     }
 
-    private fun render() {
-        content.removeAllViews()
-        content.addView(Ui.text(this, "LOCK Down", 30f, bold = true))
-        content.addView(todayCard())
-        content.addView(earnCard())
-        content.addView(permissionsCard())
-        content.addView(alarmCard())
-        content.addView(blockCard())
+    override fun onDestroy() {
+        scope.cancel()
+        super.onDestroy()
     }
 
-    // ---------- Hoje (o que importa, logo à vista) ----------
+    private fun render() {
+        val scrollY = (container.getChildAt(0) as? ScrollView)?.scrollY ?: 0
+        container.removeAllViews()
+        val (title, content) = when (tab) {
+            TAB_DESPERTAR -> "Despertar" to alarmTab()
+            TAB_BLOQUEAR -> "Bloquear" to blockTab()
+            TAB_DEFINICOES -> "Definições" to settingsTab()
+            else -> "LOCK Down" to trainingTab()
+        }
+        header.text = title
+        val scroll = ScrollView(this).apply { addView(content); isFillViewport = true }
+        container.addView(scroll, FrameLayout.LayoutParams(-1, -1))
+        scroll.post { scroll.scrollTo(0, scrollY) }
+        if (tab == TAB_DESPERTAR) {
+            container.addView(ExtendedFloatingActionButton(this).apply {
+                text = "Novo despertador"
+                setIconResource(R.drawable.ic_add)
+                setOnClickListener { editAlarm(null) }
+            }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+                val m = Ui.dp(this@MainActivity, 16); setMargins(m, m, m, m)
+            })
+        }
+    }
 
-    private fun todayCard(): LinearLayout {
-        val card = Ui.card(this)
-        val bank = (prefs.bankMs / 60_000L).toInt()
+    private fun minutesText(ms: Long): String {
+        val m = ms / 60_000L
+        return if (m >= 60) "${m / 60} h ${m % 60} min" else "$m min"
+    }
+
+    // =====================================================================
+    // Treino (separador principal: saldo, sequências e formas de ganhar minutos)
+    // =====================================================================
+
+    private fun trainingTab(): View {
+        val page = W.page(this)
         val t = LocalTime.now()
         val night = BlockRules.isBlockedTime(t.hour, t.minute)
-        card.addView(Ui.text(this, "$bank min", 48f, if (bank > 0) Ui.OK else Ui.TEXT, bold = true))
-        card.addView(Ui.text(this,
-            if (night) "de Instagram, Facebook e TikTok guardados para depois das 11:00"
-            else "de Instagram, Facebook e TikTok para gastar", 15f, Ui.MUTED))
-        val stats = Ui.row(this, 16)
-        stats.addView(Ui.weight(Ui.text(this, "⭐ ${prefs.pointsToday}\npontos hoje", 15f).apply { gravity = Gravity.CENTER }))
-        stats.addView(Ui.weight(Ui.text(this, "💪 ${prefs.workoutsToday}\ntreinos hoje", 15f).apply { gravity = Gravity.CENTER }))
-        stats.addView(Ui.weight(Ui.text(this, "🔥 ${prefs.wakeStreak}\ndias a acordar", 15f).apply { gravity = Gravity.CENTER }))
-        stats.addView(Ui.weight(Ui.text(this, "🦵 ${prefs.totalSquats}\nagachamentos", 15f).apply { gravity = Gravity.CENTER }))
-        card.addView(stats)
-        card.addView(Ui.button(this, "Treinar: ${prefs.earnReps} agachamentos = +${prefs.earnMinutes} min") {
-            startActivity(Intent(this, AlarmActivity::class.java)
-                .putExtra(AlarmActivity.EXTRA_WORKOUT, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        }.apply { textSize = 18f }, LinearLayout.LayoutParams(-1, Ui.dp(this, 64)))
-        if (prefs.bankMs >= Prefs.MAX_BANK_MS) {
-            card.addView(Ui.text(this, "Já tens o máximo de 60 min guardados.", 13f, Ui.MUTED))
-        }
-        return card
-    }
 
-    // ---------- Ganhar minutos com treinos de fora da app ----------
-
-    private fun earnCard(): LinearLayout {
-        val card = Ui.card(this)
-        card.addView(Ui.text(this, "Ganhar minutos", 20f, bold = true))
-        card.addView(Ui.text(this, "1 kcal = 1 ponto · 10 pontos = 1 minuto. 300 kcal = 30 min.", 15f, Ui.MUTED))
-
-        // Health Connect
-        val hcRow = Ui.row(this)
-        hcRow.addView(Ui.weight(Ui.text(this, "Samsung Health / Fitbit", 16f)))
-        when {
-            !HealthSync.available(this) -> card.addView(Ui.text(this,
-                "O Health Connect não está disponível neste telemóvel.", 14f, Ui.ACCENT))
-            healthConnected -> {
-                hcRow.addView(Ui.button(this, "Atualizar", primary = false) { syncHealth(showResult = true) })
-                card.addView(hcRow)
-                card.addView(Ui.text(this, "Ligado. Os treinos com calorias contam sozinhos (a cada 15 min). " +
-                    "Treinos escritos à mão não contam.", 13f, Ui.MUTED))
-            }
-            else -> {
-                hcRow.addView(Ui.button(this, "Ligar") { requestHealth() })
-                card.addView(hcRow)
-                card.addView(Ui.text(this, "No Samsung Health: Definições › Health Connect › permite partilhar " +
-                    "exercício e calorias. Na app Fitbit/Google Health faz o mesmo.", 13f, Ui.MUTED))
-            }
-        }
-
-        // Ginásio
-        val gymRow = Ui.row(this)
-        gymRow.addView(Ui.weight(Ui.text(this, if (prefs.hasGym) "Ginásio guardado" else "Ginásio", 16f)))
-        gymRow.addView(Ui.button(this, if (prefs.hasGym) "Mudar" else "Estou lá agora", primary = !prefs.hasGym) {
-            if (!Gym.hasForeground(this)) {
-                requestPermissions(arrayOf(android.Manifest.permission.ACCESS_FINE_LOCATION,
-                    android.Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION)
-            } else saveGym()
-        })
-        card.addView(gymRow)
-        if (prefs.hasGym && !Gym.hasBackground(this)) {
-            card.addView(Ui.button(this, "Permitir localização \"sempre\"") {
-                requestPermissions(arrayOf(android.Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+        page.addView(W.card(this, highlight = true) {
+            addView(W.label(context, "Tempo de apps"))
+            addView(W.big(context, minutesText(prefs.bankMs), if (prefs.bankMs > 0) Ui.OK else Ui.TEXT))
+            addView(W.body(context,
+                when {
+                    prefs.paused -> "Pausa de emergência ativa."
+                    night -> "Agora é noite: as apps bloqueadas só abrem depois das 11:00."
+                    prefs.bankMs > 0 -> "Gasta-se só enquanto usas as apps bloqueadas."
+                    else -> "Treina para ganhar minutos. 10 pontos = 1 minuto."
+                }, muted = true))
+            addView(Ui.row(context, 4).apply {
+                addView(W.stat(context, "${prefs.pointsToday}", "pontos hoje"))
+                addView(W.stat(context, "${prefs.workoutsToday}", "treinos hoje"))
+                addView(W.stat(context, "${prefs.wakeStreak}🔥", "dias a acordar"))
             })
-            card.addView(Ui.text(this, "Sem isto a app não sabe quando estás no ginásio.", 13f, Ui.ACCENT))
-        } else {
-            card.addView(Ui.text(this, "Ficar 20+ min no ginásio dá 5 pontos por minuto (máx. 300 por visita). " +
-                "Se o relógio também registar o treino, conta o maior dos dois." +
-                if (prefs.gymEnter > 0) "\nEstás no ginásio agora." else "", 13f, Ui.MUTED))
-        }
-        return card
-    }
+        })
 
-    private var healthConnected = false
+        // Treino caseiro
+        val pending = prefs.pendingWorkouts.size
+        page.addView(W.card(this) {
+            addView(W.title(context, "Treino caseiro"))
+            addView(W.body(context, listOfNotNull(
+                if (prefs.boxingMinutes > 0) "${prefs.boxingMinutes} min shadow boxing" else null,
+                if (prefs.pushUps > 0) "${prefs.pushUps} flexões" else null,
+                if (prefs.sitUps > 0) "${prefs.sitUps} abdominais" else null,
+                if (prefs.homeSquats > 0) "${prefs.homeSquats} agachamentos" else null,
+            ).joinToString(" · "), muted = true))
+            addView(W.button(context, "Começar treino", R.drawable.ic_fitness_center) {
+                startActivity(Intent(context, WorkoutActivity::class.java))
+            })
+            if (pending > 0) {
+                addView(W.body(context, "⏳ $pending treino(s) à espera das calorias da Fitbit."))
+                if (healthConnected) addView(W.button(context, "Verificar agora", outlined = true) { syncHealth(true) })
+            }
+            addView(W.body(context, "Os pontos são as calorias que a Fitbit mediu durante o treino (1 kcal = 1 ponto).",
+                muted = true).apply { textSize = 13f })
+        })
+
+        // Relógio e ginásio
+        page.addView(W.card(this) {
+            addView(W.title(context, "Ganhar automaticamente"))
+            if (!HealthSync.available(context)) {
+                addView(W.body(context, "O Health Connect não está disponível neste telemóvel."))
+            } else if (healthConnected) {
+                addView(W.statusDot(context, true, "Samsung Health / Fitbit ligados"))
+                addView(W.body(context, "Treinos com calorias contam sozinhos, de 15 em 15 min. Treinos escritos à mão não contam.",
+                    muted = true))
+                addView(W.button(context, "Atualizar agora", outlined = true) { syncHealth(true) })
+            } else {
+                addView(W.statusDot(context, false, "Samsung Health / Fitbit"))
+                addView(W.body(context, "Liga o Health Connect para os treinos do relógio darem pontos " +
+                    "(300 kcal = 300 pontos = 30 min).", muted = true))
+                addView(W.button(context, "Ligar") { requestHealth() })
+            }
+            addView(View(context), LinearLayout.LayoutParams(-1, Ui.dp(context, 4)))
+            val gymText = when {
+                !prefs.hasGym -> "Ginásio"
+                prefs.gymEnter > 0 -> "Ginásio guardado · estás lá agora"
+                else -> "Ginásio guardado"
+            }
+            addView(W.statusDot(context, prefs.hasGym && Gym.hasBackground(context), gymText))
+            addView(W.body(context, "Ficar 20+ min no ginásio dá 5 pontos por minuto (até 300 por visita). " +
+                "Se o relógio também registar o treino, conta o maior dos dois.", muted = true))
+            if (prefs.hasGym && !Gym.hasBackground(context)) {
+                addView(W.button(context, "Permitir localização \"sempre\"") {
+                    requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+                })
+            }
+            addView(W.button(context, if (prefs.hasGym) "Estou no ginásio: mudar para aqui" else "Estou no ginásio agora",
+                outlined = prefs.hasGym) {
+                if (!Gym.hasForeground(context)) {
+                    requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION)
+                } else saveGym()
+            })
+        })
+
+        // Treino rápido sem relógio
+        page.addView(W.card(this) {
+            addView(W.title(context, "Treino rápido"))
+            addView(W.body(context, "Sem relógio: ${prefs.earnReps} agachamentos contados pelo telemóvel = " +
+                "+${prefs.earnMinutes} min.", muted = true))
+            addView(W.button(context, "Fazer agora", outlined = true) {
+                startActivity(Intent(context, AlarmActivity::class.java)
+                    .putExtra(AlarmActivity.EXTRA_WORKOUT, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            })
+        })
+
+        page.addView(W.card(this) {
+            addView(W.title(context, "Recordes"))
+            addView(Ui.row(context, 4).apply {
+                addView(W.stat(context, "${prefs.bestStreak}", "melhor sequência"))
+                addView(W.stat(context, "${prefs.totalPoints}", "pontos no total"))
+                addView(W.stat(context, "${prefs.totalSquats}", "agachamentos"))
+            })
+        })
+        return page
+    }
 
     private fun refreshHealthState() {
         if (!HealthSync.available(this)) return
@@ -182,50 +293,352 @@ class MainActivity : Activity() {
         Gym.setHere(this) { ok ->
             Toast.makeText(this, if (ok) "Ginásio guardado ✓" else "Não consegui a localização. Liga o GPS e tenta outra vez.",
                 Toast.LENGTH_LONG).show()
+            if (ok && !Gym.hasBackground(this)) {
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+            }
             render()
         }
     }
 
-    @Deprecated("Deprecated in Java")
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQ_HEALTH) {
-            refreshHealthState()
+    // =====================================================================
+    // Despertar
+    // =====================================================================
+
+    private fun alarmTab(): View {
+        val page = W.page(this)
+        val next = Scheduler.nextOverall(this)
+        page.addView(W.card(this, highlight = true) {
+            addView(W.label(context, "Próximo alarme"))
+            if (next == null) {
+                addView(W.big(context, "—"))
+                addView(W.body(context, "Nenhum despertador ligado.", muted = true))
+            } else {
+                val (_, at) = next
+                addView(W.big(context, at.format(DateTimeFormatter.ofPattern("HH:mm"))))
+                val d = Duration.between(LocalDateTime.now(), at)
+                addView(W.body(context, "${dayName(at)} · daqui a ${d.toHours()} h ${d.toMinutes() % 60} min", muted = true))
+            }
+        })
+
+        for (a in Prefs(this).alarms) page.addView(alarmCard(a))
+
+        page.addView(W.label(this, "Desafios para desligar"))
+        page.addView(W.card(this) {
+            addView(W.body(context, "Dificuldade"))
+            addView(MaterialButtonToggleGroup(context).apply {
+                isSingleSelection = true
+                isSelectionRequired = true
+                listOf("Fácil", "Médio", "Difícil").forEachIndexed { i, s ->
+                    addView(MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                        id = 500 + i; text = s; isAllCaps = false
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                }
+                check(500 + prefs.difficulty)
+                addOnButtonCheckedListener { _, id, checked -> if (checked) prefs.difficulty = id - 500 }
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+            })
+            addView(W.body(context, "Fácil: somas, 3 casas de memória, números até 9. Médio: multiplicações, 5 casas, " +
+                "até 16. Difícil: contas maiores, 7 casas, até 25 e frases com acentos exatos.", muted = true)
+                .apply { textSize = 13f })
+
+            addView(W.switchRow(context, "Agachamentos primeiro", prefs.squatsOn, "contados pelo acelerómetro") {
+                prefs.squatsOn = it; render()
+            })
+            if (prefs.squatsOn) {
+                addView(W.stepper(context, "Quantos", "${prefs.squatReps}", { prefs.squatReps -= 1; render() },
+                    { prefs.squatReps += 1; render() }))
+            }
+            addView(W.stepper(context, "Outros desafios", "${prefs.challengeCount}",
+                { prefs.challengeCount -= 1; render() }, { prefs.challengeCount += 1; render() }))
+            addView(ChipGroup(context).apply {
+                val names = mapOf(Prefs.CONTAS to "Contas", Prefs.MEMORIA to "Memória", Prefs.FRASE to "Frase",
+                    Prefs.ORDEM to "Números por ordem")
+                for ((k, label) in names) addView(Chip(context).apply {
+                    text = label; isCheckable = true; isChecked = k in prefs.types
+                    setOnCheckedChangeListener { _, v -> prefs.types = if (v) prefs.types + k else prefs.types - k }
+                })
+            })
+            addView(W.switchRow(context, "Confirmar que continuo acordado", prefs.checkInOn,
+                "${prefs.checkInMinutes} min depois: uma conta rápida em ${AlarmService.CHECKIN_SECONDS} s, " +
+                    "ou o alarme volta") { prefs.checkInOn = it; render() })
+            if (prefs.checkInOn) {
+                addView(W.stepper(context, "Minutos depois", "${prefs.checkInMinutes}",
+                    { prefs.checkInMinutes -= 1; render() }, { prefs.checkInMinutes += 1; render() }))
+            }
+            addView(W.body(context, "Enquanto resolves, o alarme fica em silêncio. Se parares 10 segundos, volta a tocar.",
+                muted = true).apply { textSize = 13f })
+        })
+        page.addView(W.button(this, "Testar o alarme agora", R.drawable.ic_alarm, outlined = true) {
+            AlarmService.start(this, AlarmService.MODE_TEST)
+        })
+        page.addView(W.button(this, "Testar agachamentos", outlined = true) {
+            startActivity(Intent(this, AlarmActivity::class.java)
+                .putExtra(AlarmActivity.EXTRA_SQUAT_TEST, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        })
+        return page
+    }
+
+    private fun dayName(at: LocalDateTime): String {
+        val today = LocalDateTime.now().toLocalDate()
+        return when (at.toLocalDate()) {
+            today -> "Hoje"
+            today.plusDays(1) -> "Amanhã"
+            else -> at.dayOfWeek.getDisplayName(TextStyle.FULL, pt).replaceFirstChar { it.uppercase() }
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        when (requestCode) {
-            REQ_LOCATION -> if (Gym.hasForeground(this)) saveGym()
-            REQ_BG_LOCATION -> { Gym.register(this); render() }
+    private fun daysText(days: Set<Int>): String = when {
+        days.isEmpty() -> "Nenhum dia"
+        days.size == 7 -> "Todos os dias"
+        days == setOf(1, 2, 3, 4, 5) -> "Dias úteis"
+        days == setOf(6, 7) -> "Fim de semana"
+        else -> days.sorted().joinToString(" ") { java.time.DayOfWeek.of(it).getDisplayName(TextStyle.SHORT, pt).take(3) }
+    }
+
+    private fun alarmCard(a: AlarmDef) = W.card(this) {
+        addView(Ui.row(context, 12).apply {
+            val texts = Ui.column(context, 0)
+            texts.addView(Ui.text(context, "%02d:%02d".format(a.hour, a.minute), 40f,
+                if (a.enabled) Ui.TEXT else Ui.MUTED, bold = true))
+            texts.addView(Ui.text(context, listOf(a.label, daysText(a.days)).filter { it.isNotBlank() }.joinToString(" · "),
+                14f, Ui.MUTED))
+            addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(MaterialSwitch(context).apply {
+                isChecked = a.enabled
+                setOnCheckedChangeListener { _, v -> prefs.saveAlarm(a.copy(enabled = v)); Scheduler.scheduleAlarm(context); render() }
+            })
+        })
+    }.apply { setOnClickListener { editAlarm(a) } }
+
+    private fun editAlarm(existing: AlarmDef?) {
+        var a = existing ?: AlarmDef(prefs.newAlarmId(), 7, 0, setOf(1, 2, 3, 4, 5), true, "")
+        val view = Ui.column(this, 14).apply {
+            val pad = Ui.dp(context, 24); setPadding(pad, Ui.dp(context, 8), pad, 0)
         }
+        val time = Ui.text(this, "%02d:%02d".format(a.hour, a.minute), 52f, bold = true).apply {
+            gravity = Gravity.CENTER
+            setOnClickListener {
+                val picker = MaterialTimePicker.Builder()
+                    .setTimeFormat(TimeFormat.CLOCK_24H).setHour(a.hour).setMinute(a.minute)
+                    .setTitleText("Hora do alarme").build()
+                picker.addOnPositiveButtonClickListener {
+                    a = a.copy(hour = picker.hour, minute = picker.minute)
+                    text = "%02d:%02d".format(a.hour, a.minute)
+                }
+                picker.show(supportFragmentManager, "hora")
+            }
+        }
+        view.addView(time, LinearLayout.LayoutParams(-1, -2))
+        view.addView(Ui.text(this, "Toca na hora para mudar", 13f, Ui.MUTED).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(-1, -2))
+        view.addView(ChipGroup(this).apply {
+            for (d in 1..7) addView(Chip(context).apply {
+                text = java.time.DayOfWeek.of(d).getDisplayName(TextStyle.SHORT, pt).take(3)
+                isCheckable = true; isChecked = d in a.days
+                setOnCheckedChangeListener { _, v -> a = a.copy(days = if (v) a.days + d else a.days - d) }
+            })
+        })
+        val til = TextInputLayout(this).apply { hint = "Nome (opcional)" }
+        val label = TextInputEditText(til.context).apply {
+            setText(a.label); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        til.addView(label)
+        view.addView(til, LinearLayout.LayoutParams(-1, -2))
+
+        val b = MaterialAlertDialogBuilder(this)
+            .setTitle(if (existing == null) "Novo despertador" else "Despertador")
+            .setView(view)
+            .setPositiveButton("Guardar") { _, _ ->
+                prefs.saveAlarm(a.copy(label = label.text?.toString()?.trim().orEmpty(), enabled = true))
+                Scheduler.scheduleAlarm(this); render()
+            }
+            .setNegativeButton("Cancelar", null)
+        if (existing != null) b.setNeutralButton("Apagar") { _, _ ->
+            prefs.deleteAlarm(existing.id); Scheduler.scheduleAlarm(this); render()
+        }
+        b.show()
     }
 
-    override fun onDestroy() {
-        scope.cancel()
-        super.onDestroy()
+    // =====================================================================
+    // Bloquear
+    // =====================================================================
+
+    private data class AppInfo(val pkg: String, val name: String, val icon: Drawable)
+    private var appsCache: List<AppInfo>? = null
+    private var filter = ""
+
+    private fun blockTab(): View {
+        val page = W.page(this)
+        val t = LocalTime.now()
+        val night = BlockRules.isBlockedTime(t.hour, t.minute)
+        val ready = BlockService.hasUsageAccess(this) && Settings.canDrawOverlays(this)
+        page.addView(W.card(this, highlight = true) {
+            addView(W.label(context, "Agora"))
+            addView(W.big(context, when {
+                !ready -> "Desligado"
+                prefs.paused -> "Em pausa"
+                night -> "Noite"
+                else -> "Dia"
+            }, if (ready) Ui.TEXT else Ui.ACCENT, 34f))
+            addView(W.body(context, when {
+                !ready -> "Faltam permissões: vai a Definições e ativa as que estão a vermelho."
+                prefs.paused -> "Pausa de emergência. Volta ao normal sozinho."
+                night -> "Até às 11:00 as apps escolhidas não abrem, nem com minutos."
+                else -> "As apps escolhidas só abrem enquanto tiveres minutos (tens ${minutesText(prefs.bankMs)})."
+            }, muted = true))
+        })
+        page.addView(W.body(this, "Escolhe as apps a bloquear. Juntar é imediato. Tirar uma app da lista só conta " +
+            "passadas 24 horas, para não dar para desbloquear por impulso.", muted = true))
+
+        val til = TextInputLayout(this).apply { hint = "Procurar app" }
+        val search = TextInputEditText(til.context).apply { setText(filter); setSingleLine() }
+        til.addView(search)
+        page.addView(til, LinearLayout.LayoutParams(-1, -2))
+        val list = Ui.column(this, 4)
+        page.addView(list)
+
+        fun fill(apps: List<AppInfo>) {
+            list.removeAllViews()
+            val blocked = prefs.blockedApps
+            val pending = prefs.pendingRemovals.filterValues { it > System.currentTimeMillis() }
+            val shown = apps.filter { filter.isBlank() || it.name.contains(filter, ignoreCase = true) }
+                .sortedWith(compareBy({ it.pkg !in blocked && it.pkg !in pending }, { it.name.lowercase() }))
+            for (app in shown) list.addView(appRow(app, app.pkg in blocked, pending[app.pkg]))
+        }
+        search.addTextChangedListener(object : TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun afterTextChanged(s: Editable?) { filter = s?.toString().orEmpty(); appsCache?.let { fill(it) } }
+        })
+        val cached = appsCache
+        if (cached != null) fill(cached) else {
+            list.addView(W.body(this, "A carregar apps…", muted = true))
+            scope.launch {
+                val apps = withContext(Dispatchers.Default) { loadApps() }
+                appsCache = apps
+                if (tab == TAB_BLOQUEAR) fill(apps)
+            }
+        }
+        return page
     }
 
-    // ---------- Permissões ----------
+    private fun loadApps(): List<AppInfo> {
+        val pm = packageManager
+        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        return pm.queryIntentActivities(launcher, 0)
+            .map { it.activityInfo.packageName }
+            .distinct()
+            .filter { it !in BlockRules.NEVER_BLOCK }
+            .mapNotNull { pkg ->
+                try {
+                    val info = pm.getApplicationInfo(pkg, 0)
+                    AppInfo(pkg, pm.getApplicationLabel(info).toString(), pm.getApplicationIcon(info))
+                } catch (_: Exception) { null }
+            }
+    }
 
-    private fun permissionsCard(): LinearLayout {
-        val card = Ui.card(this)
-        card.addView(Ui.text(this, "Permissões", 20f, bold = true))
+    private fun appRow(app: AppInfo, on: Boolean, pendingUntil: Long?): View = Ui.row(this, 14).apply {
+        setPadding(Ui.dp(context, 4), Ui.dp(context, 6), Ui.dp(context, 4), Ui.dp(context, 6))
+        addView(ImageView(context).apply { setImageDrawable(app.icon) },
+            LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
+        val texts = Ui.column(context, 0)
+        texts.addView(Ui.text(context, app.name, 16f))
+        when {
+            pendingUntil != null -> {
+                val h = ((pendingUntil - System.currentTimeMillis()) / 3_600_000L) + 1
+                texts.addView(Ui.text(context, "Sai da lista daqui a $h h", 13f, Ui.ACCENT))
+            }
+            on -> texts.addView(Ui.text(context, "Bloqueada", 13f, Ui.OK))
+        }
+        addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(MaterialSwitch(context).apply {
+            isChecked = on || pendingUntil != null
+            setOnCheckedChangeListener { _, v ->
+                if (!v && on) {
+                    MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle("Tirar ${app.name}?")
+                        .setMessage("Continua bloqueada durante mais 24 horas. Depois disso fica livre.")
+                        .setPositiveButton("Tirar") { _, _ -> prefs.setBlocked(app.pkg, false); render() }
+                        .setNegativeButton("Manter") { _, _ -> render() }
+                        .setOnCancelListener { render() }
+                        .show()
+                } else {
+                    prefs.setBlocked(app.pkg, v); render()
+                }
+            }
+        })
+    }
+
+    // =====================================================================
+    // Definições
+    // =====================================================================
+
+    private fun settingsTab(): View {
+        val page = W.page(this)
+        page.addView(W.label(this, "Permissões"))
+        page.addView(permissionsCard())
+
+        page.addView(W.label(this, "Emergência"))
+        page.addView(W.card(this) {
+            val has = !prefs.contactNumber.isNullOrBlank()
+            addView(W.statusDot(context, has && Emergency.hasSmsPermission(context),
+                if (has) "Pessoa de confiança: ${prefs.contactName ?: prefs.contactNumber}" else "Sem pessoa de confiança"))
+            addView(W.body(context, "Para desligar o alarme ou o bloqueio numa emergência, a app envia um código por SMS " +
+                "a esta pessoa. Só com o código fica tudo em pausa durante 1 hora.", muted = true))
+            addView(W.button(context, if (has) "Mudar pessoa (precisa de código)" else "Escolher pessoa",
+                outlined = has) {
+                startActivity(Intent(context, EmergencyActivity::class.java).putExtra(EmergencyActivity.EXTRA_CHANGE_CONTACT, true))
+            })
+            if (has) addView(W.button(context, "Pedir pausa de emergência", R.drawable.ic_sos, outlined = true) {
+                startActivity(Intent(context, EmergencyActivity::class.java))
+            })
+        })
+
+        page.addView(W.label(this, "Treinos"))
+        page.addView(W.card(this) {
+            addView(W.body(context, "Treino caseiro"))
+            addView(W.stepper(context, "Shadow boxing (min)", "${prefs.boxingMinutes}",
+                { prefs.boxingMinutes -= 1; render() }, { prefs.boxingMinutes += 1; render() }))
+            addView(W.stepper(context, "Flexões", "${prefs.pushUps}", { prefs.pushUps -= 10; render() }, { prefs.pushUps += 10; render() }))
+            addView(W.stepper(context, "Abdominais", "${prefs.sitUps}", { prefs.sitUps -= 10; render() }, { prefs.sitUps += 10; render() }))
+            addView(W.stepper(context, "Agachamentos", "${prefs.homeSquats}",
+                { prefs.homeSquats -= 10; render() }, { prefs.homeSquats += 10; render() }))
+            addView(W.body(context, "Treino rápido (sem relógio)"))
+            addView(W.stepper(context, "Agachamentos", "${prefs.earnReps}", { prefs.earnReps -= 5; render() }, { prefs.earnReps += 5; render() }))
+            addView(W.stepper(context, "Minutos ganhos", "${prefs.earnMinutes}",
+                { prefs.earnMinutes -= 5; render() }, { prefs.earnMinutes += 5; render() }))
+            addView(W.stepper(context, "Profundidade mínima", "${prefs.squatDepthCm} cm",
+                { prefs.squatDepthCm -= 5; render() }, { prefs.squatDepthCm += 5; render() }))
+            addView(W.body(context, "Se os agachamentos não contarem bem, baixa a profundidade e usa \"Testar agachamentos\" " +
+                "no separador Despertar.", muted = true).apply { textSize = 13f })
+        })
+
+        page.addView(W.label(this, "Sobre"))
+        page.addView(W.card(this) {
+            val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
+            addView(W.body(context, "LOCK Down $v"))
+            addView(W.body(context, "Para atualizar, abre o link da última versão no telemóvel e instala por cima.", muted = true))
+            addView(W.button(context, "Abrir página da última versão", outlined = true) {
+                tryStart { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASE_URL))) }
+            })
+        })
+        return page
+    }
+
+    private fun permissionsCard(): View = W.card(this) {
         val nm = getSystemService(NotificationManager::class.java)
         val pm = getSystemService(PowerManager::class.java)
         val rows = listOf(
             Triple("Notificações", nm.areNotificationsEnabled()) {
                 startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
             },
-            Triple("Acesso de utilização (para saber que app está aberta)", BlockService.hasUsageAccess(this)) {
+            Triple("Acesso de utilização", BlockService.hasUsageAccess(context)) {
                 startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, Uri.parse("package:$packageName")))
             },
-            Triple("Sobrepor a outras apps (para tapar as apps bloqueadas e abrir o alarme)", Settings.canDrawOverlays(this)) {
+            Triple("Sobrepor a outras apps", Settings.canDrawOverlays(context)) {
                 startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
             },
-            Triple("Alarmes exatos", Scheduler.canScheduleExact(this)) {
+            Triple("Alarmes exatos", Scheduler.canScheduleExact(context)) {
                 startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:$packageName")))
             },
             Triple("Alarme em ecrã inteiro", Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()) {
@@ -238,23 +651,17 @@ class MainActivity : Activity() {
             },
         )
         for ((label, ok, fix) in rows) {
-            val row = Ui.row(this)
-            row.addView(Ui.text(this, if (ok) "✓" else "✗", 20f, if (ok) Ui.OK else Ui.ACCENT, bold = true))
-            row.addView(Ui.weight(Ui.text(this, label, 15f)))
-            if (!ok) row.addView(Ui.button(this, "Ativar") { tryStart(fix) })
-            card.addView(row)
+            addView(Ui.row(context, 10).apply {
+                addView(W.statusDot(context, ok, label), LinearLayout.LayoutParams(0, -2, 1f))
+                if (!ok) addView(MaterialButton(context).apply {
+                    text = "Ativar"; isAllCaps = false; setOnClickListener { tryStart(fix) }
+                })
+            })
         }
-        card.addView(Ui.text(this,
-            "Samsung: em Definições › Bateria › Limites de utilização em segundo plano › " +
-                "Apps que nunca entram em suspensão, adiciona o LOCK Down. Sem isto, o Android pode parar o bloqueio.",
-            13f, Ui.MUTED))
-        return card
-    }
-
-    companion object {
-        private const val REQ_HEALTH = 11
-        private const val REQ_LOCATION = 12
-        private const val REQ_BG_LOCATION = 13
+        addView(W.body(context, "Se aparecer \"Definição restrita\": Definições › Aplicações › LOCK Down › ⋮ › " +
+            "Permitir definições restritas.", muted = true).apply { textSize = 13f })
+        addView(W.body(context, "Samsung: Definições › Bateria › Limites de utilização em segundo plano › " +
+            "Apps que nunca entram em suspensão › adiciona o LOCK Down.", muted = true).apply { textSize = 13f })
     }
 
     private fun tryStart(fix: () -> Unit) {
@@ -263,138 +670,31 @@ class MainActivity : Activity() {
         }
     }
 
-    // ---------- Despertador ----------
-
-    private fun alarmCard(): LinearLayout {
-        val card = Ui.card(this)
-        val top = Ui.row(this)
-        top.addView(Ui.weight(Ui.text(this, "Despertador", 20f, bold = true)))
-        top.addView(Switch(this).apply {
-            isChecked = prefs.alarmEnabled
-            setOnCheckedChangeListener { _, v -> prefs.alarmEnabled = v; changed() }
-        })
-        card.addView(top)
-
-        val time = "%02d:%02d".format(prefs.hour, prefs.minute)
-        card.addView(Ui.text(this, time, 56f, bold = true).apply {
-            gravity = Gravity.CENTER
-            setOnClickListener {
-                TimePickerDialog(this@MainActivity, { _, h, m ->
-                    prefs.hour = h; prefs.minute = m; prefs.alarmEnabled = true; changed()
-                }, prefs.hour, prefs.minute, true).show()
-            }
-        }, LinearLayout.LayoutParams(-1, -2))
-        card.addView(Ui.text(this, nextText(), 14f, Ui.MUTED).apply { gravity = Gravity.CENTER },
-            LinearLayout.LayoutParams(-1, -2))
-
-        // dias
-        val days = Ui.row(this, 4)
-        for (d in 1..7) {
-            val on = d in prefs.days
-            val name = java.time.DayOfWeek.of(d).getDisplayName(TextStyle.SHORT, pt).take(3)
-            days.addView(Ui.weight(Ui.button(this, name, primary = on) {
-                prefs.days = if (on) prefs.days - d else prefs.days + d
-                changed()
-            }.apply { textSize = 13f; setPadding(0, 0, 0, 0) }))
-        }
-        card.addView(days)
-
-        // dificuldade
-        card.addView(Ui.text(this, "Dificuldade", 15f, Ui.MUTED))
-        val diff = Ui.row(this)
-        listOf("Fácil", "Médio", "Difícil").forEachIndexed { i, s ->
-            diff.addView(Ui.weight(Ui.button(this, s, primary = prefs.difficulty == i) { prefs.difficulty = i; changed() }))
-        }
-        card.addView(diff)
-
-        // agachamentos
-        card.addView(switchRow("Agachamentos (sempre o primeiro desafio)", prefs.squatsOn) { prefs.squatsOn = it; changed() })
-        if (prefs.squatsOn) {
-            card.addView(stepper("Quantos", prefs.squatReps.toString(), { prefs.squatReps -= 1 }, { prefs.squatReps += 1 }))
-            card.addView(stepper("Profundidade mínima", "${prefs.squatDepthCm} cm",
-                { prefs.squatDepthCm -= 5 }, { prefs.squatDepthCm += 5 }))
-            card.addView(Ui.button(this, "Testar agachamentos", primary = false) {
-                startActivity(Intent(this, AlarmActivity::class.java)
-                    .putExtra(AlarmActivity.EXTRA_SQUAT_TEST, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            })
-        }
-
-        // outros desafios
-        card.addView(stepper("Outros desafios", prefs.challengeCount.toString(),
-            { prefs.challengeCount -= 1 }, { prefs.challengeCount += 1 }))
-        val names = mapOf(Prefs.CONTAS to "Contas", Prefs.MEMORIA to "Memória", Prefs.FRASE to "Frase", Prefs.ORDEM to "Números por ordem")
-        for ((k, label) in names) {
-            card.addView(CheckBox(this).apply {
-                text = label; setTextColor(Ui.TEXT); isChecked = k in prefs.types
-                setOnCheckedChangeListener { _, v -> prefs.types = if (v) prefs.types + k else prefs.types - k }
-            })
-        }
-
-        // confirmação
-        card.addView(switchRow("Confirmar que continuo acordado", prefs.checkInOn) { prefs.checkInOn = it; changed() })
-        if (prefs.checkInOn) {
-            card.addView(stepper("Minutos depois", prefs.checkInMinutes.toString(),
-                { prefs.checkInMinutes -= 1 }, { prefs.checkInMinutes += 1 }))
-            card.addView(Ui.text(this,
-                "Depois de desligares o alarme, a app vibra e pede-te uma conta rápida. Se não responderes em " +
-                    "${AlarmService.CHECKIN_SECONDS} segundos, o alarme volta a tocar com todos os desafios.",
-                13f, Ui.MUTED))
-        }
-
-        card.addView(Ui.button(this, "Testar o alarme agora", primary = false) {
-            AlarmService.start(this, AlarmService.MODE_TEST)
-        })
-        return card
+    @Deprecated("Deprecated in Java")
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_HEALTH) refreshHealthState()
     }
 
-    private fun nextText(): String {
-        val next = Scheduler.nextAlarm(this) ?: return if (prefs.alarmEnabled) "Escolhe pelo menos um dia" else "Desligado"
-        val day = next.dayOfWeek.getDisplayName(TextStyle.FULL, pt)
-        return "Próximo: $day às ${next.format(DateTimeFormatter.ofPattern("HH:mm"))}"
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        when (requestCode) {
+            REQ_LOCATION -> if (Gym.hasForeground(this)) saveGym()
+            REQ_BG_LOCATION -> { Gym.register(this); render() }
+        }
     }
 
-    private fun changed() {
-        Scheduler.scheduleAlarm(this)
-        render()
-    }
-
-    private fun switchRow(label: String, on: Boolean, set: (Boolean) -> Unit) = Ui.row(this).apply {
-        addView(Ui.weight(Ui.text(this@MainActivity, label, 16f)))
-        addView(Switch(this@MainActivity).apply { isChecked = on; setOnCheckedChangeListener { _, v -> set(v) } })
-    }
-
-    private fun stepper(label: String, value: String, minus: () -> Unit, plus: () -> Unit) = Ui.row(this).apply {
-        addView(Ui.weight(Ui.text(this@MainActivity, label, 16f)))
-        addView(Ui.button(this@MainActivity, "−", primary = false) { minus(); render() })
-        addView(Ui.text(this@MainActivity, value, 18f, bold = true).apply {
-            gravity = Gravity.CENTER; minWidth = Ui.dp(this@MainActivity, 56)
-        })
-        addView(Ui.button(this@MainActivity, "+", primary = false) { plus(); render() })
-    }
-
-    // ---------- Bloqueio ----------
-
-    private fun blockCard(): LinearLayout {
-        val card = Ui.card(this)
-        card.addView(Ui.text(this, "Bloqueio", 20f, bold = true))
-        val t = LocalTime.now()
-        val active = BlockRules.isBlockedTime(t.hour, t.minute)
-        val ready = BlockService.hasUsageAccess(this) && Settings.canDrawOverlays(this)
-        val status: TextView = Ui.text(this,
-            when {
-                !ready -> "Faltam permissões: o bloqueio ainda não funciona."
-                active -> "Noite: tudo fechado até às 11:00."
-                else -> "Dia: abre só com minutos ganhos."
-            }, 17f, if (ready) Ui.OK else Ui.ACCENT, bold = true)
-        card.addView(status)
-        card.addView(Ui.text(this,
-            "Instagram, Facebook e TikTok estão sempre fechados. Das 11:00 às 22:00 abrem enquanto tiveres " +
-                "minutos ganhos com treinos (no máximo 60 min guardados). Das 22:00 às 11:00 não abrem, " +
-                "nem com minutos. Não há botão para desligar.", 15f))
-        card.addView(stepper("Agachamentos por treino", prefs.earnReps.toString(),
-            { prefs.earnReps -= 5 }, { prefs.earnReps += 5 }))
-        card.addView(stepper("Minutos ganhos", prefs.earnMinutes.toString(),
-            { prefs.earnMinutes -= 5 }, { prefs.earnMinutes += 5 }))
-        return card
+    companion object {
+        const val EXTRA_TAB = "tab"
+        const val TAB_DESPERTAR = 1
+        const val TAB_BLOQUEAR = 2
+        const val TAB_TREINO = 3
+        const val TAB_DEFINICOES = 4
+        private const val REQ_NOTIF = 10
+        private const val REQ_HEALTH = 11
+        private const val REQ_LOCATION = 12
+        private const val REQ_BG_LOCATION = 13
+        const val RELEASE_URL = "https://github.com/MrSr101/LOCK-DOWN/releases/tag/ultima"
     }
 }

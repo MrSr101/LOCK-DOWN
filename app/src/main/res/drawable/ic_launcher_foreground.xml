@@ -1,12 +1,29 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Despertador simples: círculo com ponteiros e duas campainhas -->
+<!-- Um telemóvel que é ele próprio um cadeado: a argola sai do topo e no ecrã nasce o sol. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:fillColor="#FFF5E9EC"
-        android:pathData="M54,32a22,22 0,1 1,0 44a22,22 0,1 1,0 -44z"/>
-    <path android:fillColor="#FF16090D"
-        android:pathData="M52,40h4v15l10,6 -2,3.4 -12,-7.2z"/>
-    <path android:fillColor="#FFF5E9EC"
-        android:pathData="M30,38a10,10 0,0 1,14 -10l-14,14z M78,38a10,10 0,0 0,-14 -10l14,14z"/>
+    <group android:rotation="-10" android:pivotX="54" android:pivotY="60">
+        <!-- argola do cadeado -->
+        <path android:strokeColor="#FFFFE7D6" android:strokeWidth="6"
+            android:strokeLineCap="round"
+            android:pathData="M44,42 V33 a10,10 0 0 1 20,0 V36" />
+        <!-- corpo do telemóvel -->
+        <path android:fillColor="#FFFFF4EC"
+            android:pathData="M42,40 h24 a7,7 0 0 1 7,7 v32 a7,7 0 0 1 -7,7 h-24 a7,7 0 0 1 -7,-7 v-32 a7,7 0 0 1 7,-7 z" />
+        <!-- ecrã -->
+        <path android:fillColor="#FF1B0B14"
+            android:pathData="M42,45 h24 a2.5,2.5 0 0 1 2.5,2.5 v29 a2.5,2.5 0 0 1 -2.5,2.5 h-24 a2.5,2.5 0 0 1 -2.5,-2.5 v-29 a2.5,2.5 0 0 1 2.5,-2.5 z" />
+        <!-- sol a nascer -->
+        <path android:fillColor="#FFFF8A3D"
+            android:pathData="M46,70 a8,8 0 0 1 16,0 z" />
+        <path android:strokeColor="#FFFF8A3D" android:strokeWidth="2" android:strokeLineCap="round"
+            android:pathData="M54,57 v3 M44.5,61 l2.1,2.1 M63.5,61 l-2.1,2.1 M41,70 h2 M65,70 h2" />
+        <!-- horizonte -->
+        <path android:strokeColor="#FFFFE7D6" android:strokeWidth="1.6" android:strokeLineCap="round"
+            android:pathData="M43,73 h22" />
+        <!-- câmara frontal -->
+        <path android:fillColor="#FFFFE7D6"
+            android:pathData="M52.4,48.5 a1.6,1.6 0 1 0 3.2,0 a1.6,1.6 0 1 0 -3.2,0 z" />
+    </group>
 </vector>

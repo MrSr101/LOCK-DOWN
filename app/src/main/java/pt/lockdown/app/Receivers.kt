@@ -8,10 +8,10 @@ class AlarmReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         when (val mode = intent.getStringExtra(EXTRA_MODE)) {
             AlarmService.MODE_ALARM -> {
-                AlarmService.start(ctx, mode)
-                Scheduler.scheduleAlarm(ctx) // marca já o de amanhã
+                if (!Prefs(ctx).paused) AlarmService.start(ctx, mode)
+                Scheduler.scheduleAlarm(ctx) // marca já o próximo
             }
-            AlarmService.MODE_CHECKIN -> AlarmService.start(ctx, mode)
+            AlarmService.MODE_CHECKIN -> if (!Prefs(ctx).paused) AlarmService.start(ctx, mode)
             MODE_WATCHDOG -> {
                 BlockService.start(ctx)
                 Scheduler.scheduleWatchdog(ctx)
@@ -21,6 +21,7 @@ class AlarmReceiver : BroadcastReceiver() {
 
     companion object {
         const val EXTRA_MODE = "mode"
+        const val EXTRA_ALARM_ID = "alarmId"
         const val MODE_WATCHDOG = "watchdog"
     }
 }

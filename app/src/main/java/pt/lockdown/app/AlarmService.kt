@@ -28,6 +28,7 @@ import android.os.VibratorManager
 object AlarmState {
     @Volatile var activityVisible = false
     @Volatile var lastInteraction = 0L
+    @Volatile var emergencyOpen = false
 
     /** Desafios desta vez e quantos já fizeste (sobrevive a o ecrã ser recriado). */
     var queue: List<String> = emptyList()
@@ -85,6 +86,8 @@ class AlarmService : Service() {
                 .apply { acquire(30 * 60_000L) }
         }
         startedAt = SystemClock.elapsedRealtime()
+        silent = false
+        AlarmState.lastInteraction = 0L
         if (mode == MODE_CHECKIN) {
             checkInDeadline = startedAt + CHECKIN_SECONDS * 1000L
             vibrate(gentle = true)
@@ -104,7 +107,7 @@ class AlarmService : Service() {
             val now = SystemClock.elapsedRealtime()
             if (currentMode == MODE_CHECKIN && now > checkInDeadline) escalate()
             if (currentMode != MODE_CHECKIN) updateVolume(now)
-            if (!AlarmState.activityVisible && now - lastLaunch > 1500) launchActivity()
+            if (!AlarmState.activityVisible && !AlarmState.emergencyOpen && now - lastLaunch > 1500) launchActivity()
             // Rede de segurança: se alguém parar a app (Apps ativas, forçar paragem do processo…),
             // este alarme de reserva volta a tocar daqui a 1 minuto. Enquanto tudo corre bem, vai sendo adiado.
             if (tick % 40 == 0 && currentMode != MODE_TEST) Scheduler.scheduleRetry(this@AlarmService, 60_000L)
@@ -127,13 +130,23 @@ class AlarmService : Service() {
         AlarmState.onModeChanged?.invoke()
     }
 
-    /** O volume sobe nos primeiros 30 s; enquanto mexes no ecrã baixa, se parares volta a subir. */
+    private var silent = false
+
+    /**
+     * Enquanto mexes no ecrã ou te mexes (agachamentos), o alarme fica em silêncio.
+     * Ao fim de 10 segundos sem atividade volta a tocar, e o volume sobe outra vez até ao máximo.
+     */
     private fun updateVolume(now: Long) {
-        val ramp = (0.15f + (now - startedAt) / 30_000f).coerceAtMost(1f)
-        val busy = System.currentTimeMillis() - AlarmState.lastInteraction < 15_000
-        val v = if (busy) minOf(ramp, 0.25f) else ramp
+        val idleMs = System.currentTimeMillis() - AlarmState.lastInteraction
+        val shouldBeSilent = idleMs < SILENCE_MS
+        if (shouldBeSilent != silent) {
+            silent = shouldBeSilent
+            if (silent) vibrator?.cancel() else { vibrate(gentle = false); startedAt = now }
+        }
+        val ramp = (0.3f + (now - startedAt) / 20_000f).coerceAtMost(1f)
+        val v = if (silent) 0f else ramp
         player?.setVolume(v, v)
-        tone?.let { if (tick % 2 == 0 && !busy) it.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 400) }
+        tone?.let { if (tick % 2 == 0 && !silent) it.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 400) }
     }
 
     private fun startSound() {
@@ -193,7 +206,10 @@ class AlarmService : Service() {
     private fun finishRinging() {
         val wasReal = currentMode != null && currentMode != MODE_TEST
         Prefs(this).apply { ringing = false; ringingMode = null }
-        if (wasReal) Scheduler.scheduleAlarm(this) // tira o alarme de reserva e marca o próximo
+        if (wasReal) {
+            Scheduler.cancelRetry(this) // já não é preciso o alarme de reserva
+            Scheduler.scheduleAlarm(this)
+        }
         currentMode = null
         AlarmState.queue = emptyList()
         AlarmState.done = 0
@@ -246,6 +262,7 @@ class AlarmService : Service() {
         const val CHANNEL_ALARM = "alarme"
         const val NOTIF_ID = 1
         const val CHECKIN_SECONDS = 60
+        const val SILENCE_MS = 10_000L
 
         /** Modo que está a tocar agora, ou null. */
         @Volatile var currentMode: String? = null

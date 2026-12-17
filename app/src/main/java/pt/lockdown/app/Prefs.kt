@@ -2,6 +2,37 @@ package pt.lockdown.app
 
 import android.content.Context
 import android.content.SharedPreferences
+import java.time.LocalDate
+
+/** Um despertador. Dias: 1 = segunda … 7 = domingo. */
+data class AlarmDef(
+    val id: Int,
+    val hour: Int,
+    val minute: Int,
+    val days: Set<Int>,
+    val enabled: Boolean,
+    val label: String,
+) {
+    fun encode() = listOf(id, hour, minute, days.sorted().joinToString(","), if (enabled) 1 else 0,
+        label.replace("|", " ").replace(";", " ")).joinToString("|")
+
+    companion object {
+        fun decode(s: String): AlarmDef? {
+            val f = s.split('|')
+            if (f.size < 6) return null
+            return AlarmDef(
+                f[0].toIntOrNull() ?: return null, f[1].toIntOrNull() ?: return null, f[2].toIntOrNull() ?: return null,
+                f[3].split(',').mapNotNull { it.toIntOrNull() }.toSet(), f[4] == "1", f[5],
+            )
+        }
+    }
+}
+
+/** Um período que já deu pontos (ginásio, treino caseiro, treino do relógio). */
+data class Credit(val start: Long, val end: Long, val points: Int)
+
+/** Treino caseiro acabado, à espera das calorias da Fitbit. */
+data class PendingWorkout(val start: Long, val end: Long)
 
 /** Definições guardadas no telemóvel. */
 class Prefs(ctx: Context) {
@@ -10,25 +41,41 @@ class Prefs(ctx: Context) {
 
     private fun bool(k: String, d: Boolean) = p.getBoolean(k, d)
     private fun int(k: String, d: Int) = p.getInt(k, d)
+    private fun long(k: String, d: Long = 0L) = p.getLong(k, d)
+    private fun str(k: String) = p.getString(k, null)
     private fun put(k: String, v: Boolean) = p.edit().putBoolean(k, v).apply()
     private fun put(k: String, v: Int) = p.edit().putInt(k, v).apply()
+    private fun put(k: String, v: Long) = p.edit().putLong(k, v).apply()
     private fun put(k: String, v: String?) = p.edit().putString(k, v).apply()
 
-    var alarmEnabled: Boolean
-        get() = bool("alarmEnabled", false)
-        set(v) = put("alarmEnabled", v)
-    var hour: Int
-        get() = int("hour", 7)
-        set(v) = put("hour", v)
-    var minute: Int
-        get() = int("minute", 0)
-        set(v) = put("minute", v)
+    // ---------- Despertadores ----------
 
-    /** Dias da semana, 1 = segunda … 7 = domingo. */
-    var days: Set<Int>
-        get() = (p.getString("days", "1,2,3,4,5") ?: "")
-            .split(',').mapNotNull { it.trim().toIntOrNull() }.toSet()
-        set(v) = put("days", v.sorted().joinToString(","))
+    var alarms: List<AlarmDef>
+        get() {
+            val raw = str("alarms")
+            if (raw == null) {
+                // primeira versão tinha um só alarme
+                val old = AlarmDef(1, int("hour", 7), int("minute", 0),
+                    (str("days") ?: "1,2,3,4,5").split(',').mapNotNull { it.toIntOrNull() }.toSet(),
+                    bool("alarmEnabled", false), "")
+                return listOf(old)
+            }
+            return raw.split(';').mapNotNull { AlarmDef.decode(it) }
+        }
+        set(v) = put("alarms", v.joinToString(";") { it.encode() })
+
+    fun saveAlarm(a: AlarmDef) {
+        val list = alarms.toMutableList()
+        val i = list.indexOfFirst { it.id == a.id }
+        if (i >= 0) list[i] = a else list.add(a)
+        alarms = list.sortedWith(compareBy({ it.hour }, { it.minute }))
+    }
+
+    fun deleteAlarm(id: Int) { alarms = alarms.filter { it.id != id } }
+
+    fun newAlarmId() = (alarms.maxOfOrNull { it.id } ?: 0) + 1
+
+    // ---------- Desafios ----------
 
     /** 0 = fácil, 1 = médio, 2 = difícil. */
     var difficulty: Int
@@ -41,8 +88,7 @@ class Prefs(ctx: Context) {
         set(v) = put("challengeCount", v.coerceIn(0, 5))
 
     var types: Set<String>
-        get() = (p.getString("types", DEFAULT_TYPES) ?: "")
-            .split(',').filter { it in ALL_TYPES }.toSet()
+        get() = (str("types") ?: DEFAULT_TYPES).split(',').filter { it in ALL_TYPES }.toSet()
         set(v) = put("types", v.joinToString(","))
 
     var squatsOn: Boolean
@@ -70,17 +116,62 @@ class Prefs(ctx: Context) {
         get() = bool("ringing", false)
         set(v) = put("ringing", v)
     var ringingMode: String?
-        get() = p.getString("ringingMode", null)
+        get() = str("ringingMode")
         set(v) = put("ringingMode", v)
 
-    // ---------- Tempo ganho com treinos ----------
+    // ---------- Apps bloqueadas ----------
 
-    /** Minutos de Instagram/Facebook/TikTok ganhos e ainda não gastos (em milissegundos). */
+    var blockedApps: Set<String>
+        get() = p.getStringSet("blockedApps", null) ?: BlockRules.DEFAULT_PACKAGES
+        set(v) = p.edit().putStringSet("blockedApps", v).apply()
+
+    /** Apps tiradas da lista: continuam bloqueadas até esta hora. */
+    var pendingRemovals: Map<String, Long>
+        get() = (str("pendingRemovals") ?: "").split(';').mapNotNull {
+            val f = it.split('='); if (f.size == 2) f[0] to (f[1].toLongOrNull() ?: 0L) else null
+        }.toMap()
+        set(v) = put("pendingRemovals", v.entries.joinToString(";") { "${it.key}=${it.value}" })
+
+    /** Apps bloqueadas agora (inclui as que ainda estão nas 24 h de espera). */
+    fun effectiveBlocked(now: Long = System.currentTimeMillis()): Set<String> {
+        val pending = pendingRemovals
+        val still = pending.filterValues { it > now }
+        if (still.size != pending.size) pendingRemovals = still
+        return blockedApps + still.keys
+    }
+
+    fun setBlocked(pkg: String, on: Boolean) {
+        if (on) {
+            blockedApps = blockedApps + pkg
+            pendingRemovals = pendingRemovals - pkg
+        } else if (pkg in blockedApps) {
+            blockedApps = blockedApps - pkg
+            pendingRemovals = pendingRemovals + (pkg to System.currentTimeMillis() + REMOVAL_DELAY_MS)
+        }
+    }
+
+    // ---------- Pontos e minutos ----------
+
+    /** Minutos ganhos e ainda não gastos (em milissegundos). Sem máximo. */
     var bankMs: Long
-        get() = p.getLong("bankMs", 0L)
-        set(v) = p.edit().putLong("bankMs", v.coerceIn(0L, MAX_BANK_MS)).apply()
+        get() = long("bankMs")
+        set(v) = put("bankMs", v.coerceAtLeast(0L))
 
-    /** Quantos agachamentos vale um treino e quantos minutos dá. */
+    /** 10 pontos = 1 minuto. */
+    fun addPoints(points: Int) {
+        bankMs += points * 6_000L
+        val today = today()
+        val before = if (str("pointsDay") == today) int("pointsToday", 0) else 0
+        put("pointsDay", today)
+        put("pointsToday", before + points)
+        put("totalPoints", totalPoints + points)
+    }
+    val pointsToday: Int
+        get() = if (str("pointsDay") == today()) int("pointsToday", 0) else 0
+    val totalPoints: Int
+        get() = int("totalPoints", 0)
+
+    /** Treino rápido de agachamentos dentro da app (para quem não tem relógio). */
     var earnReps: Int
         get() = int("earnReps", 20)
         set(v) = put("earnReps", v.coerceIn(5, 100))
@@ -88,27 +179,38 @@ class Prefs(ctx: Context) {
         get() = int("earnMinutes", 15)
         set(v) = put("earnMinutes", v.coerceIn(5, 30))
 
-    /** 10 pontos = 1 minuto. */
-    fun addPoints(points: Int) {
-        bankMs += points * 6_000L
-        pointsDay = today()
-        put("pointsToday", pointsToday + points)
-    }
-    private var pointsDay: String?
-        get() = p.getString("pointsDay", null)
-        set(v) = put("pointsDay", v)
-    val pointsToday: Int
-        get() = if (pointsDay == today()) int("pointsToday", 0) else 0
+    // ---------- Treino caseiro ----------
+
+    var boxingMinutes: Int
+        get() = int("boxingMinutes", 10)
+        set(v) = put("boxingMinutes", v.coerceIn(0, 60))
+    var pushUps: Int
+        get() = int("pushUps", 100)
+        set(v) = put("pushUps", v.coerceIn(0, 500))
+    var sitUps: Int
+        get() = int("sitUps", 50)
+        set(v) = put("sitUps", v.coerceIn(0, 500))
+    var homeSquats: Int
+        get() = int("homeSquats", 100)
+        set(v) = put("homeSquats", v.coerceIn(0, 500))
+
+    var pendingWorkouts: List<PendingWorkout>
+        get() = (str("pendingWorkouts") ?: "").split(';').mapNotNull {
+            val f = it.split(':')
+            if (f.size == 2) PendingWorkout(f[0].toLongOrNull() ?: return@mapNotNull null, f[1].toLongOrNull() ?: return@mapNotNull null)
+            else null
+        }
+        set(v) = put("pendingWorkouts", v.joinToString(";") { "${it.start}:${it.end}" })
 
     // ---------- Health Connect ----------
 
     /** Quando ligaste o Health Connect: treinos anteriores não contam. */
     var healthSince: Long
-        get() = p.getLong("healthSince", 0L)
-        set(v) = p.edit().putLong("healthSince", v).apply()
+        get() = long("healthSince")
+        set(v) = put("healthSince", v)
     var lastHealthSync: Long
-        get() = p.getLong("lastHealthSync", 0L)
-        set(v) = p.edit().putLong("lastHealthSync", v).apply()
+        get() = long("lastHealthSync")
+        set(v) = put("lastHealthSync", v)
     var healthProcessed: Set<String>
         get() = p.getStringSet("healthProcessed", emptySet()) ?: emptySet()
         set(v) = p.edit().putStringSet("healthProcessed", v.toList().takeLast(300).toSet()).apply()
@@ -116,57 +218,81 @@ class Prefs(ctx: Context) {
     // ---------- Ginásio ----------
 
     var gymLat: Double
-        get() = java.lang.Double.longBitsToDouble(p.getLong("gymLat", java.lang.Double.doubleToLongBits(Double.NaN)))
-        set(v) = p.edit().putLong("gymLat", java.lang.Double.doubleToLongBits(v)).apply()
+        get() = java.lang.Double.longBitsToDouble(long("gymLat", java.lang.Double.doubleToLongBits(Double.NaN)))
+        set(v) = put("gymLat", java.lang.Double.doubleToLongBits(v))
     var gymLon: Double
-        get() = java.lang.Double.longBitsToDouble(p.getLong("gymLon", java.lang.Double.doubleToLongBits(Double.NaN)))
-        set(v) = p.edit().putLong("gymLon", java.lang.Double.doubleToLongBits(v)).apply()
+        get() = java.lang.Double.longBitsToDouble(long("gymLon", java.lang.Double.doubleToLongBits(Double.NaN)))
+        set(v) = put("gymLon", java.lang.Double.doubleToLongBits(v))
     val hasGym get() = !gymLat.isNaN() && !gymLon.isNaN()
 
     /** Hora a que entraste no ginásio (0 = não estás lá). */
     var gymEnter: Long
-        get() = p.getLong("gymEnter", 0L)
-        set(v) = p.edit().putLong("gymEnter", v).apply()
+        get() = long("gymEnter")
+        set(v) = put("gymEnter", v)
 
-    /** Últimas idas ao ginásio, "início:fim:pontos" separadas por ";". */
-    private var gymVisits: List<Triple<Long, Long, Int>>
-        get() = (p.getString("gymVisits", "") ?: "").split(';').mapNotNull {
+    // ---------- Pontos já dados (para não contar o mesmo treino duas vezes) ----------
+
+    private var credits: List<Credit>
+        get() = (str("credits") ?: "").split(';').mapNotNull {
             val f = it.split(':'); if (f.size != 3) null
-            else Triple(f[0].toLongOrNull() ?: return@mapNotNull null, f[1].toLongOrNull() ?: return@mapNotNull null,
+            else Credit(f[0].toLongOrNull() ?: return@mapNotNull null, f[1].toLongOrNull() ?: return@mapNotNull null,
                 f[2].toIntOrNull() ?: return@mapNotNull null)
         }
-        set(v) = put("gymVisits", v.takeLast(10).joinToString(";") { "${it.first}:${it.second}:${it.third}" })
+        set(v) = put("credits", v.takeLast(30).joinToString(";") { "${it.start}:${it.end}:${it.points}" })
 
-    fun addGymVisit(start: Long, end: Long, points: Int) { gymVisits = gymVisits + Triple(start, end, points) }
+    fun addCredit(start: Long, end: Long, points: Int) { credits = credits + Credit(start, end, points) }
 
-    /** Pontos já dados por idas ao ginásio que se sobrepõem a este intervalo. */
-    fun gymPointsOverlapping(start: Long, end: Long): Int =
-        gymVisits.filter { it.first < end && it.second > start }.sumOf { it.third }
+    /** Pontos já dados por períodos que se sobrepõem a este intervalo. */
+    fun creditedOverlapping(start: Long, end: Long): Int =
+        credits.filter { it.start < end && it.end > start }.sumOf { it.points }
+
+    // ---------- Emergência ----------
+
+    var contactName: String?
+        get() = str("contactName")
+        set(v) = put("contactName", v)
+    var contactNumber: String?
+        get() = str("contactNumber")
+        set(v) = put("contactNumber", v)
+    var codeHash: String?
+        get() = str("codeHash")
+        set(v) = put("codeHash", v)
+    var codeExpires: Long
+        get() = long("codeExpires")
+        set(v) = put("codeExpires", v)
+    var lastCodeSent: Long
+        get() = long("lastCodeSent")
+        set(v) = put("lastCodeSent", v)
+
+    /** Até quando está tudo em pausa por emergência. */
+    var pausedUntil: Long
+        get() = long("pausedUntil")
+        set(v) = put("pausedUntil", v)
+    val paused get() = System.currentTimeMillis() < pausedUntil
 
     // ---------- Sequências (motivação) ----------
 
-    var workoutsDay: String?
-        get() = p.getString("workoutsDay", null)
-        set(v) = put("workoutsDay", v)
     var workoutsToday: Int
-        get() = if (workoutsDay == today()) int("workoutsToday", 0) else 0
-        set(v) { workoutsDay = today(); put("workoutsToday", v) }
+        get() = if (str("workoutsDay") == today()) int("workoutsToday", 0) else 0
+        set(v) { put("workoutsDay", today()); put("workoutsToday", v) }
     var totalSquats: Int
         get() = int("totalSquats", 0)
         set(v) = put("totalSquats", v)
 
     var wakeStreak: Int
         get() {
-            val last = p.getString("lastWakeDay", null) ?: return 0
-            val d = java.time.LocalDate.parse(last)
-            return if (d >= java.time.LocalDate.now().minusDays(1)) int("wakeStreak", 0) else 0
+            val last = str("lastWakeDay") ?: return 0
+            return if (LocalDate.parse(last) >= LocalDate.now().minusDays(1)) int("wakeStreak", 0) else 0
         }
         private set(v) = put("wakeStreak", v)
+    var bestStreak: Int
+        get() = int("bestStreak", 0)
+        private set(v) = put("bestStreak", v)
 
     /** Regista que acordaste com o alarme hoje e devolve a sequência de dias. */
     fun recordWake(): Int {
-        val today = java.time.LocalDate.now()
-        val last = p.getString("lastWakeDay", null)?.let { java.time.LocalDate.parse(it) }
+        val today = LocalDate.now()
+        val last = str("lastWakeDay")?.let { LocalDate.parse(it) }
         val streak = when (last) {
             today -> wakeStreak
             today.minusDays(1) -> wakeStreak + 1
@@ -174,28 +300,27 @@ class Prefs(ctx: Context) {
         }
         put("lastWakeDay", today.toString())
         wakeStreak = streak
+        if (streak > bestStreak) bestStreak = streak
         return streak
     }
 
-    /** Regista um treino e devolve o novo saldo, em minutos. */
-    fun recordWorkout(reps: Int): Int {
+    /** Regista o treino rápido de agachamentos e devolve o novo saldo, em minutos. */
+    fun recordSquatWorkout(reps: Int): Int {
         workoutsToday = workoutsToday + 1
         totalSquats += reps
         addPoints(earnMinutes * 10)
         return (bankMs / 60_000L).toInt()
     }
 
-    private fun today() = java.time.LocalDate.now().toString()
+    private fun today() = LocalDate.now().toString()
 
     companion object {
-        /** No máximo 1 hora guardada, para não dar para juntar uma tarde inteira. */
-        const val MAX_BANK_MS = 60 * 60_000L
-
         const val CONTAS = "contas"
         const val MEMORIA = "memoria"
         const val FRASE = "frase"
         const val ORDEM = "ordem"
         val ALL_TYPES = listOf(CONTAS, MEMORIA, FRASE, ORDEM)
         const val DEFAULT_TYPES = "contas,memoria,frase,ordem"
+        const val REMOVAL_DELAY_MS = 24 * 60 * 60_000L
     }
 }

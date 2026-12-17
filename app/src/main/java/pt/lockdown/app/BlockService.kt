@@ -54,7 +54,7 @@ class BlockService : Service() {
         val n = Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_lock_lock)
             .setContentTitle("Bloqueio ativo")
-            .setContentText("Instagram, Facebook e TikTok: fechados (só com minutos ganhos, nunca das 22:00 às 11:00)")
+            .setContentText("Apps bloqueadas: só abrem com minutos ganhos, nunca das 22:00 às 11:00")
             .setContentIntent(open)
             .setOngoing(true)
             .build()
@@ -92,7 +92,7 @@ class BlockService : Service() {
 
         val t = LocalTime.now()
         val prefs = Prefs(this)
-        val verdict = BlockRules.decide(foreground, t.hour, t.minute, prefs.bankMs)
+        val verdict = BlockRules.decide(foreground, prefs.effectiveBlocked(now), t.hour, t.minute, prefs.bankMs, prefs.paused)
         if (verdict == BlockRules.Verdict.SPENDING) {
             // Estás a gastar minutos ganhos: desconta o tempo desde a última verificação.
             val spent = (now - lastSpend).coerceIn(0L, 2_000L)
@@ -145,7 +145,7 @@ class BlockService : Service() {
             addView(Ui.text(ctx, "🔒", 64f).apply { gravity = Gravity.CENTER })
             if (verdict == BlockRules.Verdict.NIGHT) {
                 addView(Ui.text(ctx, "$name está fechado", 26f, bold = true).apply { gravity = Gravity.CENTER })
-                addView(Ui.text(ctx, "Das 22:00 às 11:00 não há exceções. Vai descansar 🙂", 17f, Ui.MUTED)
+                addView(Ui.text(ctx, "Das 22:00 às 11:00 não abre, nem com minutos. Vai descansar 🙂", 17f, Ui.MUTED)
                     .apply { gravity = Gravity.CENTER })
             } else {
                 addView(Ui.text(ctx, "Sem minutos para $name", 26f, bold = true).apply { gravity = Gravity.CENTER })
@@ -160,6 +160,15 @@ class BlockService : Service() {
             }
             addView(Ui.button(ctx, "Sair", primary = false) { goHome() },
                 LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            addView(Ui.text(ctx, "Emergência", 14f, Ui.MUTED).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, Ui.dp(ctx, 16), 0, 0)
+                setOnClickListener {
+                    hideOverlay()
+                    suppressUntil = System.currentTimeMillis() + 4_000L
+                    startActivity(Intent(ctx, EmergencyActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
         val lp = WindowManager.LayoutParams(
             WindowManager.LayoutParams.MATCH_PARENT,

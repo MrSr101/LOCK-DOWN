@@ -64,6 +64,13 @@ class AlarmActivity : Activity() {
         root.addView(clock, LinearLayout.LayoutParams(-1, -2))
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
         root.addView(body, LinearLayout.LayoutParams(-1, -2))
+        if (!intent.getBooleanExtra(EXTRA_SQUAT_TEST, false) && !intent.getBooleanExtra(EXTRA_WORKOUT, false)) {
+            root.addView(Ui.text(this, "Emergência", 14f, Ui.MUTED).apply {
+                gravity = Gravity.CENTER
+                setPadding(0, Ui.dp(context, 24), 0, Ui.dp(context, 8))
+                setOnClickListener { startActivity(android.content.Intent(context, EmergencyActivity::class.java)) }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
         setContentView(ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Ui.BG)
@@ -139,7 +146,7 @@ class AlarmActivity : Activity() {
         val mode = AlarmService.currentMode
         var streak = 0
         var bank = 0
-        if (workout) bank = prefs.recordWorkout(reps())
+        if (workout) bank = prefs.recordSquatWorkout(reps())
         if (!practice) {
             if (prefs.squatsOn) prefs.totalSquats += prefs.squatReps
             if (mode == AlarmService.MODE_ALARM) streak = prefs.recordWake()

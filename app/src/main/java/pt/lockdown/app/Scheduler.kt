@@ -7,11 +7,12 @@ import android.content.Intent
 import java.time.LocalDateTime
 import java.time.ZoneId
 
-/** Marca o despertador, a confirmação de acordado e o "vigia" do bloqueio. */
+/** Marca os despertadores, a confirmação de acordado e o "vigia" do bloqueio. */
 object Scheduler {
-    private const val REQ_ALARM = 1
+    private const val REQ_RETRY = 1
     private const val REQ_CHECKIN = 2
     private const val REQ_WATCHDOG = 3
+    private const val REQ_ALARM_BASE = 1000
 
     /** Próxima hora de alarme depois de [now], ou null se não houver dias escolhidos. */
     fun nextAlarm(now: LocalDateTime, hour: Int, minute: Int, days: Set<Int>): LocalDateTime? {
@@ -24,36 +25,53 @@ object Scheduler {
         return null
     }
 
-    fun nextAlarm(ctx: Context): LocalDateTime? {
-        val p = Prefs(ctx)
-        if (!p.alarmEnabled) return null
-        return nextAlarm(LocalDateTime.now(), p.hour, p.minute, p.days)
-    }
+    fun next(a: AlarmDef, now: LocalDateTime = LocalDateTime.now()): LocalDateTime? =
+        if (a.enabled) nextAlarm(now, a.hour, a.minute, a.days) else null
 
-    private fun pending(ctx: Context, req: Int, mode: String): PendingIntent {
-        val i = Intent(ctx, AlarmReceiver::class.java).putExtra(AlarmReceiver.EXTRA_MODE, mode)
-        return PendingIntent.getBroadcast(
-            ctx, req, i, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
+    /** O próximo de todos os despertadores. */
+    fun nextOverall(ctx: Context): Pair<AlarmDef, LocalDateTime>? =
+        Prefs(ctx).alarms.mapNotNull { a -> next(a)?.let { a to it } }.minByOrNull { it.second }
+
+    private fun pending(ctx: Context, req: Int, mode: String, alarmId: Int = 0, create: Boolean = true): PendingIntent? {
+        val i = Intent(ctx, AlarmReceiver::class.java)
+            .putExtra(AlarmReceiver.EXTRA_MODE, mode)
+            .putExtra(AlarmReceiver.EXTRA_ALARM_ID, alarmId)
+        val flags = PendingIntent.FLAG_IMMUTABLE or
+            if (create) PendingIntent.FLAG_UPDATE_CURRENT else PendingIntent.FLAG_NO_CREATE
+        return PendingIntent.getBroadcast(ctx, req, i, flags)
     }
 
     private fun am(ctx: Context) = ctx.getSystemService(AlarmManager::class.java)
 
     private fun toMillis(t: LocalDateTime) = t.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
-    /** Marca (ou desmarca) o próximo alarme conforme as definições. */
+    /** Marca todos os despertadores ligados e desmarca os outros. */
     fun scheduleAlarm(ctx: Context) {
-        val am = am(ctx)
-        val op = pending(ctx, REQ_ALARM, AlarmService.MODE_ALARM)
-        am.cancel(op)
-        val next = nextAlarm(ctx) ?: return
-        setAlarmClock(ctx, toMillis(next), op)
+        val alarms = Prefs(ctx).alarms
+        // desmarca ids antigos (até 200 despertadores apagados)
+        for (id in 1..200) {
+            if (alarms.none { it.id == id && it.enabled }) {
+                pending(ctx, REQ_ALARM_BASE + id, AlarmService.MODE_ALARM, id, create = false)?.let { am(ctx).cancel(it) }
+            }
+        }
+        for (a in alarms) scheduleOne(ctx, a)
     }
 
-    /** Toca outra vez daqui a [delayMs] (usado depois de um reinício a meio do alarme). */
+    fun scheduleOne(ctx: Context, a: AlarmDef) {
+        val op = pending(ctx, REQ_ALARM_BASE + a.id, AlarmService.MODE_ALARM, a.id)!!
+        am(ctx).cancel(op)
+        val t = next(a) ?: return
+        setAlarmClock(ctx, toMillis(t), op)
+    }
+
+    /** Alarme de reserva: volta a tocar daqui a [delayMs] se a app for parada a meio do alarme. */
     fun scheduleRetry(ctx: Context, delayMs: Long) {
-        val op = pending(ctx, REQ_ALARM, AlarmService.MODE_ALARM)
+        val op = pending(ctx, REQ_RETRY, AlarmService.MODE_ALARM)!!
         setAlarmClock(ctx, System.currentTimeMillis() + delayMs, op)
+    }
+
+    fun cancelRetry(ctx: Context) {
+        pending(ctx, REQ_RETRY, AlarmService.MODE_ALARM, create = false)?.let { am(ctx).cancel(it) }
     }
 
     private fun setAlarmClock(ctx: Context, millis: Long, op: PendingIntent) {
@@ -63,18 +81,16 @@ object Scheduler {
         try {
             am(ctx).setAlarmClock(AlarmManager.AlarmClockInfo(millis, show), op)
         } catch (e: SecurityException) {
-            // Sem permissão de alarmes exatos: usa o melhor possível.
             am(ctx).setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, millis, op)
         }
     }
 
     fun scheduleCheckIn(ctx: Context) {
         val p = Prefs(ctx)
-        val op = pending(ctx, REQ_CHECKIN, AlarmService.MODE_CHECKIN)
+        val op = pending(ctx, REQ_CHECKIN, AlarmService.MODE_CHECKIN)!!
         am(ctx).cancel(op)
         if (!p.checkInOn) return
-        val at = System.currentTimeMillis() + p.checkInMinutes * 60_000L
-        exact(ctx, at, op)
+        exact(ctx, System.currentTimeMillis() + p.checkInMinutes * 60_000L, op)
     }
 
     /**
@@ -82,7 +98,7 @@ object Scheduler {
      * O serviço vai adiando este alarme enquanto está vivo; se morrer, volta em ~1,5 min.
      */
     fun scheduleWatchdog(ctx: Context, delayMs: Long = 90_000L) {
-        val op = pending(ctx, REQ_WATCHDOG, AlarmReceiver.MODE_WATCHDOG)
+        val op = pending(ctx, REQ_WATCHDOG, AlarmReceiver.MODE_WATCHDOG)!!
         exact(ctx, System.currentTimeMillis() + delayMs, op)
     }
 

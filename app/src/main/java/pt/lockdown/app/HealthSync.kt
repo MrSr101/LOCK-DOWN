@@ -29,6 +29,8 @@ object HealthSync {
     /** Gasto em repouso aproximado, para quando só há calorias totais. */
     private const val REST_KCAL_PER_MIN = 1.2
 
+    private const val PENDING_MAX_MS = 24 * 60 * 60_000L
+
     data class Workout(val title: String, val kcal: Int, val points: Int)
 
     fun available(ctx: Context) =
@@ -61,28 +63,69 @@ object HealthSync {
             done += id
             if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) continue
 
-            val agg = client.aggregate(
-                AggregateRequest(
-                    setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TotalCaloriesBurnedRecord.ENERGY_TOTAL),
-                    TimeRangeFilter.between(s.startTime, s.endTime),
-                )
-            )
-            val minutes = Duration.between(s.startTime, s.endTime).toMinutes()
-            val active = agg[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
-            val total = agg[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories
-            val kcal = (active?.takeIf { it > 0 } ?: total?.let { it - minutes * REST_KCAL_PER_MIN } ?: 0.0)
-                .coerceAtLeast(0.0).toInt()
+            val kcal = kcalBetween(client, s.startTime, s.endTime)
             if (kcal <= 0) continue
 
-            // Se já recebeste pontos por estar no ginásio a essa hora, só soma a diferença.
-            val already = prefs.gymPointsOverlapping(s.startTime.toEpochMilli(), s.endTime.toEpochMilli())
+            // Se já recebeste pontos por esse período (ginásio, treino caseiro), só soma a diferença.
+            val from = s.startTime.toEpochMilli(); val to = s.endTime.toEpochMilli()
+            val already = prefs.creditedOverlapping(from, to)
             val points = (kcal - already).coerceAtLeast(0)
-            if (points > 0) prefs.addPoints(points)
+            if (points > 0) { prefs.addPoints(points); prefs.addCredit(from, to, points) }
             prefs.workoutsToday = prefs.workoutsToday + 1
             result += Workout(s.title ?: "Treino", kcal, points)
         }
         prefs.healthProcessed = done
+        result += verifyPending(ctx, client)
         prefs.lastHealthSync = System.currentTimeMillis()
+        return result
+    }
+
+    /** Calorias gastas entre [start] e [end], tiradas do Health Connect (a Fitbit calcula-as pelos batimentos). */
+    private suspend fun kcalBetween(client: HealthConnectClient, start: Instant, end: Instant): Int {
+        val agg = client.aggregate(
+            AggregateRequest(
+                setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TotalCaloriesBurnedRecord.ENERGY_TOTAL),
+                TimeRangeFilter.between(start, end),
+            )
+        )
+        val minutes = Duration.between(start, end).toMinutes()
+        val active = agg[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
+        val total = agg[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories
+        return (active?.takeIf { it > 0 } ?: total?.let { it - minutes * REST_KCAL_PER_MIN } ?: 0.0)
+            .coerceAtLeast(0.0).toInt()
+    }
+
+    /** Já chegaram ao telemóvel dados de calorias até ao fim do treino? (a Fitbit sincroniza com atraso) */
+    private suspend fun hasDataUntil(client: HealthConnectClient, end: Instant): Boolean {
+        val range = TimeRangeFilter.after(end.minus(Duration.ofMinutes(2)))
+        val total = client.readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, range, pageSize = 1)).records
+        if (total.isNotEmpty()) return true
+        return client.readRecords(ReadRecordsRequest(ActiveCaloriesBurnedRecord::class, range, pageSize = 1)).records.isNotEmpty()
+    }
+
+    /** Treinos caseiros à espera de confirmação: quando a Fitbit sincronizar, dá os pontos pelas calorias. */
+    private suspend fun verifyPending(ctx: Context, client: HealthConnectClient): List<Workout> {
+        val prefs = Prefs(ctx)
+        val keep = mutableListOf<PendingWorkout>()
+        val result = mutableListOf<Workout>()
+        val now = System.currentTimeMillis()
+        for (w in prefs.pendingWorkouts) {
+            val start = Instant.ofEpochMilli(w.start)
+            val end = Instant.ofEpochMilli(w.end)
+            if (!hasDataUntil(client, end)) {
+                if (now - w.end < PENDING_MAX_MS) keep += w
+                else Notify.points(ctx, "Treino caseiro sem dados",
+                    "A Fitbit não enviou calorias desse treino em 24 h, por isso não deu pontos.")
+                continue
+            }
+            val kcal = kcalBetween(client, start, end)
+            val points = (kcal - prefs.creditedOverlapping(w.start, w.end)).coerceAtLeast(0)
+            if (points > 0) { prefs.addPoints(points); prefs.addCredit(w.start, w.end, points) }
+            prefs.workoutsToday = prefs.workoutsToday + 1
+            prefs.totalSquats += prefs.homeSquats
+            result += Workout("Treino caseiro", kcal, points)
+        }
+        prefs.pendingWorkouts = keep
         return result
     }
 }

@@ -25,6 +25,10 @@
     <uses-permission android:name="android.permission.health.READ_TOTAL_CALORIES_BURNED" />
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" />
 
+    <!-- Código de emergência enviado por SMS à pessoa de confiança -->
+    <uses-permission android:name="android.permission.SEND_SMS" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+
     <!-- Ginásio por localização -->
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
@@ -33,6 +37,11 @@
     <!-- Para mostrar o nome das apps bloqueadas -->
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- Para mostrar a lista de apps que podes bloquear -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <package android:name="com.instagram.android" />
         <package android:name="com.instagram.lite" />
         <package android:name="com.facebook.katana" />
@@ -70,6 +79,20 @@
             android:turnScreenOn="true"
             android:windowSoftInputMode="adjustResize"
             tools:ignore="DiscouragedApi,LockedOrientationActivity" />
+
+        <activity
+            android:name=".WorkoutActivity"
+            android:exported="false"
+            android:screenOrientation="portrait"
+            tools:ignore="LockedOrientationActivity" />
+
+        <activity
+            android:name=".EmergencyActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:showWhenLocked="true"
+            android:taskAffinity="pt.lockdown.app.alarme"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Ecrã que o Health Connect mostra para explicar o uso dos dados -->
         <activity

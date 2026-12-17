@@ -90,9 +90,9 @@ class GymReceiver : BroadcastReceiver() {
                 p.gymEnter = 0L
                 if (start == 0L) return
                 val minutes = (now - start) / 60_000L
-                val pts = Gym.points(minutes)
+                val pts = (Gym.points(minutes) - p.creditedOverlapping(start, now)).coerceAtLeast(0)
                 if (pts > 0) {
-                    p.addGymVisit(start, now, pts)
+                    p.addCredit(start, now, pts)
                     p.addPoints(pts)
                     p.workoutsToday = p.workoutsToday + 1
                     Notify.points(ctx, "Ginásio: $minutes min", "+$pts pontos = +${pts / 10} min de apps. Boa! 💪")

@@ -1,8 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.LockDown" parent="android:Theme.DeviceDefault.NoActionBar">
+    <style name="Theme.LockDown" parent="Theme.Material3.Dark.NoActionBar">
+        <item name="colorPrimary">#FFFF6B5A</item>
+        <item name="colorOnPrimary">#FF2A0A0A</item>
+        <item name="colorPrimaryContainer">#FF7A1F2B</item>
+        <item name="colorOnPrimaryContainer">#FFFFDAD6</item>
+        <item name="colorSecondary">#FFFFB38A</item>
+        <item name="colorOnSecondary">#FF2A1408</item>
+        <item name="colorSecondaryContainer">#FF5C2A33</item>
+        <item name="colorOnSecondaryContainer">#FFFFD9DE</item>
+        <item name="colorTertiary">#FF3DD68C</item>
+        <item name="android:colorBackground">@color/fundo</item>
+        <item name="colorSurface">@color/fundo</item>
+        <item name="colorOnSurface">#FFF5E9EC</item>
+        <item name="colorOnSurfaceVariant">#FFC9B3BA</item>
+        <item name="colorSurfaceContainerLowest">#FF10070A</item>
+        <item name="colorSurfaceContainerLow">#FF1C0D13</item>
+        <item name="colorSurfaceContainer">#FF221117</item>
+        <item name="colorSurfaceContainerHigh">#FF2D161E</item>
+        <item name="colorSurfaceContainerHighest">#FF381C26</item>
+        <item name="colorOutline">#FF8A6E77</item>
+        <item name="colorOutlineVariant">#FF4A2C36</item>
         <item name="android:windowBackground">@color/fundo</item>
-        <item name="android:colorAccent">@color/destaque</item>
-        <item name="android:colorPrimary">@color/destaque</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
 </resources>
