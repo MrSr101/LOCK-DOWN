@@ -202,7 +202,8 @@ class BlockService : Service() {
         if (prefs.vacationToday && verdict in VACATION_FREE) verdict = BlockRules.Verdict.ALLOWED
         var target = fg
         // "Estou a fazer" a correr: o telemóvel todo fica tapado pelo temporizador, menos as apps permitidas.
-        if (prefs.doRunning && foreground != null && foreground != packageName && !DoLock.allowed(this, foreground) && !inCall()) {
+        val front = foreground
+        if (prefs.doRunning && front != null && front != packageName && !DoLock.allowed(this, front) && !inCall()) {
             if (now - lastDoPull > 1_500L) {
                 lastDoPull = now
                 try {
