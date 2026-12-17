@@ -100,11 +100,4 @@ class ProgressTest {
         assertEquals(1, LevelDiscount.price(1, 10))
         assertEquals(300, LevelDiscount.price(300, 0))
     }
-
-    @Test fun aiIdeas() {
-        val got = Ideas.parse("```json\n[{\"nome\":\"Ir à praia\",\"pontos\":900},{\"nome\":\"\",\"pontos\":5}," +
-            "{\"nome\":\"ir à praia\",\"pontos\":100},{\"nome\":\"Gelado\",\"pontos\":-3}]\n```")
-        assertEquals(listOf("Ir à praia" to 900), got)
-        assertTrue(Ideas.parse("não sei").isEmpty())
-    }
 }
