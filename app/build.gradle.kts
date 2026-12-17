@@ -12,7 +12,7 @@ android {
         minSdk = 31
         targetSdk = 36
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "0.3"
+        versionName = "0.4"
         // O S25 FE (e quase todos os telemóveis recentes) é arm64: assim a app fica mais pequena.
         ndk { abiFilters += "arm64-v8a" }
     }
@@ -35,7 +35,10 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            // R8 tira o código que não é usado (a app fica muito mais pequena). Sem mudar nomes: ver proguard-rules.pro.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = if (keystorePath != null) signingConfigs.getByName("lockdown")
             else signingConfigs.getByName("debug")
         }
@@ -63,7 +66,8 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
-    implementation("com.google.mediapipe:tasks-vision:0.10.14")
+    // Modelo da foto: LiteRT que vem com o Google Play (a MediaPipe punha 14 MB de biblioteca na app)
+    implementation("com.google.android.gms:play-services-tflite-java:16.5.0")
     // QR do autenticador da pessoa de confiança (emergência)
     implementation("com.google.zxing:core:3.5.3")
     testImplementation("junit:junit:4.13.2")

@@ -18,15 +18,24 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.LifecycleRegistry
-import com.google.mediapipe.framework.image.BitmapImageBuilder
-import com.google.mediapipe.tasks.core.BaseOptions
-import com.google.mediapipe.tasks.vision.core.RunningMode
-import com.google.mediapipe.tasks.vision.imageembedder.ImageEmbedder
+import com.google.android.gms.tasks.Tasks
+import com.google.android.gms.tflite.java.TfLite
+import org.tensorflow.lite.InterpreterApi
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /** Os objetos autorizados, guardados à parte (sem fotos). */
 class PhotoStore(ctx: Context) {
     private val p = ctx.applicationContext.getSharedPreferences("objetos", Context.MODE_PRIVATE)
+
+    init {
+        // Os números das fotos de referência mudam com o motor: objetos da versão antiga têm de ser refeitos.
+        if (p.getInt("motor", 1) != ENGINE) p.edit().remove("list").putInt("motor", ENGINE).apply()
+    }
 
     var objects: List<PhotoObject>
         get() = (p.getString("list", "") ?: "").split(';').filter { it.isNotBlank() }.mapNotNull { PhotoMatch.decodeObject(it) }
@@ -40,6 +49,9 @@ class PhotoStore(ctx: Context) {
     fun delete(id: Int) { objects = objects.filter { it.id != id } }
 
     companion object {
+        /** 2 = LiteRT do Google Play (antes: MediaPipe, 14 MB a mais na app). */
+        private const val ENGINE = 2
+
         fun hasCamera(ctx: Context) =
             ctx.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
 
@@ -48,21 +60,50 @@ class PhotoStore(ctx: Context) {
     }
 }
 
-/** Modelo que transforma uma imagem em números para comparar objetos (corre no telemóvel, sem internet). */
+/**
+ * Modelo que transforma uma imagem em números para comparar objetos (corre no telemóvel, sem internet).
+ * Usa o LiteRT que já vem com o Google Play (não ocupa espaço na app). Entrada: 224×224 RGB de 0 a 1.
+ */
 object Vision {
     private const val MODEL = "mobilenet_v3_small.tflite"
-    private var embedder: ImageEmbedder? = null
+    private const val SIZE = 224
+    private const val DIM = 1024
+    private var interpreter: InterpreterApi? = null
 
+    /** Chamar numa linha de fundo (espera pelo LiteRT do Google Play na primeira vez). */
     @Synchronized
     fun embed(ctx: Context, bmp: Bitmap): FloatArray {
-        val e = embedder ?: ImageEmbedder.createFromOptions(ctx.applicationContext,
-            ImageEmbedder.ImageEmbedderOptions.builder()
-                .setBaseOptions(BaseOptions.builder().setModelAssetPath(MODEL).build())
-                .setRunningMode(RunningMode.IMAGE)
-                .setL2Normalize(true)
-                .build()).also { embedder = it }
-        val result = e.embed(BitmapImageBuilder(bmp).build())
-        return result.embeddingResult().embeddings()[0].floatEmbedding()
+        val itp = interpreter ?: open(ctx.applicationContext).also { interpreter = it }
+        val out = Array(1) { FloatArray(DIM) }
+        itp.run(input(bmp), out)
+        val v = out[0]
+        val norm = kotlin.math.sqrt(v.fold(0.0) { a, x -> a + x * x }).toFloat()
+        if (norm > 0f) for (i in v.indices) v[i] /= norm
+        return v
+    }
+
+    private fun open(ctx: Context): InterpreterApi {
+        Tasks.await(TfLite.initialize(ctx), 30, TimeUnit.SECONDS)
+        val model = ctx.assets.openFd(MODEL).use { fd ->
+            FileInputStream(fd.fileDescriptor).channel.use { it.map(FileChannel.MapMode.READ_ONLY, fd.startOffset, fd.declaredLength) }
+        }
+        return InterpreterApi.create(model,
+            InterpreterApi.Options().setRuntime(InterpreterApi.Options.TfLiteRuntime.FROM_SYSTEM_ONLY))
+    }
+
+    private fun input(src: Bitmap): ByteBuffer {
+        val b = Bitmap.createScaledBitmap(src, SIZE, SIZE, true)
+        val px = IntArray(SIZE * SIZE)
+        b.getPixels(px, 0, SIZE, 0, 0, SIZE, SIZE)
+        if (b !== src) b.recycle()
+        val buf = ByteBuffer.allocateDirect(SIZE * SIZE * 3 * 4).order(ByteOrder.nativeOrder())
+        for (p in px) {
+            buf.putFloat(((p shr 16) and 0xff) / 255f)
+            buf.putFloat(((p shr 8) and 0xff) / 255f)
+            buf.putFloat((p and 0xff) / 255f)
+        }
+        buf.rewind()
+        return buf
     }
 }
 
