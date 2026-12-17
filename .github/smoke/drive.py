@@ -337,7 +337,7 @@ def gym():
 
     start(3, 0, "p-ginasio-on")
     geo(*GYM)
-    row = by_text("Estou no ginásio", scroll=4)
+    row = find(lambda n: n.get("text", "").startswith("Estou no ginásio"), scroll=4)
     sw = None
     if row is not None:
         y = center(row)[1]
@@ -358,7 +358,7 @@ def gym():
     start(3, 0, "p-ginasio-off")
     geo(*GYM)
     b0 = bank()
-    row = by_text("Estou no ginásio", scroll=4)
+    row = find(lambda n: n.get("text", "").startswith("Estou no ginásio"), scroll=4)
     sw = None
     if row is not None:
         y = center(row)[1]
@@ -485,9 +485,13 @@ def relay():
     urllib.request.urlopen(urllib.request.Request(f"https://ntfy.sh/{canal}", data=sealed.encode(), method="POST"),
                            timeout=30).read()
     b0 = bank()
-    start(4, 5, "p-dispositivos-2")
-    time.sleep(15)
-    b1 = bank()
+    b1 = b0
+    for _ in range(4):  # o ntfy.sh às vezes demora: tenta até ~60 s
+        start(4, 5, "p-dispositivos-2")
+        time.sleep(15)
+        b1 = bank()
+        if b1 - b0 >= 150:
+            break
     replies = []
     try:
         raw = urllib.request.urlopen(f"https://ntfy.sh/{canal}-r/json?poll=1&since=all", timeout=30).read().decode()
