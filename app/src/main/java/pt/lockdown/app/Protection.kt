@@ -15,8 +15,8 @@ class AdminReceiver : DeviceAdminReceiver() {
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence {
         if (!Prefs(context).paused) {
             try { Protection.dpm(context).lockNow() } catch (_: Exception) {}
-            return "Sem o código de emergência isto desliga a proteção do LOCK Down. " +
-                "Pede o código em Definições › Emergência (pausa de 1 hora) e tenta outra vez."
+            return "Primeiro põe o LOCK Down em pausa em Definições › Emergência (código, pontos ou pedido " +
+                "com 24 h de espera) e tenta outra vez."
         }
         return "A proteção do LOCK Down vai ser desligada."
     }

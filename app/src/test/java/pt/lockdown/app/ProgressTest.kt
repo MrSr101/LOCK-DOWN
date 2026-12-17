@@ -30,14 +30,15 @@ class ProgressTest {
     }
 
     @Test fun medals() {
-        val s = stats(points = 1200, workouts = 1, bestWake = 7)
+        val s = stats(points = 6000, workouts = 5, bestWake = 14)
         val up = Medals.upgrades(s, emptyMap()).associate { (m, t) -> m.id to t }
-        assertEquals(0, up["treinos"])     // Plástico
-        assertEquals(2, up["acordar"])     // 7 dias = Bronze
+        assertEquals(0, up["treinos"])     // 5 treinos = Plástico
+        assertEquals(2, up["acordar"])     // 14 dias = Bronze
         assertEquals(0, up["pontos"])
         assertTrue("nivel" !in up && "fogo" !in up)
+        assertTrue(Medals.upgrades(stats(points = 1200, workouts = 1, bestWake = 2), emptyMap()).isEmpty()) // 1.º dia: nada
         assertTrue(Medals.upgrades(s, up).isEmpty())   // não ganha duas vezes
-        assertEquals(1, Medals.upgrades(stats(points = 1200, workouts = 5), up).size) // 5 treinos: sobe para Madeira
+        assertEquals(1, Medals.upgrades(stats(points = 6000, workouts = 15, bestWake = 14), up).size) // 15 treinos: Madeira
         assertEquals(12, Medals.TIERS.size)
         assertEquals("Godlike", Medals.TIERS.last())
         assertEquals(Medals.ALL.size, Medals.ALL.map { it.id }.toSet().size)

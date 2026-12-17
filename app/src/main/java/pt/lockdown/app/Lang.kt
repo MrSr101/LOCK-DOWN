@@ -3,6 +3,7 @@ package pt.lockdown.app
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.CharacterStyle
 import android.text.style.ParagraphStyle
@@ -200,8 +201,35 @@ object Lang {
 
     fun t(s: CharSequence?): CharSequence? = when {
         s == null -> null
-        s is Spanned && styled(s) -> s
+        s is Spanned && styled(s) -> translateSpanned(s) ?: s
         else -> t(s.toString())
+    }
+
+    /**
+     * Texto com estilos (negrito, cor, o "?" de ajuda…): corta nas fronteiras dos estilos, traduz cada pedaço
+     * e volta a pôr cada estilo à volta do pedaço traduzido. Null se algum pedaço ainda não está pronto.
+     */
+    fun translateSpanned(s: Spanned): CharSequence? {
+        if (code == "pt") return s
+        // Só estilos visíveis: os "vigias" internos do TextView (NoCopySpan, SpanWatcher) não se copiam.
+        val spans = (s.getSpans(0, s.length, CharacterStyle::class.java).toList<Any>() +
+            s.getSpans(0, s.length, ParagraphStyle::class.java)).filter { it !is android.text.NoCopySpan }.distinct()
+        val cuts = sortedSetOf(0, s.length)
+        for (sp in spans) { cuts += s.getSpanStart(sp).coerceIn(0, s.length); cuts += s.getSpanEnd(sp).coerceIn(0, s.length) }
+        val at = cuts.toList()
+        val pos = HashMap<Int, Int>()
+        val out = SpannableStringBuilder()
+        for (i in 0 until at.size - 1) {
+            pos[at[i]] = out.length
+            out.append(translate(s.subSequence(at[i], at[i + 1]).toString()) ?: return null)
+        }
+        pos[s.length] = out.length
+        for (sp in spans) {
+            val a = pos[s.getSpanStart(sp).coerceIn(0, s.length)] ?: continue
+            val b = pos[s.getSpanEnd(sp).coerceIn(0, s.length)] ?: continue
+            runCatching { out.setSpan(sp, a, b, s.getSpanFlags(sp)) }
+        }
+        return out
     }
 
     fun toast(ctx: Context, s: CharSequence, duration: Int): Toast = Toast.makeText(ctx, t(s) ?: s, duration)
@@ -250,7 +278,7 @@ object Lang {
         val tr = translator ?: return
         while (true) {
             val core = synchronized(lock) {
-                if (inFlight >= 3 || queue.isEmpty()) return
+                if (inFlight >= 4 || queue.isEmpty()) return
                 inFlight++
                 queue.removeFirst()
             }
@@ -374,9 +402,15 @@ object Lang {
             val cur = v.text
             if (!cur.isNullOrEmpty()) {
                 val s = cur.toString()
-                if (s != v.getTag(R.id.lang_out) && !(cur is Spanned && styled(cur))) translate(s)?.let {
-                    v.setTag(R.id.lang_out, it)
-                    if (it != s) { v.text = it; changed = true }
+                if (s != v.getTag(R.id.lang_out)) {
+                    if (cur is Spanned && styled(cur)) translateSpanned(cur)?.let {
+                        val plain = it.toString()
+                        v.setTag(R.id.lang_out, plain)
+                        if (plain != s) { v.text = it; changed = true }
+                    } else translate(s)?.let {
+                        v.setTag(R.id.lang_out, it)
+                        if (it != s) { v.text = it; changed = true }
+                    }
                 }
             }
         }

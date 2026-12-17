@@ -13,6 +13,8 @@ import java.io.File
 class LockApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Antes de tudo: numa app que já estava em uso, as missões e apps de origem ficam como estavam.
+        try { Prefs(this).keepPersonalDefaults() } catch (_: Throwable) {}
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             try { Crash.save(this, t, e) } catch (_: Throwable) {}

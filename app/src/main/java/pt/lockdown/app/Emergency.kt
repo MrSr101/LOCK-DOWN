@@ -87,6 +87,62 @@ object Emergency {
         return Check.Wrong(MAX_TRIES - p.codeTries)
     }
 
+    // ---------- Saídas sem código (pedido do David, 17 dez: "uma saída honesta") ----------
+
+    /** Pausa de 1 h paga com pontos: 1 vez por dia. */
+    const val EXIT_POINTS = 2000
+    /** Pausa pedida agora fica pronta 24 h depois e pode ser usada nas 24 h seguintes. */
+    const val EXIT_WAIT_MS = 24 * 60 * 60_000L
+    const val EXIT_VALID_MS = 24 * 60 * 60_000L
+
+    sealed class Waited {
+        data object None : Waited()
+        data class Waiting(val readyAt: Long) : Waited()
+        data class Ready(val until: Long) : Waited()
+    }
+
+    fun waited(p: Prefs, now: Long = System.currentTimeMillis()): Waited {
+        val asked = p.exitAskedAt
+        if (asked <= 0) return Waited.None
+        val ready = asked + EXIT_WAIT_MS
+        return when {
+            now < ready -> Waited.Waiting(ready)
+            now < ready + EXIT_VALID_MS -> Waited.Ready(ready + EXIT_VALID_MS)
+            else -> Waited.None
+        }
+    }
+
+    fun paidToday(p: Prefs) = p.paidExitDay == java.time.LocalDate.now().toString()
+
+    /** Paga [EXIT_POINTS] e entra em pausa. False se já pagaste hoje ou faltam pontos. */
+    fun payExit(ctx: Context): Boolean {
+        val p = Prefs(ctx)
+        if (paidToday(p) || !p.spendPoints(EXIT_POINTS)) return false
+        p.paidExitDay = java.time.LocalDate.now().toString()
+        pauseAll(ctx)
+        return true
+    }
+
+    /** Usa a pausa que esperou 24 h. */
+    fun useWaited(ctx: Context): Boolean {
+        val p = Prefs(ctx)
+        if (waited(p) !is Waited.Ready) return false
+        p.exitAskedAt = 0L
+        pauseAll(ctx)
+        return true
+    }
+
+    /** Chamado de 15 em 15 min: avisa uma vez quando a pausa pedida fica pronta. */
+    fun notifyIfReady(ctx: Context) {
+        val p = Prefs(ctx)
+        val w = waited(p) as? Waited.Ready ?: return
+        if (p.exitReadyNotified == p.exitAskedAt) return
+        p.exitReadyNotified = p.exitAskedAt
+        val hm = java.time.Instant.ofEpochMilli(w.until).atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+        Notify.points(ctx, "A tua pausa de 1 h está pronta", "Usa-a em Definições › Emergência até amanhã às $hm.")
+    }
+
     /** Código certo: pára o alarme e põe o bloqueio em pausa durante 1 hora. */
     fun pauseAll(ctx: Context) {
         val p = Prefs(ctx)

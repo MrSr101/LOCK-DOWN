@@ -64,6 +64,7 @@ class EmergencyActivity : Activity() {
             page.addView(W.body(this, if (prefs.contactNumber.isNullOrBlank()) "Ainda não escolheste uma pessoa de confiança."
                 else "Falta ligar o autenticador de $name."))
             page.addView(W.button(this, "Configurar agora", R.drawable.ic_sos) { showContactForm() })
+            if (!changeContact) otherExits()
             page.addView(W.button(this, "Voltar", outlined = true) { finish() })
             return
         }
@@ -102,7 +103,59 @@ class EmergencyActivity : Activity() {
                 page.postDelayed({ finish() }, 2500)
             }
         })
+        if (!changeContact) otherExits()
         page.addView(W.button(this, "Voltar", outlined = true) { finish() })
+    }
+
+    private fun hm(ms: Long) = Instant.ofEpochMilli(ms).atZone(ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("HH:mm"))
+
+    private fun paused() {
+        page.removeAllViews()
+        page.addView(W.big(this, "Em pausa até às ${hm(prefs.pausedUntil)}", size = 28f))
+        page.addView(W.body(this, "O alarme parou e as apps estão livres até lá.", muted = true))
+        page.postDelayed({ finish() }, 2500)
+    }
+
+    /** Sem código: pausa paga com pontos ou pedida com 24 h de espera. */
+    private fun otherExits() {
+        page.addView(W.label(this, "Sem código"))
+        page.addView(W.card(this) {
+            addView(W.body(context, "Pausa de 1 h por ${Emergency.EXIT_POINTS} pontos. Uma vez por dia.", muted = true))
+            val info = W.body(context, "")
+            addView(W.button(context, "Pagar ${Emergency.EXIT_POINTS} pontos", outlined = true) {
+                when {
+                    Emergency.paidToday(prefs) -> info.text = "Já usaste esta pausa hoje."
+                    prefs.pointsBalance < Emergency.EXIT_POINTS ->
+                        info.text = "Faltam ${Emergency.EXIT_POINTS - prefs.pointsBalance} pontos."
+                    else -> TDialog(this@EmergencyActivity)
+                        .setTitle("Pagar ${Emergency.EXIT_POINTS} pontos?")
+                        .setMessage("O alarme pára e as apps ficam livres durante 1 hora.")
+                        .setPositiveButton("Pagar") { _, _ -> if (Emergency.payExit(this@EmergencyActivity)) paused() }
+                        .setNegativeButton("Cancelar", null).show()
+                }
+            })
+            addView(info)
+        })
+        page.addView(W.card(this) {
+            when (val w = Emergency.waited(prefs)) {
+                Emergency.Waited.None -> {
+                    addView(W.body(context, "Ou pede uma pausa de 1 h: fica pronta daqui a 24 h.", muted = true))
+                    addView(W.button(context, "Pedir pausa (24 h)", outlined = true) {
+                        prefs.exitAskedAt = System.currentTimeMillis(); showRequest()
+                    })
+                }
+                is Emergency.Waited.Waiting -> {
+                    addView(W.body(context, "Pediste uma pausa. Fica pronta amanhã às ${hm(w.readyAt)}.", muted = true))
+                    addView(W.button(context, "Cancelar o pedido", outlined = true) { prefs.exitAskedAt = 0L; showRequest() })
+                }
+                is Emergency.Waited.Ready -> {
+                    addView(W.body(context, "A tua pausa está pronta (até amanhã às ${hm(w.until)}).", muted = true))
+                    addView(W.button(context, "Começar a pausa de 1 h", R.drawable.ic_check) {
+                        if (Emergency.useWaited(this@EmergencyActivity)) paused()
+                    })
+                }
+            }
+        })
     }
 
     private fun showContactForm() {

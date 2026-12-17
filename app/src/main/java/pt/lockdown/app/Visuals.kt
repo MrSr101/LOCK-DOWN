@@ -70,9 +70,10 @@ class BarChart(ctx: Context) : View(ctx) {
             }
             // rótulos do eixo: a primeira, a última e a escolhida
             if (i == 0 || i == bars.lastIndex || i == selected) {
-                val tw = label.measureText(name)
+                val nm = Lang.t(name)
+                val tw = label.measureText(nm)
                 val cx = ((x0 + x1) / 2 - tw / 2).coerceIn(0f, width - tw)
-                canvas.drawText(name, cx, height - 4 * d, label)
+                canvas.drawText(nm, cx, height - 4 * d, label)
             }
         }
     }

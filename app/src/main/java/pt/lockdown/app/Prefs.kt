@@ -108,8 +108,11 @@ data class Mission(
         private val WEEKDAYS = setOf(1, 2, 3, 4, 5)
         private val ALL = (1..7).toSet()
 
-        /** As missões que o David pediu, para começar. */
-        val DEFAULTS = listOf(
+        /** Para o público começa vazio: cada pessoa cria as suas missões. */
+        val DEFAULTS = emptyList<Mission>()
+
+        /** As missões que o David pediu (ficam só na app dele: ver [Prefs.keepPersonalDefaults]). */
+        val DAVID = listOf(
             Mission(1, "Levar os irmãos", listOf(MTime(WEEKDAYS, 8 * 60)),
                 steps = listOf("Mochilas prontas", "Casacos e sapatos", "Sair de casa")),
             Mission(2, "Limpar a cozinha", listOf(MTime(ALL, 19 * 60)),
@@ -265,7 +268,7 @@ class Prefs(ctx: Context) {
     // ---------- Apps bloqueadas ----------
 
     var blockedApps: Set<String>
-        get() = p.getStringSet("blockedApps", null) ?: BlockRules.DEFAULT_PACKAGES
+        get() = p.getStringSet("blockedApps", null) ?: emptySet()
         set(v) = p.edit().putStringSet("blockedApps", v).apply()
 
     /** Apps tiradas da lista: continuam bloqueadas até esta hora. */
@@ -447,6 +450,45 @@ class Prefs(ctx: Context) {
     var codeLockUntil: Long
         get() = long("codeLockUntil")
         set(v) = put("codeLockUntil", v)
+
+    /**
+     * Uma vez, no arranque, antes de qualquer outra escrita: numa app que já estava a ser usada, o que vinha
+     * de origem (missões do David, apps bloqueadas) fica guardado como dele e a primeira abertura guiada
+     * não aparece. Numa instalação nova tudo começa vazio (pedido do David, 17 dez: "deixa-me as minhas").
+     */
+    fun keepPersonalDefaults() {
+        if (bool("publico1", false)) return
+        val existing = p.all.isNotEmpty()
+        val e = p.edit().putBoolean("publico1", true)
+        if (existing) {
+            e.putBoolean("onboarded", true)
+            if (str("missions") == null) e.putString("missions", Mission.DAVID.joinToString(";") { it.encode() })
+            if (p.getStringSet("blockedApps", null) == null) e.putStringSet("blockedApps", BlockRules.DEFAULT_PACKAGES)
+        }
+        e.commit()
+    }
+
+    /** Já viu a primeira abertura guiada (permissões e apps a bloquear). */
+    var onboarded: Boolean
+        get() = bool("onboarded", false)
+        set(v) = put("onboarded", v)
+
+    /** Usar o desconto de nível na próxima troca (o interruptor da loja). */
+    var couponOn: Boolean
+        get() = bool("couponOn", true)
+        set(v) = put("couponOn", v)
+
+    /** Saída sem código: quando pediste a pausa com espera de 24 h (0 = nenhum pedido). */
+    var exitAskedAt: Long
+        get() = long("saidaPedida")
+        set(v) = put("saidaPedida", v)
+    /** Dia (aaaa-mm-dd) da última pausa paga com pontos (1 por dia). */
+    var paidExitDay: String?
+        get() = str("saidaPaga")
+        set(v) = put("saidaPaga", v)
+    var exitReadyNotified: Long
+        get() = long("saidaAvisada")
+        set(v) = put("saidaAvisada", v)
 
     /** Até quando está tudo em pausa por emergência. */
     var pausedUntil: Long
@@ -849,19 +891,19 @@ class Prefs(ctx: Context) {
 
     /** Medalhas com graus: id → (grau 0–11, dia em que lá chegou). null = ainda no sistema antigo. */
     var medalTiers: Map<String, Pair<Int, String>>?
-        get() = str("medalhas2")?.split(',')?.mapNotNull {
+        get() = str("medalhas3")?.split(',')?.mapNotNull {
             val f = it.split('='); val tier = f.getOrNull(1)?.toIntOrNull()
             if (f.size == 3 && tier != null) f[0] to (tier to f[2]) else null
         }?.toMap()
-        set(v) = put("medalhas2", v?.entries?.joinToString(",") { "${it.key}=${it.value.first}=${it.value.second}" })
+        set(v) = put("medalhas3", v?.entries?.joinToString(",") { "${it.key}=${it.value.first}=${it.value.second}" })
 
     /** Graus já festejados no ecrã (id → grau). */
     var medalTiersSeen: Map<String, Int>?
-        get() = str("medalhas2Vistas")?.split(',')?.mapNotNull {
+        get() = str("medalhas3Vistas")?.split(',')?.mapNotNull {
             val f = it.split('='); val tier = f.getOrNull(1)?.toIntOrNull()
             if (f.size == 2 && tier != null) f[0] to tier else null
         }?.toMap()
-        set(v) = put("medalhas2Vistas", v?.entries?.joinToString(",") { "${it.key}=${it.value}" })
+        set(v) = put("medalhas3Vistas", v?.entries?.joinToString(",") { "${it.key}=${it.value}" })
 
     /** Já mudou para os níveis mais difíceis (17 dez)? */
     var levels2: Boolean
@@ -916,7 +958,7 @@ class Prefs(ctx: Context) {
         put("stepsSeeded", true)
         if (str("missions") == null) return
         missions = missions.map { m ->
-            val d = Mission.DEFAULTS.firstOrNull { it.id == m.id && it.name == m.name }
+            val d = Mission.DAVID.firstOrNull { it.id == m.id && it.name == m.name }
             if (d != null && m.steps.isEmpty()) m.copy(steps = d.steps) else m
         }
     }

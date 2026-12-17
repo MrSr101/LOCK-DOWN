@@ -70,7 +70,8 @@ class MissionsTest {
         // missões guardadas pela versão 0.3 continuam a funcionar
         val old = Mission.decode("2|Limpar a cozinha|1,2,3,4,5,6,7|19|0|")!!
         assertEquals(listOf(MTime((1..7).toSet(), 19 * 60)), old.times)
-        assertEquals("Limpar a cozinha", Mission.DEFAULTS.first { it.id == 2 }.name)
+        assertEquals("Limpar a cozinha", Mission.DAVID.first { it.id == 2 }.name)
+        assertTrue(Mission.DEFAULTS.isEmpty()) // para o público começa vazio
         assertEquals("a b c d", Mission.decode(Mission(1, "a|b;c/d", listOf(MTime(setOf(1), 540))).encode())!!.name)
         assertEquals("7:900", Occ(m, 15 * 60).key)
         assertEquals("15:00", Occ(m, 15 * 60).time)

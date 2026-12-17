@@ -108,6 +108,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(root)
         onBackPressedDispatcher.addCallback(this, object : androidx.activity.OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (!prefs.onboarded && onboardStep > 0) { onboardStep--; render(); return }
                 if (tab == TAB_DEFINICOES && settingsSection >= 0) { settingsSection = -1; render(); return }
                 isEnabled = false
                 onBackPressedDispatcher.onBackPressed()
@@ -180,7 +181,97 @@ class MainActivity : AppCompatActivity() {
         super.onDestroy()
     }
 
+    private var onboardStep = 0
+
+    /** Redes sociais que sugerimos bloquear na primeira abertura (só as que estão instaladas). */
+    private val SUGGESTED = BlockRules.DEFAULT_PACKAGES + setOf("com.google.android.youtube", "com.twitter.android",
+        "com.snapchat.android", "com.reddit.frontpage", "com.pinterest")
+
+    /**
+     * Primeira abertura guiada (só numa instalação nova): o que é a app, cada permissão e porque é precisa,
+     * e que apps bloquear. Quem já usava a app não a vê ([Prefs.keepPersonalDefaults]).
+     */
+    private fun renderOnboarding() {
+        nav.visibility = View.GONE
+        container.removeAllViews()
+        val page = W.page(this)
+        val rows = permissionRows()
+        fun perm(label: String, why: String, ok: Boolean, fix: () -> Unit) = page.addView(W.card(this, padV = 12) {
+            addView(Ui.row(context, 10).apply {
+                addView(W.statusDot(context, ok, label), LinearLayout.LayoutParams(0, -2, 1f))
+                if (!ok) addView(MaterialButton(context).apply {
+                    text = "Ativar"; isAllCaps = false; setOnClickListener { tryStart(fix) }
+                })
+            })
+            addView(W.body(context, why, muted = true))
+        })
+        fun row(prefix: String, label: String, why: String) =
+            rows.firstOrNull { it.first.startsWith(prefix) }?.let { perm(label, why, it.second, it.third) }
+        val last = 4
+        page.addView(Ui.text(this, "${onboardStep + 1} de ${last + 1}", 13f, Ui.MUTED))
+        when (onboardStep) {
+            0 -> {
+                header.text = "LOCK Down"
+                page.addView(W.big(this, "Olá 👋", size = 32f))
+                page.addView(W.body(this, "O LOCK Down ajuda-te a acordar à primeira, a largar as redes sociais e a " +
+                    "começar o que tens de fazer.\n\nGanhas tempo de apps com treino, missões e leitura. À noite fica tudo fechado." +
+                    "\n\nPara funcionar precisa de algumas permissões. Explico cada uma. O que a app vê fica no telemóvel."))
+            }
+            1 -> {
+                header.text = "Para bloquear apps"
+                row("Acesso de utilização", "Ver que app está aberta",
+                    "Para saber quando abres uma app bloqueada. Não vê o que fazes dentro dela.")
+                row("Sobrepor", "Mostrar por cima de outras apps", "Para tapar a app bloqueada com o ecrã do LOCK Down.")
+            }
+            2 -> {
+                header.text = "Despertador e avisos"
+                row("Notificações", "Notificações", "Avisos das missões, do tempo que falta e dos pontos.")
+                row("Alarmes exatos", "Alarmes à hora certa", "Para o despertador tocar ao minuto.")
+                row("Alarme em ecrã inteiro", "Alarme em ecrã inteiro", "Para o despertador aparecer com o ecrã bloqueado.")
+                row("Bateria", "Bateria sem restrições", "Para o Android não adormecer o LOCK Down.")
+            }
+            3 -> {
+                header.text = "Opcional"
+                page.addView(W.body(this, "Podes ligar agora ou mais tarde em Definições › Permissões.", muted = true))
+                perm("Treinos do relógio", "Pontos pelas calorias dos treinos (Health Connect).", healthConnected) { requestHealth() }
+                perm("Localização", "Para o ginásio e para \"sair de casa\" de manhã.", Gym.hasForeground(this)) {
+                    requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION_CHECK)
+                }
+                row("Proteção", "Proteção contra desinstalar", "Sem \"Forçar paragem\" nem desinstalar enquanto não " +
+                    "fizeres uma pausa em Emergência (código, pontos ou pedido com 24 h de espera).")
+            }
+            else -> {
+                header.text = "Que apps bloquear?"
+                page.addView(W.body(this, "À noite ficam fechadas. De dia abrem com o tempo que ganhas. " +
+                    "Mudas depois em Bloquear.", muted = true))
+                val found = SUGGESTED.filter { packageManager.getLaunchIntentForPackage(it) != null }
+                    .distinctBy { appName(it) }.sortedBy { appName(it) }
+                if (found.isEmpty()) page.addView(W.body(this, "Não encontrei redes sociais instaladas. Escolhe em Bloquear."))
+                else page.addView(W.card(this) {
+                    for (pkg in found) addView(W.switchRow(context, appName(pkg), pkg in prefs.blockedApps) { v ->
+                        if (v) prefs.setBlocked(pkg, true) else prefs.blockedApps = prefs.blockedApps - pkg
+                    })
+                })
+            }
+        }
+        page.addView(Ui.row(this, 10).apply {
+            if (onboardStep > 0) addView(W.button(context, "Voltar", outlined = true) { onboardStep--; render() },
+                LinearLayout.LayoutParams(0, -2, 1f))
+            addView(W.button(context, when (onboardStep) { 0 -> "Começar"; last -> "Pronto"; else -> "Seguinte" }) {
+                if (onboardStep < last) { onboardStep++; render(); return@button }
+                prefs.onboarded = true
+                nav.visibility = View.VISIBLE
+                tab = TAB_BLOQUEAR
+                nav.selectedItemId = tab
+                render()
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        container.addView(ScrollView(this).apply { addView(page); isFillViewport = true }, FrameLayout.LayoutParams(-1, -1))
+    }
+
     private fun render() {
+        if (!prefs.onboarded) { renderOnboarding(); return }
         // Subiste de nível com o que acabaste de fazer? Festa logo a seguir.
         if (Gamify.checkLevel(this)) container.post { celebrateLevel() }
         val scrollY = (container.getChildAt(0) as? ScrollView)?.scrollY ?: 0
@@ -992,8 +1083,10 @@ class MainActivity : AppCompatActivity() {
         })
         val coupon = prefs.couponPct
         if (coupon > 0) page.addView(W.card(this, padV = 12) {
-            addView(Ui.text(context, "Desconto de nível: -$coupon% numa troca", 16f, Ui.OK, bold = true))
-            addView(W.body(context, "Ao trocar escolhes se o usas ou o guardas para depois.", muted = true))
+            // Interruptor (pedido do David, 17 dez): ligado = os preços já vêm com o desconto; desligado = fica guardado.
+            addView(W.switchRow(context, "Usar o desconto de $coupon%", prefs.couponOn) { v -> prefs.couponOn = v; render() })
+            addView(W.body(context, if (prefs.couponOn) "Os preços em baixo já têm o desconto. Só dá para uma troca."
+                else "Guardado para depois. Liga quando quiseres usar.", muted = true))
         })
         page.addView(W.label(this, "Recompensas"))
         val list = prefs.rewards
@@ -1083,30 +1176,24 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buyReward(r: Reward) {
-        val coupon = prefs.couponPct
-        val withCoupon = Gamify.price(prefs, r)
-        fun buy(use: Boolean) {
-            val price = if (use) withCoupon else r.cost
-            if (Gamify.buy(this, r, use)) toast("🎉 Aproveita: ${r.name}" + if (!use && coupon > 0) " (desconto guardado)" else "")
-            else toast("Faltam ${price - prefs.pointsBalance} pontos.")
-            render()
-        }
+        val use = prefs.couponOn && prefs.couponPct > 0
+        val price = Gamify.price(prefs, r)
         val extra = if (r.pkg != null) "\n\n${r.minutes} min em ${appName(r.pkg)}, sem gastar o saldo normal." else ""
-        val d = TDialog(this)
-        if (coupon > 0 && withCoupon < r.cost) {
-            // Escolhe: usar o desconto de nível agora ou guardá-lo para uma troca maior.
-            d.setTitle(r.name)
-                .setMessage("Tens um desconto de $coupon% (só dá para uma troca).$extra")
-                .setPositiveButton("Usar: $withCoupon pontos") { _, _ -> buy(true) }
-                .setNeutralButton("Guardar: ${r.cost} pontos") { _, _ -> buy(false) }
-                .setNegativeButton("Cancelar", null)
-        } else {
-            d.setTitle("Trocar ${r.cost} pontos?")
-                .setMessage(r.name + extra)
-                .setPositiveButton("Trocar") { _, _ -> buy(true) }
-                .setNegativeButton("Cancelar", null)
+        val coupon = when {
+            prefs.couponPct <= 0 -> ""
+            use && price < r.cost -> "\n\nCom o desconto de ${prefs.couponPct}% (em vez de ${r.cost})."
+            else -> "\n\nO desconto de ${prefs.couponPct}% fica guardado."
         }
-        d.show()
+        TDialog(this)
+            .setTitle("Trocar $price pontos?")
+            .setMessage(r.name + coupon + extra)
+            .setPositiveButton("Trocar") { _, _ ->
+                if (Gamify.buy(this, r, use)) toast("🎉 Aproveita: ${r.name}")
+                else toast("Faltam ${price - prefs.pointsBalance} pontos.")
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
     }
 
     private fun editReward(existing: Reward?) {

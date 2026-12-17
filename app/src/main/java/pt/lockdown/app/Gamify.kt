@@ -164,18 +164,18 @@ object Gamify {
 
     /** Troca pontos por uma recompensa. Devolve false se não chegarem os pontos. */
     /** Preço de [r] agora (com o desconto de nível, se houver). */
-    fun price(p: Prefs, r: Reward) = LevelDiscount.price(r.cost, p.couponPct)
+    fun price(p: Prefs, r: Reward) = LevelDiscount.price(r.cost, if (p.couponOn) p.couponPct else 0)
 
     /**
      * Troca [r]. Com [useCoupon] = false paga o preço normal e o desconto de nível fica guardado
      * para outra troca (pedido do David, 17 dez). Fica no histórico: dia|nome|preço|desconto usado.
      */
-    fun buy(ctx: Context, r: Reward, useCoupon: Boolean = true): Boolean {
+    fun buy(ctx: Context, r: Reward, useCoupon: Boolean = Prefs(ctx).couponOn): Boolean {
         val p = Prefs(ctx)
         val pct = if (useCoupon) p.couponPct else 0
         val price = LevelDiscount.price(r.cost, pct)
         if (!p.spendPoints(price)) return false
-        if (pct > 0) p.couponPct = 0 // o desconto é para uma troca
+        if (pct > 0) { p.couponPct = 0; p.couponOn = true } // o desconto é para uma troca
         if (r.pkg != null && r.minutes > 0) {
             p.addPass(r.pkg, r.minutes * 60_000L)
             if (r.pkg !in p.blockedApps) p.setBlocked(r.pkg, true) // fora da loja, a app fica bloqueada

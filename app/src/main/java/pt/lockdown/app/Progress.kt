@@ -118,40 +118,40 @@ object Medals {
         "Master", "Grandmaster", "Godlike")
     val MAX = TIERS.size - 1
 
-    private val STREAK = listOf(1, 3, 7, 14, 30, 60, 90, 120, 180, 240, 300, 365)
+    private val STREAK = listOf(3, 7, 14, 21, 30, 45, 60, 90, 120, 180, 270, 365)
 
     private fun n(v: Int) = String.format(java.util.Locale.forLanguageTag("pt-PT"), "%,d", v)
 
     val ALL = listOf(
-        Medal("treinos", "💪", "Treinos", listOf(1, 5, 10, 25, 50, 100, 150, 200, 300, 400, 500, 750),
+        Medal("treinos", "💪", "Treinos", listOf(5, 15, 30, 60, 100, 175, 250, 365, 500, 750, 1000, 1500),
             { if (it == 1) "Faz o teu primeiro treino." else "${n(it)} treinos no total." }) { it.workouts },
-        Medal("fogo", "🔥", "Sequência de treino", listOf(2, 3, 7, 14, 30, 60, 90, 120, 180, 240, 300, 365),
+        Medal("fogo", "🔥", "Sequência de treino", STREAK,
             { "$it dias seguidos a treinar." }) { it.bestWorkout },
         Medal("acordar", "☀️", "Acordar à primeira", STREAK,
             { if (it == 1) "Acorda à primeira, sem adiar." else "$it dias seguidos a acordar à primeira." }) { it.bestWake },
         Medal("noite", "🌙", "Sono a sério", STREAK,
             { if (it == 1) "Uma noite com o telemóvel a carregar longe da cama."
               else "$it noites seguidas com o telemóvel a carregar longe da cama." }) { it.bestNight },
-        Medal("missoes", "✅", "Dias completos", listOf(1, 3, 7, 14, 30, 60, 100, 150, 200, 250, 300, 365),
+        Medal("missoes", "✅", "Dias completos", listOf(3, 10, 21, 40, 60, 100, 150, 200, 300, 400, 550, 730),
             { if (it == 1) "Faz todas as missões de um dia." else "$it dias com todas as missões feitas." }) { it.bonusDays },
-        Medal("foco", "🎯", "Foco", listOf(25, 60, 180, 300, 600, 1200, 2400, 3600, 6000, 9000, 12000, 18000),
+        Medal("foco", "🎯", "Foco", listOf(120, 300, 600, 1200, 2400, 4800, 7200, 12000, 18000, 30000, 45000, 60000),
             { if (it < 60) "$it min de foco no total." else "${n(it / 60)} h de foco no total." }) { it.focusMinutes },
-        Medal("duo", "🦉", "Duolingo", STREAK,
+        Medal("duo", "🦉", "Duolingo", listOf(7, 30, 60, 100, 150, 200, 300, 400, 500, 750, 1000, 1500),
             { if (it == 1) "Faz o Duolingo de um dia." else "Duolingo feito em $it dias." }) { it.duoDays },
-        Medal("agach", "🦵", "Agachamentos", listOf(20, 100, 250, 500, 1000, 2500, 5000, 10000, 20000, 35000, 50000, 100000),
+        Medal("agach", "🦵", "Agachamentos", listOf(100, 500, 1000, 2500, 5000, 10000, 20000, 35000, 50000, 75000, 100000, 200000),
             { "${n(it)} agachamentos no total." }) { it.squats },
-        Medal("resistir", "🛡️", "Resistente", listOf(1, 5, 10, 25, 50, 100, 200, 300, 500, 750, 1000, 2000),
+        Medal("resistir", "🛡️", "Resistente", listOf(5, 15, 30, 60, 100, 200, 350, 500, 750, 1000, 1500, 2500),
             { if (it == 1) "Desiste uma vez de abrir uma app na pausa consciente."
               else "Desiste ${n(it)} vezes de abrir uma app na pausa consciente." }) { it.resisted },
-        Medal("pontos", "⭐", "Pontos", listOf(1000, 5000, 10000, 25000, 50000, 100000, 200000, 350000, 500000, 750000,
-            1000000, 2000000), { "${n(it)} pontos ganhos no total." }) { it.totalPoints },
-        Medal("nivel", "👑", "Nível", listOf(2, 3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20),
+        Medal("pontos", "⭐", "Pontos", listOf(5000, 15000, 30000, 60000, 100000, 200000, 350000, 500000, 750000, 1000000,
+            1500000, 3000000), { "${n(it)} pontos ganhos no total." }) { it.totalPoints },
+        Medal("nivel", "👑", "Nível", listOf(3, 4, 5, 6, 8, 10, 12, 14, 16, 18, 20, 25),
             { "Chega ao nível $it." }) { it.level },
-        Medal("leitura", "📚", "Leitura", listOf(10, 50, 100, 250, 500, 1000, 2000, 3500, 5000, 7500, 10000, 15000),
+        Medal("leitura", "📚", "Leitura", listOf(50, 150, 300, 600, 1000, 2000, 3500, 5000, 7500, 10000, 15000, 25000),
             { "${n(it)} páginas lidas (com resumo)." }) { it.pages },
-        Medal("passos", "🪜", "Passo a passo", listOf(10, 25, 50, 100, 250, 500, 1000, 1500, 2500, 4000, 6000, 10000),
+        Medal("passos", "🪜", "Passo a passo", listOf(25, 75, 150, 300, 600, 1000, 1750, 2500, 4000, 6000, 9000, 15000),
             { "${n(it)} passos de missões feitos." }) { it.steps },
-        Medal("surpresa", "🎁", "Sorte grande", listOf(1, 2, 3, 5, 10, 15, 20, 30, 40, 50, 75, 100),
+        Medal("surpresa", "🎁", "Sorte grande", listOf(2, 5, 10, 15, 25, 40, 60, 80, 100, 150, 200, 300),
             { if (it == 1) "Apanha uma recompensa surpresa." else "Apanha $it recompensas surpresa." }) { it.surprises },
     )
 
