@@ -30,6 +30,9 @@ class RulesTest {
         // apps fora da lista
         assertEquals(BlockRules.Verdict.ALLOWED, BlockRules.decide("com.spotify.music", blocked, 23, 0, 0L))
         assertEquals(BlockRules.Verdict.ALLOWED, BlockRules.decide(null, blocked, 23, 0, 0L))
+        // Duolingo por fazer: de dia não abre, mesmo com minutos; à noite continua "noite"
+        assertEquals(BlockRules.Verdict.NEED_DUOLINGO, BlockRules.decide(ig, blocked, 15, 0, 60_000L, duolingoDone = false))
+        assertEquals(BlockRules.Verdict.NIGHT, BlockRules.decide(ig, blocked, 23, 0, 60_000L, duolingoDone = false))
         // emergência
         assertEquals(BlockRules.Verdict.ALLOWED, BlockRules.decide(ig, blocked, 23, 0, 0L, paused = true))
         // definições e telefone nunca

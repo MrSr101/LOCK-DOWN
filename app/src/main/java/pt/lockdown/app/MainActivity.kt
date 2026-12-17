@@ -183,6 +183,25 @@ class MainActivity : AppCompatActivity() {
 
         page.addView(streaksCard())
 
+        if (prefs.duolingoOn) page.addView(W.card(this) {
+            val mins = Duolingo.minutesToday(context)
+            val need = prefs.duolingoMinutes
+            val ok = mins >= need
+            addView(W.title(context, "🦉 Duolingo"))
+            addView(W.statusDot(context, ok, if (ok) "Feito hoje ($mins min)" else "$mins de $need min hoje"))
+            addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
+                max = need; progress = mins.coerceAtMost(need); trackCornerRadius = Ui.dp(context, 4)
+                trackThickness = Ui.dp(context, 8)
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+            })
+            if (!ok) {
+                addView(W.body(context, "Enquanto não fizeres o Duolingo, as apps bloqueadas não abrem, mesmo com minutos.",
+                    muted = true))
+                if (Duolingo.isInstalled(context)) addView(W.button(context, "Abrir Duolingo") { Duolingo.open(context) })
+                else addView(W.body(context, "O Duolingo não está instalado."))
+            }
+        })
+
         // Treino caseiro
         val pending = prefs.pendingWorkouts.size
         page.addView(W.card(this) {
@@ -638,69 +657,98 @@ class MainActivity : AppCompatActivity() {
     // Definições
     // =====================================================================
 
+    private var settingsSection = 0
+
     private fun settingsTab(): View {
         val page = W.page(this)
-        page.addView(W.label(this, "Permissões"))
-        page.addView(permissionsCard())
-
-        page.addView(W.label(this, "Emergência"))
-        page.addView(W.card(this) {
-            val has = !prefs.contactNumber.isNullOrBlank()
-            addView(W.statusDot(context, has && Emergency.hasSmsPermission(context),
-                if (has) "Pessoa de confiança: ${prefs.contactName ?: prefs.contactNumber}" else "Sem pessoa de confiança"))
-            addView(W.body(context, "Para desligar o alarme ou o bloqueio numa emergência, a app envia um código por SMS " +
-                "a esta pessoa. Só com o código fica tudo em pausa durante 1 hora.", muted = true))
-            addView(W.button(context, if (has) "Mudar pessoa (precisa de código)" else "Escolher pessoa",
-                outlined = has) {
-                startActivity(Intent(context, EmergencyActivity::class.java).putExtra(EmergencyActivity.EXTRA_CHANGE_CONTACT, true))
-            })
-            if (has) addView(W.button(context, "Pedir pausa de emergência", R.drawable.ic_sos, outlined = true) {
-                startActivity(Intent(context, EmergencyActivity::class.java))
-            })
-        })
-
-        page.addView(W.label(this, "Treinos"))
-        page.addView(W.card(this) {
-            addView(W.body(context, "Treino caseiro"))
-            addView(W.stepper(context, "Shadow boxing (min)", "${prefs.boxingMinutes}",
-                { prefs.boxingMinutes -= 1; render() }, { prefs.boxingMinutes += 1; render() }))
-            addView(W.stepper(context, "Flexões", "${prefs.pushUps}", { prefs.pushUps -= 10; render() }, { prefs.pushUps += 10; render() }))
-            addView(W.stepper(context, "Abdominais", "${prefs.sitUps}", { prefs.sitUps -= 10; render() }, { prefs.sitUps += 10; render() }))
-            addView(W.stepper(context, "Agachamentos", "${prefs.homeSquats}",
-                { prefs.homeSquats -= 10; render() }, { prefs.homeSquats += 10; render() }))
-            addView(W.body(context, "Agachamentos do alarme"))
-            addView(W.stepper(context, "Profundidade mínima", "${prefs.squatDepthCm} cm",
-                { prefs.squatDepthCm -= 5; render() }, { prefs.squatDepthCm += 5; render() }))
-            addView(W.body(context, "Se os agachamentos não contarem bem, baixa a profundidade e usa \"Testar agachamentos\" " +
-                "no separador Despertar.", muted = true).apply { textSize = 13f })
-        })
-
-        page.addView(W.label(this, "Sobre"))
-        page.addView(W.card(this) {
-            val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
-            addView(W.body(context, "LOCK Down $v (${Updater.currentVersion(context)})"))
-            if (!Updater.canInstall(context)) {
-                addView(W.statusDot(context, false, "Atualizar sozinha"))
-                addView(W.body(context, "Permite que o LOCK Down instale apps para se atualizar sozinho.", muted = true))
-                addView(W.button(context, "Permitir") {
-                    tryStart { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
-                })
-            } else {
-                addView(W.statusDot(context, true, "Atualiza sozinha (verifica de 6 em 6 h)"))
-            }
-            addView(W.button(context, "Procurar atualização agora", outlined = true) {
-                toast("A procurar…")
-                scope.launch {
-                    toast(when (val r = Updater.check(this@MainActivity, force = true)) {
-                        Updater.Result.UpToDate -> "Já tens a versão mais recente."
-                        Updater.Result.NoPermission -> "Falta permitir instalar apps (botão acima)."
-                        is Updater.Result.Installing -> "A instalar a versão ${r.version}…"
-                        is Updater.Result.Failed -> "Não consegui: ${r.why}"
-                        Updater.Result.Skipped -> "Agora não (há um alarme a tocar)."
-                    })
+        page.addView(com.google.android.material.tabs.TabLayout(this).apply {
+            tabMode = com.google.android.material.tabs.TabLayout.MODE_SCROLLABLE
+            setBackgroundColor(Ui.BG)
+            for (t in listOf("Permissões", "Emergência", "Treino", "Atualizações")) addTab(newTab().setText(t))
+            getTabAt(settingsSection)?.select()
+            addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
+                override fun onTabSelected(tab: com.google.android.material.tabs.TabLayout.Tab) {
+                    if (tab.position != settingsSection) { settingsSection = tab.position; render() }
                 }
+                override fun onTabUnselected(tab: com.google.android.material.tabs.TabLayout.Tab) {}
+                override fun onTabReselected(tab: com.google.android.material.tabs.TabLayout.Tab) {}
             })
-        })
+        }, LinearLayout.LayoutParams(-1, -2))
+        when (settingsSection) {
+            0 -> {
+                page.addView(permissionsCard())
+
+            }
+            1 -> {
+                page.addView(W.card(this) {
+                    val has = !prefs.contactNumber.isNullOrBlank()
+                    addView(W.statusDot(context, has && Emergency.hasSmsPermission(context),
+                        if (has) "Pessoa de confiança: ${prefs.contactName ?: prefs.contactNumber}" else "Sem pessoa de confiança"))
+                    addView(W.body(context, "Para desligar o alarme ou o bloqueio numa emergência, a app envia um código por SMS " +
+                        "a esta pessoa. Só com o código fica tudo em pausa durante 1 hora.", muted = true))
+                    addView(W.button(context, if (has) "Mudar pessoa (precisa de código)" else "Escolher pessoa",
+                        outlined = has) {
+                        startActivity(Intent(context, EmergencyActivity::class.java).putExtra(EmergencyActivity.EXTRA_CHANGE_CONTACT, true))
+                    })
+                    if (has) addView(W.button(context, "Pedir pausa de emergência", R.drawable.ic_sos, outlined = true) {
+                        startActivity(Intent(context, EmergencyActivity::class.java))
+                    })
+                })
+
+            }
+            2 -> {
+                page.addView(W.card(this) {
+                    addView(W.body(context, "Treino caseiro"))
+                    addView(W.stepper(context, "Shadow boxing (min)", "${prefs.boxingMinutes}",
+                        { prefs.boxingMinutes -= 1; render() }, { prefs.boxingMinutes += 1; render() }))
+                    addView(W.stepper(context, "Flexões", "${prefs.pushUps}", { prefs.pushUps -= 10; render() }, { prefs.pushUps += 10; render() }))
+                    addView(W.stepper(context, "Abdominais", "${prefs.sitUps}", { prefs.sitUps -= 10; render() }, { prefs.sitUps += 10; render() }))
+                    addView(W.stepper(context, "Agachamentos", "${prefs.homeSquats}",
+                        { prefs.homeSquats -= 10; render() }, { prefs.homeSquats += 10; render() }))
+                    addView(W.body(context, "Duolingo obrigatório"))
+                    addView(W.stepper(context, "Minutos por dia", if (prefs.duolingoOn) "${prefs.duolingoMinutes}" else "não",
+                        { prefs.duolingoMinutes = prefs.duolingoMinutes - 5; render() },
+                        { prefs.duolingoMinutes = prefs.duolingoMinutes + 5; render() }))
+                    prefs.pendingDuolingo()?.let {
+                        addView(W.body(context, "A partir de amanhã: ${if (it == 0) "desligado" else "$it min"}. " +
+                            "Baixar ou desligar só conta no dia seguinte.", muted = true).apply { textSize = 13f })
+                    }
+                    addView(W.body(context, "Agachamentos do alarme"))
+                    addView(W.stepper(context, "Profundidade mínima", "${prefs.squatDepthCm} cm",
+                        { prefs.squatDepthCm -= 5; render() }, { prefs.squatDepthCm += 5; render() }))
+                    addView(W.body(context, "Se os agachamentos não contarem bem, baixa a profundidade e usa \"Testar agachamentos\" " +
+                        "no separador Despertar.", muted = true).apply { textSize = 13f })
+                })
+
+            }
+            else -> {
+                page.addView(W.card(this) {
+                    val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
+                    addView(W.body(context, "LOCK Down $v (${Updater.currentVersion(context)})"))
+                    if (!Updater.canInstall(context)) {
+                        addView(W.statusDot(context, false, "Atualizar sozinha"))
+                        addView(W.body(context, "Permite que o LOCK Down instale apps para se atualizar sozinho.", muted = true))
+                        addView(W.button(context, "Permitir") {
+                            tryStart { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
+                        })
+                    } else {
+                        addView(W.statusDot(context, true, "Atualiza sozinha (verifica de 6 em 6 h)"))
+                    }
+                    addView(W.button(context, "Procurar atualização agora", outlined = true) {
+                        toast("A procurar…")
+                        scope.launch {
+                            toast(when (val r = Updater.check(this@MainActivity, force = true)) {
+                                Updater.Result.UpToDate -> "Já tens a versão mais recente."
+                                Updater.Result.NoPermission -> "Falta permitir instalar apps (botão acima)."
+                                is Updater.Result.Installing -> "A instalar a versão ${r.version}…"
+                                is Updater.Result.Failed -> "Não consegui: ${r.why}"
+                                Updater.Result.Skipped -> "Agora não (há um alarme a tocar)."
+                            })
+                        }
+                    })
+                })
+            }
+        }
         return page
     }
 

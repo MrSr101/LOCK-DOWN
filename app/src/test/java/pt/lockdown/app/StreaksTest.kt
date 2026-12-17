@@ -22,3 +22,16 @@ class StreaksTest {
         assertEquals(400, Streaks.nextMilestone(365))
     }
 }
+
+class DuolingoTest {
+    @Test fun somaSessoes() {
+        val ev = listOf(1_000L to true, 61_000L to false, 100_000L to true, 160_000L to false)
+        assertEquals(120_000L, Duolingo.foregroundMs(ev, 0L, 200_000L))
+    }
+
+    @Test fun sessaoAbertaContaAteAgora() =
+        assertEquals(50_000L, Duolingo.foregroundMs(listOf(150_000L to true), 0L, 200_000L))
+
+    @Test fun comecouAntesDaMeiaNoite() =
+        assertEquals(30_000L, Duolingo.foregroundMs(listOf(-10_000L to true, 30_000L to false), 0L, 100_000L))
+}

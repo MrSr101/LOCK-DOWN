@@ -262,6 +262,35 @@ class Prefs(ctx: Context) {
         set(v) = put("pausedUntil", v)
     val paused get() = System.currentTimeMillis() < pausedUntil
 
+    // ---------- Duolingo ----------
+    // Ligar ou subir conta já; desligar ou baixar só conta a partir de amanhã (para não fugires hoje).
+
+    private fun effective(key: String, default: Int): Int {
+        val changeDay = str("${key}Day")
+        val next = p.getInt("${key}Next", Int.MIN_VALUE)
+        if (changeDay != null && next != Int.MIN_VALUE && LocalDate.parse(changeDay) < LocalDate.now()) {
+            p.edit().putInt(key, next).remove("${key}Next").remove("${key}Day").apply()
+            return next
+        }
+        return int(key, default)
+    }
+
+    private fun change(key: String, default: Int, v: Int) {
+        if (v >= effective(key, default)) {
+            p.edit().putInt(key, v).remove("${key}Next").remove("${key}Day").apply()
+        } else {
+            p.edit().putInt("${key}Next", v).putString("${key}Day", LocalDate.now().toString()).apply()
+        }
+    }
+
+    /** Alteração à espera de amanhã, se houver. */
+    fun pendingDuolingo(): Int? = p.getInt("duoMinNext", Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE && str("duoMinDay") != null }
+
+    var duolingoMinutes: Int
+        get() = effective("duoMin", 10)
+        set(v) = change("duoMin", 10, v.coerceIn(0, 60))
+    val duolingoOn get() = duolingoMinutes > 0
+
     var lastUpdateCheck: Long
         get() = long("lastUpdateCheck")
         set(v) = put("lastUpdateCheck", v)

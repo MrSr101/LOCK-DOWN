@@ -70,7 +70,8 @@ class BlockService : Service() {
         val p = Prefs(this)
         val title = "🔥 ${p.workoutStreak} dias a treinar  ·  ☀️ ${p.wakeStreak} a acordar à primeira"
         val mins = p.bankMs / 60_000L
-        val text = (if (p.trainedToday) "Hoje: ✅ treino feito" else "Hoje: ⏳ ainda não treinaste") +
+        val duo = if (p.duolingoOn) (if (duoDone) "  ·  🦉 ✅" else "  ·  🦉 por fazer") else ""
+        val text = (if (p.trainedToday) "Hoje: ✅ treino feito" else "Hoje: ⏳ ainda não treinaste") + duo +
             "  ·  $mins min de apps" + if (p.paused) "  ·  pausa de emergência" else ""
         lastStatusText = title + text
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -98,6 +99,7 @@ class BlockService : Service() {
             if (now - lastWatchdog > 30_000) {
                 lastWatchdog = now
                 Scheduler.scheduleWatchdog(this@BlockService)
+                duolingoDoneCached(now)
                 refreshStatus()
             }
             if (now - lastHealth > 15 * 60_000L) {
@@ -125,7 +127,9 @@ class BlockService : Service() {
 
         val t = LocalTime.now()
         val prefs = Prefs(this)
-        val verdict = BlockRules.decide(foreground, prefs.effectiveBlocked(now), t.hour, t.minute, prefs.bankMs, prefs.paused)
+        val blocked = prefs.effectiveBlocked(now)
+        val duoDone = if (foreground in blocked) duolingoDoneCached(now) else true
+        val verdict = BlockRules.decide(foreground, blocked, t.hour, t.minute, prefs.bankMs, prefs.paused, duoDone)
         if (verdict == BlockRules.Verdict.SPENDING) {
             // Estás a gastar minutos ganhos: desconta o tempo desde a última verificação.
             val spent = (now - lastSpend).coerceIn(0L, 2_000L)
@@ -138,7 +142,8 @@ class BlockService : Service() {
         lastSpend = now
         if (now < suppressUntil) return
         when (verdict) {
-            BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME -> showOverlay(foreground!!, verdict)
+            BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO ->
+                showOverlay(foreground!!, verdict)
             else -> hideOverlay()
         }
     }
@@ -153,6 +158,15 @@ class BlockService : Service() {
                 }
             } catch (_: Exception) {}
         }
+    }
+
+    private var duoCheckedAt = 0L
+    private var duoDone = false
+
+    /** Ver o tempo de Duolingo custa um pouco: no máximo uma vez a cada 20 s. */
+    private fun duolingoDoneCached(now: Long): Boolean {
+        if (now - duoCheckedAt > 20_000L) { duoCheckedAt = now; duoDone = Duolingo.done(this) }
+        return duoDone
     }
 
     private fun goHome() {
@@ -180,6 +194,15 @@ class BlockService : Service() {
                 addView(Ui.text(ctx, "$name está fechado", 26f, bold = true).apply { gravity = Gravity.CENTER })
                 addView(Ui.text(ctx, "Das 22:00 às 11:00 não abre, nem com minutos. Vai descansar 🙂", 17f, Ui.MUTED)
                     .apply { gravity = Gravity.CENTER })
+            } else if (verdict == BlockRules.Verdict.NEED_DUOLINGO) {
+                addView(Ui.text(ctx, "Primeiro o Duolingo 🦉", 26f, bold = true).apply { gravity = Gravity.CENTER })
+                addView(Ui.text(ctx, "Hoje já fizeste ${Duolingo.minutesToday(ctx)} de ${p.duolingoMinutes} min. " +
+                    "Acaba e $name abre (se tiveres minutos).", 18f, Ui.TEXT).apply { gravity = Gravity.CENTER })
+                addView(Ui.button(ctx, "Abrir Duolingo") {
+                    hideOverlay()
+                    suppressUntil = System.currentTimeMillis() + 4_000L
+                    Duolingo.open(ctx)
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             } else {
                 addView(Ui.text(ctx, "Sem minutos para $name", 26f, bold = true).apply { gravity = Gravity.CENTER })
                 addView(Ui.text(ctx, "Faz o treino caseiro ou vai ao ginásio para ganhar minutos. Bora? 💪", 18f, Ui.TEXT)

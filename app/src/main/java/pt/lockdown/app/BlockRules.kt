@@ -40,7 +40,7 @@ object BlockRules {
         return m >= START_MINUTE || m < END_MINUTE
     }
 
-    enum class Verdict { ALLOWED, NIGHT, NO_TIME, SPENDING }
+    enum class Verdict { ALLOWED, NIGHT, NO_TIME, NEED_DUOLINGO, SPENDING }
 
     fun decide(
         pkg: String?,
@@ -49,9 +49,11 @@ object BlockRules {
         minute: Int,
         bankMs: Long,
         paused: Boolean = false,
+        duolingoDone: Boolean = true,
     ): Verdict = when {
         pkg == null || pkg !in blocked || pkg in NEVER_BLOCK || paused -> Verdict.ALLOWED
         isBlockedTime(hour, minute) -> Verdict.NIGHT
+        !duolingoDone -> Verdict.NEED_DUOLINGO
         bankMs <= 0L -> Verdict.NO_TIME
         else -> Verdict.SPENDING
     }
