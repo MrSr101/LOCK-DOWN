@@ -310,6 +310,18 @@ def shop():
     screenshot("p-loja-depois")
     result("Loja: trocar pontos", confirm is not None and b1 < b0 and bool(red), f"saldo {b0} → {b1}, trocas: {red}")
 
+    # Desconto de nível de 25% guardado: com o interruptor ligado, a troca de 300 custa 225 e o desconto acaba.
+    edit_prefs("bloqueio", {"couponPct": ("int", 25), "couponOn": ("boolean", "true")})
+    start(3, 1, "p-loja-desconto")
+    b0 = bank()
+    btn = find(lambda n: n.get("text", "") == "Trocar" and n.get("enabled") == "true", scroll=5)
+    tap_node(btn, 2)
+    tap_node(find(lambda n: n.get("text", "") == "Trocar" and n.get("resource-id", "") == "android:id/button1"), 3)
+    b1 = bank()
+    p = read_prefs()
+    result("Loja: usar o desconto de 25% guardado", b0 - b1 == 225 and p.get("couponPct") == "0",
+           f"saldo {b0} → {b1}, desconto agora {p.get('couponPct')}")
+
 
 GYM = ("-9.1393", "38.7223")  # Lisboa (longitude, latitude)
 
@@ -568,6 +580,21 @@ def language():
     edit_prefs("bloqueio", {"idioma": ("string", "pt")})
 
 
+def onboarding():
+    """Instalação nova: a primeira abertura guiada aparece e chega ao fim com Seguinte/Pronto."""
+    seen = []
+    for i in range(6):
+        screenshot(f"guia-{i}")
+        emit(f"guia-{i}")
+        b = find(lambda n: n.get("text", "") in ("Começar", "Seguinte", "Pronto"), scroll=3)
+        if b is None:
+            break
+        seen.append(b.get("text"))
+        tap_node(b, 2)
+    p = read_prefs()
+    result("Primeira abertura guiada", p.get("onboarded") == "true" and "Pronto" in seen, f"botões {seen} · onboarded={p.get('onboarded')}")
+
+
 def points_tests():
     # O ecrã inteiro das missões tapava o Duolingo falso: desligado só no teste.
     edit_prefs("bloqueio", {"coverDelay": ("int", -1)})
@@ -609,6 +636,11 @@ def main():
     adb("logcat", "-b", "crash", "-c")
 
     start(label="arranque")
+    try:
+        onboarding()
+    except Exception as ex:
+        result("Primeira abertura guiada", False, f"o teste falhou: {ex!r}")
+        edit_prefs("bloqueio", {"onboarded": ("boolean", "true")})
     points_tests()
     # separadores principais: 1 Despertar, 2 Bloquear, 3 Treino, 5 Missões, 4 Definições
     plan = [
