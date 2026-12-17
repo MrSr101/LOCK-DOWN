@@ -61,11 +61,14 @@ class MainActivity : AppCompatActivity() {
     private val scope = MainScope()
     private var tab = TAB_TREINO
     private var healthConnected = false
+    /** Secções que abriste ou fechaste (fechadas por defeito); assim não fecham ao redesenhar. */
+    private val sectionOpen = mutableMapOf<String, Boolean>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         tab = savedInstanceState?.getInt("tab") ?: intent.getIntExtra(EXTRA_TAB, TAB_TREINO)
+        savedInstanceState?.getStringArray("abertas")?.forEach { sectionOpen[it] = true }
         if (savedInstanceState == null) openSection(intent)
 
         header = Ui.text(this, "", 28f, bold = true).apply {
@@ -135,6 +138,7 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt("tab", tab)
+        outState.putStringArray("abertas", sectionOpen.filterValues { it }.keys.toTypedArray())
     }
 
     override fun onResume() {
@@ -544,8 +548,10 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Luz ao acordar, pontos perdidos por demorar e primeiro passo. */
-    private fun morningCard(): View = W.card(this) {
-        addView(W.title(context, "Manhã"))
+    private fun morningCard(): View = section("manha", "Definições matinais",
+        listOfNotNull("Luz".takeIf { prefs.sunriseOn }, "Pontos".takeIf { prefs.penaltyOn },
+            "1.º passo".takeIf { prefs.firstStepOn }).joinToString(" · ").ifEmpty { "Desligadas" },
+        "Luz ao acordar, pontos perdidos se demorares a acordar e o primeiro passo depois do alarme.") {
         addView(W.switchRow(context, "Luz ao acordar", prefs.sunriseOn, help = "${Morning.SUNRISE_MIN} minutos antes do " +
             "alarme o ecrã acende quase apagado e vai clareando, como um nascer do sol.\n\nSó acontece com o ecrã " +
             "desligado. \"Desligar a luz\" apaga-a (o alarme toca na mesma).") {
@@ -721,10 +727,16 @@ class MainActivity : AppCompatActivity() {
         picker.show(supportFragmentManager, "deitar")
     }
 
+    /** Secção que abre e fecha (fechada é só uma linha). */
+    private fun section(key: String, title: String, summary: String?, help: String? = null,
+                        openByDefault: Boolean = false, body: LinearLayout.() -> Unit): View =
+        W.section(this, title, summary, sectionOpen[key] ?: openByDefault, help, { sectionOpen[key] = it }, body)
+
     // ---------- Modo foco ----------
 
-    private fun focusCard(): View = W.card(this) {
-        addView(W.title(context, "🎯 Modo foco", HELP_FOCUS))
+    private fun focusCard(): View = section("foco", "Modo foco",
+        if (prefs.focusActive) "Até às ${BlockService.clock(prefs.focusUntil)}" else "${prefs.focusMinutes} min",
+        HELP_FOCUS, openByDefault = prefs.focusActive) {
         if (prefs.focusActive) {
             addView(android.widget.Chronometer(context).apply {
                 isCountDown = true
@@ -1168,17 +1180,23 @@ class MainActivity : AppCompatActivity() {
                 setOnClickListener { badDayDialog() }
             })
         })
-        // Água: só uma linha e um botão.
-        if (prefs.waterOn) page.addView(W.card(this) {
-            addView(Ui.row(context, 8).apply {
-                gravity = Gravity.CENTER_VERTICAL
-                addView(Ui.text(context, "💧 Água: ${prefs.waterToday} de ${Water.GOAL} copos", 16f), LinearLayout.LayoutParams(0, -2, 1f))
+        // Água: uma linha só, com um botão pequeno.
+        if (prefs.waterOn) page.addView(W.card(this, padV = 4) {
+            addView(Ui.row(context, 10).apply {
+                val drank = prefs.waterToday
+                addView(Ui.text(context, "Água", 16f, bold = true))
+                addView(Ui.text(context, "$drank de ${Water.GOAL} copos", 15f, if (drank >= Water.GOAL) Ui.OK else Ui.MUTED)
+                    .apply { maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(W.button(context, "+1 copo", outlined = true) {
                     val pts = prefs.addWater()
                     Habits.cancelWater(context)
-                    if (pts > 0) toast("💧 +$pts pontos")
+                    if (pts > 0) toast("+$pts pontos")
                     render()
-                })
+                }.apply {
+                    minHeight = Ui.dp(context, 36); minimumHeight = Ui.dp(context, 36)
+                    insetTop = 0; insetBottom = 0
+                    setPadding(Ui.dp(context, 14), 0, Ui.dp(context, 14), 0)
+                }, LinearLayout.LayoutParams(-2, Ui.dp(context, 36)))
             })
         })
         // Tarefas com prazo (uma vez só). As de hoje e as atrasadas já estão na lista de cima.
@@ -1618,9 +1636,20 @@ class MainActivity : AppCompatActivity() {
         prefs.pending(key)?.let { "Amanhã passa a: ${label(it)}" }
 
     /** Os sites das apps bloqueadas também fechados no navegador (VPN só dentro do telemóvel). */
-    private fun webCard(): View = W.card(this) {
+    private fun webCard(): View {
         val on = prefs.webBlock
-        addView(W.switchRow(context, "Também no navegador", on, help = HELP_WEB) { v ->
+        val problem = if (on) WebBlock.problem(this) else null
+        val summary = when {
+            !on -> "Desligado"
+            problem == "vpn" -> "VPN desligada"
+            problem == "dns" -> "Muda o DNS privado"
+            else -> "Ligado"
+        }
+        return section("web", "Sites no navegador", summary, HELP_WEB, openByDefault = problem != null) { webBody(on) }
+    }
+
+    private fun LinearLayout.webBody(on: Boolean) {
+        addView(W.switchRow(context, "Também no navegador", on) { v ->
             if (v) startActivity(Intent(context, WebBlockActivity::class.java))
             else { prefs.webBlock = false; render() }
         })
@@ -1637,19 +1666,29 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    /** Máximo de minutos seguidos nas apps marcadas, com pausa obrigatória. */
-    private fun sessionCard(): View = W.card(this) {
+    /** Pausa obrigatória: no máximo X minutos seguidos nas apps marcadas, depois uma pausa. */
+    private fun sessionCard(): View {
         val limit = prefs.sessionLimit
         val brk = prefs.sessionBreak
         val st = prefs.session
         val now = System.currentTimeMillis()
-        addView(W.title(context, "Máximo seguido", HELP_SESSION))
+        val onBreak = limit > 0 && Session.onBreak(st, now)
+        val summary = when {
+            limit <= 0 -> "Desligada"
+            onBreak -> "Até às ${BlockService.clock(st.breakUntil)}"
+            else -> "Ao fim de $limit min"
+        }
+        return section("pausa", "Pausa obrigatória", summary, HELP_SESSION) { sessionBody(limit, brk, st, now) }
+    }
+
+    private fun LinearLayout.sessionBody(limit: Int, brk: Int, st: Session.State, now: Long) {
         addView(W.body(context, when {
-            limit <= 0 -> "Sem limite seguido."
+            limit <= 0 -> "Desligada: podes ficar nas apps enquanto tiveres minutos."
             Session.onBreak(st, now) -> "Em pausa até às ${BlockService.clock(st.breakUntil)}."
             else -> "Agora: ${Session.current(st, now, brk) / 60_000L} de $limit min seguidos. Depois, pausa de $brk min."
         }, muted = true))
-        val lim = { v: Int -> if (v <= 0) "Sem limite" else "$v min" }
+        addView(W.label(context, "Tempo seguido nas apps"))
+        val lim = { v: Int -> if (v <= 0) "Desligada" else "$v min" }
         addView(choices(Session.LIMITS, limit, lim) { prefs.sessionLimit = it })
         tomorrowNote("sesLimit", lim)?.let { addView(W.body(context, it, muted = true).apply { textSize = 13f }) }
         if (limit > 0) {
@@ -1681,7 +1720,7 @@ class MainActivity : AppCompatActivity() {
                 else -> "As apps escolhidas só abrem enquanto tiveres minutos (tens ${minutesText(prefs.bankMs)})."
             }, muted = true))
         })
-        page.addView(W.card(this) {
+        page.addView(W.card(this, padV = 12) {
             addView(W.switchRow(context, "Pausa consciente (10 s)", prefs.mindfulOn, help = HELP_MINDFUL) {
                 prefs.mindfulOn = it; render()
             })
@@ -1689,16 +1728,19 @@ class MainActivity : AppCompatActivity() {
         })
         page.addView(sessionCard())
         page.addView(webCard())
-        page.addView(W.label(this, "Apps bloqueadas", "Escolhe as apps a bloquear. Juntar uma app é imediato.\n\n" +
-            "Tirar uma app da lista só conta passadas 24 horas, para não dar para desbloquear por impulso.\n\n" +
-            "Das 11:00 às 22:00 abrem enquanto tiveres minutos (e o Duolingo feito). Das 22:00 às 11:00 ficam sempre fechadas."))
 
         val til = TextInputLayout(this).apply { hint = "Procurar app" }
         val search = TextInputEditText(til.context).apply { setText(filter); setSingleLine() }
         til.addView(search)
-        page.addView(til, LinearLayout.LayoutParams(-1, -2))
         val list = Ui.column(this, 4)
-        page.addView(list)
+        val n = prefs.blockedApps.size
+        page.addView(section("apps", "Apps bloqueadas", if (n == 1) "1 app" else "$n apps",
+            "Escolhe as apps a bloquear. Juntar uma app é imediato.\n\n" +
+            "Tirar uma app da lista só conta passadas 24 horas, para não dar para desbloquear por impulso.\n\n" +
+            "Das 11:00 às 22:00 abrem enquanto tiveres minutos (e o Duolingo feito). Das 22:00 às 11:00 ficam sempre fechadas.") {
+            addView(til, LinearLayout.LayoutParams(-1, -2))
+            addView(list)
+        })
 
         fun fill(apps: List<AppInfo>) {
             list.removeAllViews()

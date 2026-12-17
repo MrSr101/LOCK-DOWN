@@ -56,7 +56,7 @@ Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Miss
 - Bloqueio: as apps escolhidas estão fechadas o dia todo; das 11:00 às 22:00 abrem enquanto houver minutos (e o Duolingo do dia
   feito); das 22:00 às 11:00 sempre fechadas. Tirar uma app da lista só conta 24 h depois. Pausa consciente de 10 s.
   Com a hora do telemóvel em manual, as apps ficam fechadas.
-  Máximo seguido (Bloquear): no máximo 30 min seguidos nas apps (ajustável); depois fecham e há uma pausa obrigatória
+  Pausa obrigatória (Bloquear): no máximo 30 min seguidos nas apps (ajustável); depois fecham e há uma pausa obrigatória
   (30 min por defeito), mesmo com minutos. Avisa 5 e 1 min antes. Só recomeça a conta depois de estar a pausa toda fora.
 - Alarme: agachamentos (acelerómetro) + desafios (contas, memória, frase, números por ordem) + foto opcional de um objeto.
   Só o botão "Silenciar" (muda de sítio) cala o alarme; volta a tocar após 10 s sem mexer. Luz ao acordar 10 min antes.

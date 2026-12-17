@@ -6,10 +6,13 @@ import android.graphics.Paint
 import android.graphics.Typeface
 import android.text.SpannableStringBuilder
 import android.text.Spanned
+import android.text.TextUtils
 import android.text.style.ReplacementSpan
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.google.android.material.button.MaterialButton
@@ -29,10 +32,10 @@ object W {
         setPadding(pad, pad, pad, dp(ctx, 96))
     }
 
-    fun card(ctx: Context, highlight: Boolean = false, body: LinearLayout.() -> Unit): MaterialCardView {
+    fun card(ctx: Context, highlight: Boolean = false, padV: Int = 18, body: LinearLayout.() -> Unit): MaterialCardView {
         val inner = Ui.column(ctx, 12).apply {
             val pad = dp(ctx, 18)
-            setPadding(pad, pad, pad, pad)
+            setPadding(pad, dp(ctx, padV), pad, dp(ctx, padV))
             body()
         }
         return MaterialCardView(ctx).apply {
@@ -42,6 +45,55 @@ object W {
             setCardBackgroundColor(if (highlight) Ui.CARD2 else Ui.CARD)
             addView(inner)
             layoutParams = lp()
+        }
+    }
+
+    /**
+     * Secção que abre e fecha (fechada só ocupa uma linha: título, resumo curto e a seta).
+     * [onToggle] guarda o estado para a secção não fechar sozinha quando o ecrã é redesenhado.
+     */
+    fun section(ctx: Context, title: String, summary: String?, open: Boolean, help: String? = null,
+                onToggle: (Boolean) -> Unit, body: LinearLayout.() -> Unit): MaterialCardView {
+        val content = Ui.column(ctx, 12).apply {
+            setPadding(0, dp(ctx, 4), 0, dp(ctx, 6))
+            body()
+            visibility = if (open) View.VISIBLE else View.GONE
+        }
+        val sum = summary?.let {
+            Ui.text(ctx, it, 14f, Ui.MUTED).apply {
+                maxLines = 1; ellipsize = TextUtils.TruncateAt.END; gravity = Gravity.END
+                visibility = if (open) View.INVISIBLE else View.VISIBLE
+            }
+        }
+        val arrow = ImageView(ctx).apply {
+            setImageResource(R.drawable.ic_expand)
+            setColorFilter(Ui.MUTED)
+            rotation = if (open) 180f else 0f
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        val header = Ui.row(ctx, 10).apply {
+            minimumHeight = dp(ctx, 36)
+            addView(Ui.text(ctx, title, 18f, bold = true).apply { maxLines = 1 })
+            if (help != null) addView(addHelp(Ui.text(ctx, "", 18f), title, help))
+            if (sum != null) addView(sum, LinearLayout.LayoutParams(0, -2, 1f))
+            else addView(View(ctx), LinearLayout.LayoutParams(0, 1, 1f))
+            addView(arrow, LinearLayout.LayoutParams(dp(ctx, 24), dp(ctx, 24)))
+            val tv = TypedValue()
+            ctx.theme.resolveAttribute(android.R.attr.selectableItemBackground, tv, true)
+            if (tv.resourceId != 0) setBackgroundResource(tv.resourceId)
+            contentDescription = "$title. Toca para ${if (open) "fechar" else "abrir"}."
+            setOnClickListener {
+                val nowOpen = content.visibility != View.VISIBLE
+                content.visibility = if (nowOpen) View.VISIBLE else View.GONE
+                sum?.visibility = if (nowOpen) View.INVISIBLE else View.VISIBLE
+                arrow.animate().rotation(if (nowOpen) 180f else 0f).setDuration(150).start()
+                contentDescription = "$title. Toca para ${if (nowOpen) "fechar" else "abrir"}."
+                onToggle(nowOpen)
+            }
+        }
+        return card(ctx, padV = 12) {
+            addView(header, lp())
+            addView(content, lp())
         }
     }
 
