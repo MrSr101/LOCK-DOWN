@@ -527,9 +527,9 @@ class MainActivity : AppCompatActivity() {
         // escolher qual ver
         addView(MaterialButtonToggleGroup(context).apply {
             isSingleSelection = true; isSelectionRequired = true
-            listOf("🔥 Treino", "☀️ Acordar à primeira").forEachIndexed { i, s ->
+            listOf("🔥 Treino", "☀️ Acordar").forEachIndexed { i, s ->
                 addView(MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                    id = 700 + i; text = s; isAllCaps = false
+                    id = 700 + i; text = s; isAllCaps = false; compact(this)
                 }, LinearLayout.LayoutParams(0, -2, 1f))
             }
             check(700 + streakView)
@@ -654,12 +654,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Pequenos separadores dentro de um separador (Despertar e Definições). */
+    /** Botão de um grupo (Fácil/Médio/Difícil…): pouca margem dos lados e uma linha só, para o texto caber. */
+    private fun compact(b: MaterialButton) {
+        b.setPadding(Ui.dp(this, 4), b.paddingTop, Ui.dp(this, 4), b.paddingBottom)
+        b.minWidth = 0; b.minimumWidth = 0
+        b.maxLines = 1
+        b.ellipsize = android.text.TextUtils.TruncateAt.END
+    }
+
     private fun subTabs(names: List<String>, selected: Int, onSelect: (Int) -> Unit) =
         com.google.android.material.tabs.TabLayout(this).apply {
             tabMode = if (names.size > 3) com.google.android.material.tabs.TabLayout.MODE_SCROLLABLE
             else com.google.android.material.tabs.TabLayout.MODE_FIXED
             setBackgroundColor(Ui.BG)
             for (t in names) addTab(newTab().setText(t))
+            // Menos margem em cada separador: "Despertadores" cabia partido em duas linhas.
+            for (i in 0 until tabCount) getTabAt(i)?.view?.setPadding(Ui.dp(context, 2), 0, Ui.dp(context, 2), 0)
             getTabAt(selected)?.select()
             addOnTabSelectedListener(object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
                 override fun onTabSelected(tab: com.google.android.material.tabs.TabLayout.Tab) {
@@ -773,7 +783,7 @@ class MainActivity : AppCompatActivity() {
                 isSelectionRequired = true
                 listOf("Fácil", "Médio", "Difícil").forEachIndexed { i, s ->
                     addView(MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                        id = 500 + i; text = s; isAllCaps = false
+                        id = 500 + i; text = s; isAllCaps = false; compact(this)
                     }, LinearLayout.LayoutParams(0, -2, 1f))
                 }
                 check(500 + prefs.difficulty)
@@ -1139,7 +1149,7 @@ class MainActivity : AppCompatActivity() {
             isSingleSelection = true; isSelectionRequired = true
             listOf("Coisa minha", "Tempo numa app").forEachIndexed { i, t ->
                 addView(MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
-                    id = 800 + i; text = t; isAllCaps = false
+                    id = 800 + i; text = t; isAllCaps = false; compact(this)
                 }, LinearLayout.LayoutParams(0, -2, 1f))
             }
             check(if (existing?.pkg != null) 801 else 800)
@@ -1623,17 +1633,20 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             addView(box)
-            addView(Ui.text(context, o.mission.name, 17f, if (done) Ui.MUTED else Ui.TEXT, bold = !done).apply {
-                if (done) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+            // Nome em cima e, por baixo, a hora e os passos (assim o nome tem a largura toda).
             val late = o.mission.due?.let { it < day } == true
             addView(Ui.column(context, 0).apply {
-                gravity = Gravity.END
-                addView(Ui.text(context, if (late) "Atrasada" else o.time, 14f, if (late) Ui.ACCENT else Ui.MUTED))
-                if (later > 0) addView(Ui.text(context, "+$later mais tarde", 12f, Ui.MUTED))
-                if (!done && steps.isNotEmpty()) addView(Ui.text(context,
-                    "${steps.indices.count { prefs.isStepDone(o.key, it, day) }}/${steps.size} passos", 12f, Ui.MUTED))
-            })
+                addView(Ui.text(context, o.mission.name, 17f, if (done) Ui.MUTED else Ui.TEXT, bold = !done).apply {
+                    if (done) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+                })
+                val sub = listOfNotNull(
+                    if (late) null else o.time,
+                    if (!done && steps.isNotEmpty()) "${steps.indices.count { prefs.isStepDone(o.key, it, day) }}/${steps.size} passos" else null,
+                    if (later > 0) "+$later mais tarde" else null,
+                ).joinToString(" · ")
+                if (late) addView(Ui.text(context, "Atrasada" + if (sub.isNotEmpty()) " · $sub" else "", 13f, Ui.ACCENT))
+                else if (sub.isNotEmpty()) addView(Ui.text(context, sub, 13f, Ui.MUTED))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
             // ▶ "Estou a fazer": tempo à escolha, círculo a encolher e lembretes em voz alta.
             if (!done) addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_timer)

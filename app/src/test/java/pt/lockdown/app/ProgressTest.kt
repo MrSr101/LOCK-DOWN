@@ -11,25 +11,41 @@ class ProgressTest {
         Stats(points, workouts, 0, bestWake, 0, 0, 0, 0, focusMin, 0, 0)
 
     @Test fun levels() {
+        // 3000 × nível^1,5 (arredondado a 500): 3000, 8500, 15500…
+        assertEquals(3000, Levels.need(1))
+        assertEquals(8500, Levels.need(2))
+        assertEquals(15500, Levels.need(3))
         assertEquals(1, Levels.of(0).level)
-        assertEquals(1, Levels.of(499).level)
-        assertEquals(2, Levels.of(500).level)          // 500 para o nível 2
-        assertEquals(3, Levels.of(500 + 750).level)    // +750 para o nível 3
-        val i = Levels.of(600)
+        assertEquals(1, Levels.of(2999).level)
+        assertEquals(1, Levels.of(2000).level)          // o presente de 2000 já não sobe de nível
+        assertEquals(2, Levels.of(3000).level)
+        assertEquals(3, Levels.of(3000 + 8500).level)
+        val i = Levels.of(3100)
         assertEquals(100, i.into)
-        assertEquals(650, i.left)
+        assertEquals(8400, i.left)
         assertEquals("Desperto", i.name)
-        assertEquals("Mito", Levels.of(1_000_000).name) // não rebenta depois do último nome
+        assertTrue(Levels.of(330_000).level in 9..10)     // nível 10 ≈ 333 mil pontos
+        assertEquals("Imortal", Levels.of(100_000_000).name) // não rebenta depois do último nome
         assertEquals(1, Levels.of(-50).level)
     }
 
     @Test fun medals() {
         val s = stats(points = 1200, workouts = 1, bestWake = 7)
-        val won = Medals.newlyWon(s, emptySet()).map { it.id }.toSet()
-        assertTrue("treino1" in won && "acordar3" in won && "acordar7" in won && "pts1000" in won)
-        assertTrue("acordar30" !in won && "pts10000" !in won)
-        assertTrue(Medals.newlyWon(s, won).isEmpty())   // não ganha duas vezes
+        val up = Medals.upgrades(s, emptyMap()).associate { (m, t) -> m.id to t }
+        assertEquals(0, up["treinos"])     // Plástico
+        assertEquals(2, up["acordar"])     // 7 dias = Bronze
+        assertEquals(0, up["pontos"])
+        assertTrue("nivel" !in up && "fogo" !in up)
+        assertTrue(Medals.upgrades(s, up).isEmpty())   // não ganha duas vezes
+        assertEquals(1, Medals.upgrades(stats(points = 1200, workouts = 5), up).size) // 5 treinos: sobe para Madeira
+        assertEquals(12, Medals.TIERS.size)
+        assertEquals("Godlike", Medals.TIERS.last())
         assertEquals(Medals.ALL.size, Medals.ALL.map { it.id }.toSet().size)
+        for (m in Medals.ALL) {
+            assertEquals(m.id, 12, m.goals.size)
+            assertTrue(m.id, m.goals.zipWithNext().all { (a, b) -> b > a })
+        }
+        assertEquals(1 to 3, Medals.progress(Medals.ALL.first { it.id == "acordar" }, stats(bestWake = 1)))
     }
 
     @Test fun focusPoints() {
@@ -84,18 +100,34 @@ class ProgressTest {
         assertEquals(BlockRules.Verdict.ALLOWED, BlockRules.decide("com.whatsapp", blocked, 15, 0, 0L, clockOk = false))
     }
 
+    @Test fun holidayRules() {
+        val V = BlockRules.Verdict.values().associateBy { it.name }
+        // de dia: livre
+        assertEquals(V["ALLOWED"], BlockRules.holiday(V["NO_TIME"]!!, 0L, 0L, night = false, accepted = false))
+        assertEquals(V["ALLOWED"], BlockRules.holiday(V["SPENDING"]!!, 60_000L, 0L, night = false, accepted = false))
+        // à noite: aviso primeiro, depois gasta minutos; sem minutos não abre
+        assertEquals(V["HOLIDAY"], BlockRules.holiday(V["NIGHT"]!!, 60_000L, 0L, night = true, accepted = false))
+        assertEquals(V["SPENDING"], BlockRules.holiday(V["NIGHT"]!!, 60_000L, 0L, night = true, accepted = true))
+        assertEquals(V["NO_TIME"], BlockRules.holiday(V["NIGHT"]!!, 0L, 0L, night = true, accepted = true))
+        assertEquals(V["PASS"], BlockRules.holiday(V["NIGHT"]!!, 0L, 60_000L, night = true, accepted = true))
+        // o resto (foco, missão em atraso…) não muda
+        assertEquals(V["FOCUS"], BlockRules.holiday(V["FOCUS"]!!, 60_000L, 0L, night = true, accepted = true))
+    }
+
     @Test fun levelDiscount() {
         val today = LocalDate.of(2026, 12, 17)
         // pouco histórico: ritmo mínimo de 300/dia
         assertEquals(LevelDiscount.MIN_RATE, LevelDiscount.rate(emptyMap(), today))
         assertEquals(600, LevelDiscount.rate((1L..14L).associate { today.minusDays(it) to 600L }, today))
-        // nível 3 pede 750 pontos; a 300/dia espera-se 2,5 dias
+        // dias esperados para o nível 3 = pontos do nível 2 ÷ ritmo
         val day = 86_400_000L
-        assertEquals(10, LevelDiscount.of(3, 0L, (2.5 * day).toLong(), 300).percent)
-        assertEquals(25, LevelDiscount.of(3, 0L, day, 300).percent)
-        assertEquals(15, LevelDiscount.of(3, 0L, (1.8 * day).toLong(), 300).percent)
-        assertEquals(5, LevelDiscount.of(3, 0L, 3 * day, 300).percent)
-        assertEquals(2, LevelDiscount.of(3, 0L, 10 * day, 300).percent)
+        val e = LevelDiscount.expectedDays(3, 300)
+        assertEquals(8500 / 300.0, e, 0.01)
+        assertEquals(10, LevelDiscount.of(3, 0L, (0.9 * e * day).toLong(), 300).percent)
+        assertEquals(25, LevelDiscount.of(3, 0L, (0.4 * e * day).toLong(), 300).percent)
+        assertEquals(15, LevelDiscount.of(3, 0L, (0.7 * e * day).toLong(), 300).percent)
+        assertEquals(5, LevelDiscount.of(3, 0L, (1.2 * e * day).toLong(), 300).percent)
+        assertEquals(2, LevelDiscount.of(3, 0L, (3 * e * day).toLong(), 300).percent)
         assertEquals(270, LevelDiscount.price(300, 10))
         assertEquals(1, LevelDiscount.price(1, 10))
         assertEquals(300, LevelDiscount.price(300, 0))
