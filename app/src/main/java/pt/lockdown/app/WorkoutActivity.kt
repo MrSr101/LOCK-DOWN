@@ -46,7 +46,9 @@ class WorkoutActivity : Activity() {
         page.removeAllViews()
         page.addView(W.big(this, "Treino caseiro", size = 30f))
         page.addView(W.body(this, "Põe a Fitbit no pulso. Quando acabares, a app vai buscar as calorias que a pulseira " +
-            "mediu durante o treino: 1 kcal = 1 ponto, 10 pontos = 1 minuto.", muted = true))
+            "mediu durante o treino: 1 kcal = 1 ponto, 10 pontos = 1 minuto." +
+            (if (Fitbit.installed(this)) "\n\nAo tocar em Começar abre-se a Google Health (Fitbit): começa lá o exercício e volta aqui." else ""),
+            muted = true))
         page.addView(W.card(this) {
             for (s in steps) addView(Ui.row(context, 8).apply {
                 addView(Ui.text(context, s.name, 17f), LinearLayout.LayoutParams(0, -2, 1f))
@@ -60,6 +62,7 @@ class WorkoutActivity : Activity() {
         page.addView(W.button(this, "Começar", R.drawable.ic_fitness_center) {
             startedAt = System.currentTimeMillis()
             showSteps()
+            if (Fitbit.installed(this)) Fitbit.open(this)
         })
         page.addView(W.button(this, "Agora não", outlined = true) { finish() })
     }
@@ -87,6 +90,9 @@ class WorkoutActivity : Activity() {
                 }
             })
         }
+        if (Fitbit.installed(this)) page.addView(W.button(this, "Abrir a Fitbit", R.drawable.ic_fitness_center, outlined = true) {
+            Fitbit.open(this)
+        })
         if (current == null) {
             page.addView(W.button(this, "Terminei", R.drawable.ic_check) { finishWorkout() })
         } else {

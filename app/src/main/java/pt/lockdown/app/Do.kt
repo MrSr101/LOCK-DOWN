@@ -474,6 +474,7 @@ class TimerDisk(ctx: Context) : View(ctx) {
 object DoLock {
     val ALLOWED = Overdue.SAFE - "com.android.settings" + setOf(
         "com.spotify.music",
+        Fitbit.PACKAGE, // começar/ver o treino na Google Health (Fitbit)
         "com.whatsapp", "com.whatsapp.w4b",
         "com.samsung.android.messaging", "com.google.android.apps.messaging", "com.android.mms",
         "com.android.contacts", "com.android.server.telecom",
