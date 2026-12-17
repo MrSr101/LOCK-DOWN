@@ -31,7 +31,7 @@ jobs:
           python-version: "3.12"
 
       - name: Cifra para o teste dos outros dispositivos
-        run: pip install cryptography
+        run: pip install cryptography pillow
 
       - name: Ativar KVM
         run: |

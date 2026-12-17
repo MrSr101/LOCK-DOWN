@@ -10,6 +10,7 @@ import android.widget.TextView
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.units.Energy
@@ -56,7 +57,11 @@ class FitActivity : Activity() {
                 client.insertRecords(listOf(
                     ExerciseSessionRecord(startTime = start, startZoneOffset = zone, endTime = end, endZoneOffset = zone,
                         metadata = meta, exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, title = "Corrida (teste)"),
-                    ActiveCaloriesBurnedRecord(startTime = start, startZoneOffset = zone, endTime = end, endZoneOffset = zone,
+                    // A Google Health (Fitbit) só escreve as calorias totais; "ativas" fica para outras apps.
+                    if (intent.getBooleanExtra("total", true))
+                        TotalCaloriesBurnedRecord(startTime = start, startZoneOffset = zone, endTime = end, endZoneOffset = zone,
+                            energy = Energy.kilocalories(kcal), metadata = meta)
+                    else ActiveCaloriesBurnedRecord(startTime = start, startZoneOffset = zone, endTime = end, endZoneOffset = zone,
                         energy = Energy.kilocalories(kcal), metadata = meta),
                 ))
                 Log.i("FAKEFIT", "GRAVADO $start $end $kcal")

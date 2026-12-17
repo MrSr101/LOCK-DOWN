@@ -107,7 +107,8 @@ def expand_everything(where):
 
 
 def start(tab=None, section=None, label=""):
-    args = ["am", "start", "-W", "-n", f"{PKG}/.MainActivity"]
+    # clear-top + single-top: a app já aberta recebe o separador pedido (sem isto o Android só a traz para a frente).
+    args = ["am", "start", "-W", "--activity-clear-top", "--activity-single-top", "-n", f"{PKG}/.MainActivity"]
     if tab is not None:
         args += ["--ei", "tab", str(tab)]
     if section is not None:
@@ -117,7 +118,24 @@ def start(tab=None, section=None, label=""):
     close_dialogs()
     sh("screencap", "-p", f"/sdcard/{label}.png")
     adb("pull", f"/sdcard/{label}.png", f"{OUT}/{label}.png")
+    emit(label)
     check(label)
+
+
+def emit(label):
+    """Imprime o ecrã em JPEG pequeno (base64) no registo, para ver o aspeto sem descarregar artefactos."""
+    if label.endswith("-volta"):
+        return
+    try:
+        from PIL import Image
+        import io
+        im = Image.open(f"{OUT}/{label}.png").convert("RGB")
+        im = im.resize((360, int(im.height * 360 / im.width)))
+        buf = io.BytesIO()
+        im.save(buf, "JPEG", quality=55)
+        print(f"IMG {label} {base64.b64encode(buf.getvalue()).decode()}", flush=True)
+    except Exception as ex:
+        print(f"IMG {label} erro {ex}", flush=True)
 
 
 def tap_text(text, where, back=True):
@@ -371,7 +389,8 @@ def health():
     while device_ms() < since + 70_000:
         time.sleep(5)
     b0 = bank()
-    sh("am", "start", "-n", "com.duolingo/.FitActivity", "--el", "desde", str(since), "--ei", "kcal", "250")
+    # Como a Google Health (Fitbit): treino + calorias totais (300 kcal em ~1 min → 300 - 1,2 de repouso).
+    sh("am", "start", "-n", "com.duolingo/.FitActivity", "--el", "desde", str(since), "--ei", "kcal", "300")
     time.sleep(10)
     print(adb("logcat", "-d", "-s", "FAKEFIT"), flush=True)
     sh("input", "keyevent", "3")
@@ -380,7 +399,7 @@ def health():
     time.sleep(10)
     b1 = bank()
     p = read_prefs()
-    result("Relógio: treino de 250 kcal = +250 pontos", b1 - b0 >= 250,
+    result("Relógio: treino com 300 kcal totais = +298 pontos", b1 - b0 >= 290,
            f"saldo {b0} → {b1} · última leitura {p.get('lastHealthSync')} · erro {p.get('healthError')}")
 
 
@@ -469,6 +488,25 @@ def relay():
     result("Outros dispositivos: viagem de mota de 30 min = +150", b1 - b0 >= 150, f"saldo {b0} → {b1} · resposta: {replies}")
 
 
+def timer():
+    sh("am", "start", "-n", f"{PKG}/.DoActivity")
+    time.sleep(3)
+    e = edit_texts()
+    if e:
+        type_into(e[0], "Teste do temporizador")
+    tap_node(by_text("Começar", scroll=3), 3)
+    screenshot("p-temporizador")
+    emit("p-temporizador")
+    sh("input", "keyevent", "3")
+    time.sleep(5)
+    top = sh("dumpsys", "activity", "activities")
+    resumed = [l.strip() for l in top.splitlines() if "ResumedActivity" in l][:2]
+    result("Temporizador: não deixa sair (volta ao temporizador)", any("DoActivity" in l for l in resumed), " | ".join(resumed)[:200])
+    tap_node(by_text("Parar", scroll=3), 2)
+    tap_node(find(lambda n: n.get("text", "") == "Parar" and n.get("resource-id", "") == "android:id/button1"), 2)
+    time.sleep(2)
+
+
 def diagnostics():
     start(4, 8, "p-diagnostico")
     rows = []
@@ -482,7 +520,7 @@ def points_tests():
     # O ecrã inteiro das missões tapava o Duolingo falso: desligado só no teste.
     edit_prefs("bloqueio", {"coverDelay": ("int", -1)})
     for name, f in [("presente", gift), ("agua", water), ("loja", shop), ("ginasio", gym), ("leitura", reading),
-                    ("dispositivos", relay), ("duolingo", duolingo), ("relogio", health), ("diagnostico", diagnostics)]:
+                    ("dispositivos", relay), ("temporizador", timer), ("duolingo", duolingo), ("relogio", health), ("diagnostico", diagnostics)]:
         print(f"== pontos: {name}", flush=True)
         try:
             f()
@@ -525,7 +563,7 @@ def main():
         (2, [None], "bloquear"),
         (3, [0, 1, 2], "treino"),
         (5, [None], "missoes"),
-        (4, list(range(0, 8)), "definicoes"),
+        (4, list(range(0, 10)), "definicoes"),
     ]
     for tab, sections, name in plan:
         for s in sections:
