@@ -220,6 +220,9 @@ object Lang {
         return if (ok) out.toString() else null
     }
 
+    /** "3 h 40 min", "25 min", "300 kcal": unidades ficam como estão (a tradução punha "3 H 40 min"). */
+    private val UNITS = Regex("""^(h|min|s|kcal|km)( \d+ (h|min|s))*$""")
+
     /** Traduz o meio da linha; emojis, números e símbolos nas pontas ficam como estão. */
     private fun line(l: String): String? {
         var a = 0
@@ -229,7 +232,7 @@ object Lang {
         while (b > a && !l[b - 1].isLetter()) b--
         while (b < l.length && l[b] in ".?!") b++
         val core = l.substring(a, b)
-        if (core.length < 2) return l
+        if (core.length < 2 || UNITS.matches(core)) return l
         val hit = GLOSS[code]?.get(core) ?: cache[core] ?: run { request(core, true); return null }
         return if (a == 0 && b == l.length) hit else l.substring(0, a) + hit + l.substring(b)
     }
