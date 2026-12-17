@@ -293,6 +293,18 @@ class Prefs(ctx: Context) {
         put("totalPoints", totalPoints + points)
         addDay("pts", LocalDate.now(), points.toLong())
     }
+    /** Presente (uma vez só): pontos para gastar, sem contar para o nível nem para os gráficos. */
+    var giftTaken: Boolean
+        get() = p.getBoolean("giftTaken", false)
+        set(v) = put("giftTaken", v)
+
+    fun takeGift(points: Int): Boolean = synchronized(BANK) {
+        if (giftTaken) return false
+        giftTaken = true
+        bankMs += points * 6_000L
+        true
+    }
+
     val pointsToday: Int
         get() = if (str("pointsDay") == today()) int("pointsToday", 0) else 0
     val totalPoints: Int

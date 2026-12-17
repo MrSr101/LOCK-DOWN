@@ -154,7 +154,8 @@ class MainActivity : AppCompatActivity() {
         prefs.seedDefaultSteps()
         render()
         refreshHealthState()
-        celebrateMedals()
+        val crash = Crash.takeNew(this)
+        if (crash != null) showCrash(crash) else celebrateMedals()
         scope.launch { if (Updater.check(this@MainActivity, force = false) is Updater.Result.Installing) toast("A atualizar o LOCK Down…") }
     }
 
@@ -1015,6 +1016,16 @@ class MainActivity : AppCompatActivity() {
     // ---------- Progresso: nível, medalhas, como acordas ----------
 
     /** Medalha nova desde a última vez: mostra-a grande, a crescer e a rodar um pouco. */
+    /** A app fechou com um erro: mostra-o para o David copiar e mandar. */
+    private fun showCrash(text: String) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("A app fechou com um erro")
+            .setMessage("Desculpa! Copia o erro e manda-mo na conversa, para eu corrigir.\n\n" + text.lines().take(8).joinToString("\n"))
+            .setPositiveButton("Copiar o erro") { _, _ -> Crash.copy(this, text); toast("Erro copiado. Cola-o na conversa.") }
+            .setNegativeButton("Fechar", null)
+            .show()
+    }
+
     private fun celebrateMedals() {
         val have = prefs.medals.keys
         val seen = prefs.medalsSeen
@@ -2090,6 +2101,19 @@ class MainActivity : AppCompatActivity() {
     private fun settingsTab(): View {
         val page = W.page(this)
         if (settingsSection < 0) {
+            // Presente de boas-vindas (pedido do David): resgata-se uma vez e desaparece.
+            if (!prefs.giftTaken) page.addView(W.card(this, highlight = true) {
+                addView(Ui.row(context, 12).apply {
+                    addView(Ui.column(context, 2).apply {
+                        addView(Ui.text(context, "Presente", 18f, bold = true))
+                        addView(Ui.text(context, "$GIFT_POINTS pontos = ${GIFT_POINTS / 10} min, uma vez só", 14f, Ui.MUTED))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    addView(W.button(context, "Resgatar") {
+                        if (prefs.takeGift(GIFT_POINTS)) toast("+$GIFT_POINTS pontos. Bom proveito!")
+                        render()
+                    }, LinearLayout.LayoutParams(-2, -2))
+                })
+            })
             page.addView(W.card(this) {
                 categories().forEachIndexed { i, c ->
                     addView(Ui.row(context, 14).apply {
@@ -2216,6 +2240,13 @@ class MainActivity : AppCompatActivity() {
 
             }
             else -> {
+                Crash.last(this)?.let { err ->
+                    page.addView(W.card(this) {
+                        addView(W.title(context, "Último erro"))
+                        addView(W.body(context, err.lines().take(2).joinToString("\n"), muted = true))
+                        addView(W.button(context, "Copiar o erro", outlined = true) { Crash.copy(context, err); toast("Erro copiado.") })
+                    })
+                }
                 page.addView(W.card(this) {
                     val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
                     addView(W.body(context, "LOCK Down $v (${Updater.currentVersion(context)})"))
@@ -2334,6 +2365,7 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_SECTION = "section"
         /** Definições › Ligações (a 6.ª categoria). */
         const val SETTINGS_LINKS = 5
+        private const val GIFT_POINTS = 2000
         const val SETTINGS_CLEAN = 6
         const val SETTINGS_AI = 7
         private const val REQ_CAMERA = 14

@@ -82,6 +82,7 @@
     </queries>
 
     <application
+        android:name=".LockApp"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="LOCK Down"

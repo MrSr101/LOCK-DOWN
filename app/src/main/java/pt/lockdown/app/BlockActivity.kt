@@ -42,7 +42,8 @@ class BlockActivity : Activity() {
         window.setBackgroundDrawable(ColorDrawable(pal.bg))
         window.setDecorFitsSystemWindows(false)
         val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-        window.insetsController?.setSystemBarsAppearance(if (pal.dark) 0 else light, light)
+        // decorView primeiro: sem ela, o Android 14+ fecha a app (insetsController sem janela).
+        window.decorView.windowInsetsController?.setSystemBarsAppearance(if (pal.dark) 0 else light, light)
         if (Build.VERSION.SDK_INT >= 33) {
             backCallback = OnBackInvokedCallback { leave() }.also {
                 onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, it)
