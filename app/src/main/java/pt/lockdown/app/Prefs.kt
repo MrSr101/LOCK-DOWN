@@ -50,7 +50,6 @@ data class Mission(
         if (it.days.isEmpty()) once == d.toString() else d.dayOfWeek.value in it.days
     }.map { it.minute }.distinct().sorted()
 
-    fun dueOn(d: LocalDate) = timesOn(d).isNotEmpty()
     val isOnce get() = times.all { it.days.isEmpty() }
 
     fun encode() = listOf(id, name.replace("|", " ").replace(";", " ").replace("/", " "),

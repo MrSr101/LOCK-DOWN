@@ -139,8 +139,12 @@ class BlockService : Service() {
             val now = System.currentTimeMillis()
             if (now - lastWatchdog > 30_000) {
                 lastWatchdog = now
-                try { Scheduler.scheduleWatchdog(this@BlockService) } catch (_: Exception) {}
-                try { if (duolingoDoneCached(now)) Prefs(this@BlockService).markDuolingo() } catch (_: Exception) {}
+                // Com o ecrã desligado não há nada para bloquear: o vigia acorda o telemóvel muito menos vezes.
+                try { Scheduler.scheduleWatchdog(this@BlockService, if (on) 90_000L else 10 * 60_000L) } catch (_: Exception) {}
+                try {
+                    val p = Prefs(this@BlockService)
+                    if (p.duolingoOn && duolingoDoneCached(now)) p.markDuolingo()
+                } catch (_: Exception) {}
                 try { flushUsed() } catch (_: Exception) {}
                 try { Reminders.tick(this@BlockService) } catch (_: Exception) {}
                 try { Gamify.checkMedals(this@BlockService) } catch (_: Exception) {}
@@ -152,7 +156,7 @@ class BlockService : Service() {
                 syncHealth()
                 scope.launch { try { Updater.check(this@BlockService, force = false) } catch (_: Exception) {} }
             }
-            handler.postDelayed(this, if (on) 600L else 3000L)
+            handler.postDelayed(this, if (on) 600L else 5000L)
         }
     }
 
@@ -343,10 +347,21 @@ class BlockService : Service() {
 
     private var duoCheckedAt = 0L
     private var duoDone = false
+    /** Dia e minutos já cumpridos: depois de feito, não volta a ler o histórico do dia todo. */
+    private var duoDoneDay: java.time.LocalDate? = null
+    private var duoDoneFor = 0
 
-    /** Ver o tempo de Duolingo custa um pouco: no máximo uma vez a cada 20 s. */
+    /** Ver o tempo de Duolingo custa um pouco: no máximo uma vez a cada 20 s, e nada depois de feito. */
     private fun duolingoDoneCached(now: Long): Boolean {
-        if (now - duoCheckedAt > 20_000L) { duoCheckedAt = now; duoDone = Duolingo.done(this) }
+        val p = Prefs(this)
+        if (!p.duolingoOn) return true.also { duoDone = true }
+        val today = java.time.LocalDate.now()
+        if (duoDoneDay == today && duoDoneFor >= p.duolingoMinutes) return true.also { duoDone = true }
+        if (now - duoCheckedAt > 20_000L) {
+            duoCheckedAt = now
+            duoDone = Duolingo.minutesToday(this) >= p.duolingoMinutes
+            if (duoDone) { duoDoneDay = today; duoDoneFor = p.duolingoMinutes }
+        }
         return duoDone
     }
 

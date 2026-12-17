@@ -26,9 +26,6 @@ object Reminders {
     private const val ID_BED = 60
     private const val ID_MORNING = 61
     private const val ID_SUMMARY = 62
-    private const val ID_MISSION_BASE = 300
-
-    fun missionNotifId(id: Int) = ID_MISSION_BASE + id
 
     private fun nm(ctx: Context) = ctx.getSystemService(NotificationManager::class.java)
 

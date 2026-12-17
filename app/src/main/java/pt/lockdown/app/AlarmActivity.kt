@@ -37,10 +37,9 @@ class AlarmActivity : Activity() {
     private lateinit var clock: TextView
     private lateinit var body: FrameLayout
     private var current: Challenge? = null
+    /** Teste dos agachamentos: não há alarme a tocar e podes sair quando quiseres. */
     private var squatTest = false
-    private var workout = false
-    /** Teste ou treino: não há alarme a tocar e podes sair quando quiseres. */
-    private val practice get() = squatTest || workout
+    private val practice get() = squatTest
     private val backBlocker = OnBackInvokedCallback { /* sem saída */ }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -50,9 +49,8 @@ class AlarmActivity : Activity() {
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         squatTest = intent.getBooleanExtra(EXTRA_SQUAT_TEST, false)
-        workout = intent.getBooleanExtra(EXTRA_WORKOUT, false)
         if (AlarmService.currentMode != null && AlarmService.currentMode != AlarmService.MODE_TEST) {
-            squatTest = false; workout = false // se o alarme está a tocar, o alarme manda
+            squatTest = false // se o alarme está a tocar, o alarme manda
         }
         if (Build.VERSION.SDK_INT >= 33 && !practice) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_OVERLAY, backBlocker)
@@ -67,7 +65,7 @@ class AlarmActivity : Activity() {
         root.addView(clock, LinearLayout.LayoutParams(-1, -2))
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
         root.addView(body, LinearLayout.LayoutParams(-1, -2))
-        if (!intent.getBooleanExtra(EXTRA_SQUAT_TEST, false) && !intent.getBooleanExtra(EXTRA_WORKOUT, false)) {
+        if (!intent.getBooleanExtra(EXTRA_SQUAT_TEST, false)) {
             root.addView(Ui.text(this, "Emergência", 14f, Ui.MUTED).apply {
                 gravity = Gravity.CENTER
                 setPadding(0, Ui.dp(context, 24), 0, Ui.dp(context, 8))
@@ -236,7 +234,7 @@ class AlarmActivity : Activity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         // Um alarme a sério chegou enquanto testavas os agachamentos.
-        if (practice && !intent.getBooleanExtra(EXTRA_SQUAT_TEST, false) && !intent.getBooleanExtra(EXTRA_WORKOUT, false)) {
+        if (practice && !intent.getBooleanExtra(EXTRA_SQUAT_TEST, false)) {
             setIntent(intent)
             AlarmState.queue = emptyList()
             recreate()
@@ -281,7 +279,6 @@ class AlarmActivity : Activity() {
 
     companion object {
         const val EXTRA_SQUAT_TEST = "squatTest"
-        const val EXTRA_WORKOUT = "workout"
         const val PHOTO = "foto"
     }
 }

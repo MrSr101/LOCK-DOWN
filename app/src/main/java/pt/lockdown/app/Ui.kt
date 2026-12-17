@@ -65,10 +65,6 @@ object Ui {
         setPadding(pad, pad, pad, pad)
     }
 
-    fun weight(v: View, w: Float = 1f): View {
-        v.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, w)
-        return v
-    }
 
     /** O Android 15+ desenha por baixo das barras do sistema: afasta o conteúdo delas e do teclado. */
     fun applyInsets(v: View, extraPx: Int = 0) {
