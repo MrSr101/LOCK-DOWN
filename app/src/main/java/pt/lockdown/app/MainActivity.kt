@@ -2317,6 +2317,18 @@ class MainActivity : AppCompatActivity() {
             if (devs.isEmpty()) addView(W.body(context, "Ainda nenhum mandou nada. Lê o código no outro dispositivo.", muted = true))
             for ((name, last) in devs) addView(W.statusDot(context, !LinkHub.remoteOff(context, RelayHub.PKG_PREFIX + name),
                 "$name · " + java.time.Instant.ofEpochMilli(last).atZone(java.time.ZoneId.systemDefault()).format(fmt)))
+            // Diagnóstico do relé (pedido do David, 17 dez): o que veio do ntfy.sh na última vez.
+            val diag = W.body(context, RelayHub.lastCheck(context)?.text() ?: "Ainda não verifiquei.", muted = true)
+            addView(diag)
+            addView(W.button(context, "Verificar agora", R.drawable.ic_check, outlined = true) {
+                diag.text = "A verificar…"
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) { RelayHub.check(this@MainActivity) }
+                    if (r == null) { diag.text = "Já estou a verificar. Tenta daqui a uns segundos."; return@launch }
+                    if (r.points > 0) toast("+${r.points} pontos de outros dispositivos")
+                    render()
+                }
+            })
             addView(W.button(context, "Mostrar o código", R.drawable.ic_link, outlined = true) { showPairing(pair) })
             addView(W.button(context, "Desligar todos", R.drawable.ic_delete, outlined = true) {
                 TDialog(this@MainActivity)

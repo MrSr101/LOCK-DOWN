@@ -61,37 +61,95 @@ object RelayHub {
 
     @Volatile private var busy = false
 
+    /** Resultado de uma verificação do canal (para Definições › Outros dispositivos). */
+    data class Check(val at: Long, val http: Int, val messages: Int, val opened: Int, val error: String?,
+                     val points: Int = 0, val fromStart: Boolean = false) {
+        fun text(): String {
+            val hm = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+            val net = if (http > 0) "HTTP $http" else "sem ligação"
+            val msg = if (messages == 1) "1 mensagem" else "$messages mensagens"
+            val ok = if (opened == 1) "1 decifrada" else "$opened decifradas"
+            return "Última verificação: $hm · $net · $msg · $ok" +
+                (if (fromStart) " (desde o início)" else "") + (error?.let { "\nErro: $it" } ?: "")
+        }
+    }
+
+    fun lastCheck(ctx: Context): Check? {
+        val p = sp(ctx)
+        val at = p.getLong("diagEm", 0L).takeIf { it > 0 } ?: return null
+        return Check(at, p.getInt("diagHttp", 0), p.getInt("diagLinhas", 0), p.getInt("diagOk", 0),
+            p.getString("diagErro", null), fromStart = p.getBoolean("diagTudo", false))
+    }
+
     /** Lê as mensagens novas do canal e trata-as. Chamar fora da linha principal. Devolve os pontos dados. */
-    fun poll(ctx: Context): Int {
-        val pair = pairing(ctx) ?: return 0
-        if (busy) return 0
+    fun poll(ctx: Context): Int = check(ctx)?.points ?: 0
+
+    /**
+     * Verifica o canal agora e guarda o resultado. Se nada decifrar, tenta outra vez com since=all (recupera
+     * um "ultimo" estragado). Mensagens já tratadas (ids em "vistos") não contam duas vezes.
+     * Null se não houver ligação ou já estiver a verificar. Chamar fora da linha principal.
+     */
+    fun check(ctx: Context): Check? {
+        val pair = pairing(ctx) ?: return null
+        if (busy) return null
         busy = true
-        var pts = 0
         try {
             val p = sp(ctx)
             val since = p.getString("ultimo", null) ?: (pairedAt(ctx) / 1000L).toString()
+            var r = fetch(ctx, pair, since)
+            if (r.opened == 0) {
+                val all = fetch(ctx, pair, "all")
+                r = all.copy(points = r.points + all.points, fromStart = true,
+                    error = all.error ?: r.error, messages = maxOf(all.messages, r.messages))
+            }
+            p.edit().putLong("diagEm", r.at).putInt("diagHttp", r.http).putInt("diagLinhas", r.messages)
+                .putInt("diagOk", r.opened).putString("diagErro", r.error).putBoolean("diagTudo", r.fromStart).apply()
+            return r
+        } finally { busy = false }
+    }
+
+    private fun fetch(ctx: Context, pair: Relay.Pairing, since: String): Check {
+        val p = sp(ctx)
+        var http = 0; var messages = 0; var opened = 0; var pts = 0
+        return try {
             val url = "${Relay.HOST}/${pair.channel}/json?poll=1&since=${URLEncoder.encode(since, "UTF-8")}"
             val c = URL(url).openConnection() as HttpURLConnection
             val lines = try {
                 c.connectTimeout = 15_000; c.readTimeout = 30_000
-                if (c.responseCode != 200) return 0
+                http = c.responseCode
+                if (http != 200) {
+                    val body = runCatching { c.errorStream?.bufferedReader()?.readText() }.getOrNull().orEmpty()
+                    return Check(System.currentTimeMillis(), http, 0, 0, body.trim().take(120).ifEmpty { null })
+                }
                 c.inputStream.bufferedReader().readLines()
             } finally { c.disconnect() }
             p.edit().putLong("verificado", System.currentTimeMillis()).apply()
+            val seenIds = (p.getString("vistos", "") ?: "").split('\n').filter { it.isNotEmpty() }.toMutableList()
             for (line in lines) {
                 val m = runCatching { JSONObject(line) }.getOrNull() ?: continue
+                if (m.optString("event") != "message") continue
+                messages++
                 val id = m.optString("id")
-                if (m.optString("event") == "message") pts += handle(ctx, pair, m.optString("message"))
+                val text = Relay.open(pair.key, m.optString("message"))
+                if (text != null) {
+                    opened++
+                    if (id.isEmpty() || id !in seenIds) {
+                        pts += handle(ctx, pair, text)
+                        if (id.isNotEmpty()) seenIds += id
+                    }
+                }
                 if (id.isNotEmpty()) p.edit().putString("ultimo", id).apply()
             }
-        } catch (_: Exception) {
-        } finally { busy = false }
-        return pts
+            p.edit().putString("vistos", seenIds.takeLast(100).joinToString("\n")).apply()
+            Check(System.currentTimeMillis(), http, messages, opened, null, pts)
+        } catch (e: Exception) {
+            Check(System.currentTimeMillis(), http, messages, opened, "${e.javaClass.simpleName}: ${e.message ?: ""}".take(120), pts)
+        }
     }
 
-    /** Uma mensagem do canal: viagem ou ping. O que não decifrar com a chave é ignorado. */
-    private fun handle(ctx: Context, pair: Relay.Pairing, sealed: String): Int {
-        val text = Relay.open(pair.key, sealed) ?: return 0
+    /** Uma mensagem já decifrada: viagem ou ping. O que não for do formato v1 é ignorado. */
+    private fun handle(ctx: Context, pair: Relay.Pairing, text: String): Int {
         val o = runCatching { JSONObject(text) }.getOrNull() ?: return 0
         if (o.optInt("v") != 1) return 0
         val device = clean(o.optString("disp"))
