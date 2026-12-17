@@ -152,10 +152,11 @@ class MainActivity : AppCompatActivity() {
         Scheduler.scheduleAlarm(this)
         Gym.register(this)
         prefs.seedDefaultSteps()
+        Gamify.checkLevel(this)
         render()
         refreshHealthState()
         val crash = Crash.takeNew(this)
-        if (crash != null) showCrash(crash) else celebrateMedals()
+        if (crash != null) showCrash(crash) else if (!celebrateLevel()) celebrateMedals()
         scope.launch { if (Updater.check(this@MainActivity, force = false) is Updater.Result.Installing) toast("A atualizar o LOCK Down…") }
     }
 
@@ -167,6 +168,8 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun render() {
+        // Subiste de nível com o que acabaste de fazer? Festa logo a seguir.
+        if (Gamify.checkLevel(this)) container.post { celebrateLevel() }
         val scrollY = (container.getChildAt(0) as? ScrollView)?.scrollY ?: 0
         container.removeAllViews()
         val (title, content) = when (tab) {
@@ -259,11 +262,7 @@ class MainActivity : AppCompatActivity() {
                 "apps bloqueadas abrirem, mesmo que tenhas minutos. Conta o tempo com o Duolingo aberto.\n\n" +
                 "Mudas os minutos em Definições › Treino. Subir conta logo; baixar ou desligar só no dia seguinte."))
             addView(W.statusDot(context, ok, if (ok) "Feito hoje ($mins min)" else "$mins de $need min hoje"))
-            addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
-                max = need; progress = mins.coerceAtMost(need); trackCornerRadius = Ui.dp(context, 4)
-                trackThickness = Ui.dp(context, 8)
-                layoutParams = LinearLayout.LayoutParams(-1, -2)
-            })
+            addView(bar("duo", mins, need, colors = intArrayOf(0xFF3E8E1F.toInt(), 0xFF8EE04A.toInt())))
             if (!ok) {
                 if (Duolingo.isInstalled(context)) addView(W.button(context, "Abrir Duolingo") { Duolingo.open(context) })
                 else addView(W.body(context, "O Duolingo não está instalado."))
@@ -311,8 +310,11 @@ class MainActivity : AppCompatActivity() {
     }
 
     /** Definições › Treino: relógio (Health Connect), ginásio guardado e apps ligadas. */
-    private fun autoCard(): View = W.card(this) {
-            addView(W.title(context, "Ganhar automaticamente", HELP_AUTO))
+    /** Definições › Treino: relógio (Health Connect) e apps ligadas, e o sítio do ginásio, cada um numa secção. */
+    private fun autoSections(page: LinearLayout) {
+        val apps = LinkHub.apps(this).filter { !it.waiting }
+        page.addView(section("def:relogio", "Relógio e apps",
+            if (healthConnected) "Ligado" else "Desligado", HELP_AUTO) {
             if (!HealthSync.available(context)) {
                 addView(W.body(context, "O Health Connect não está disponível neste telemóvel."))
             } else if (healthConnected) {
@@ -322,24 +324,25 @@ class MainActivity : AppCompatActivity() {
                 addView(W.statusDot(context, false, "Samsung Health / Fitbit"))
                 addView(W.button(context, "Ligar") { requestHealth() })
             }
-            addView(View(context), LinearLayout.LayoutParams(-1, Ui.dp(context, 4)))
-            val gymText = when {
-                !prefs.hasGym -> "Ginásio"
-                prefs.gymEnter > 0 -> "Ginásio guardado · estás lá agora"
-                else -> "Ginásio guardado"
+            for (a in apps) {
+                val types = a.types.mapNotNull { Links.type(it) }
+                addView(W.statusDot(context, a.on, "${a.name}: " + types.joinToString(" · ") {
+                    "${it.perHour} pontos/hora"
+                }.ifEmpty { "ligada" }).apply {
+                    setOnClickListener { openSettings(SETTINGS_LINKS) }
+                })
             }
-            addView(W.statusDot(context, prefs.hasGym && Gym.hasBackground(context), gymText))
+        })
+        page.addView(section("def:ginasio", "Sítio do ginásio", when {
+            !prefs.hasGym -> "Por guardar"
+            !Gym.hasBackground(this) -> "Falta \"sempre\""
+            else -> "Guardado"
+        }) {
+            addView(W.statusDot(context, prefs.hasGym && Gym.hasBackground(context),
+                if (prefs.hasGym) "Ginásio guardado" else "Ainda sem ginásio"))
             if (prefs.hasGym && !Gym.hasBackground(context)) {
                 addView(W.button(context, "Permitir localização \"sempre\"") {
                     requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
-                })
-            }
-            for (a in LinkHub.apps(context).filter { !it.waiting }) {
-                val types = a.types.mapNotNull { Links.type(it) }
-                addView(W.statusDot(context, a.on, "${a.name}: " + types.joinToString(" · ") {
-                    "${it.emoji} ${it.perHour} pontos/hora"
-                }.ifEmpty { "ligada" }).apply {
-                    setOnClickListener { openSettings(SETTINGS_LINKS) }
                 })
             }
             addView(W.button(context, if (prefs.hasGym) "Mudar o ginásio para aqui" else "Guardar o ginásio (estou lá agora)",
@@ -357,7 +360,8 @@ class MainActivity : AppCompatActivity() {
                     .setNegativeButton("Cancelar", null)
                     .show()
             })
-        }
+        })
+    }
 
     // ---------- Ginásio ----------
 
@@ -419,6 +423,84 @@ class MainActivity : AppCompatActivity() {
         } else stop()
     }
 
+    /** Barra de progresso animada (enche desde o valor da última vez). */
+    private fun bar(key: String, value: Int, max: Int, height: Int = 10, colors: IntArray? = null, segments: Int = 0): View =
+        ProgressBarView(this, key).apply {
+            fraction = if (max <= 0) 0f else value.toFloat() / max
+            colors?.let { this.colors = it }
+            this.segments = if (segments in 2..12) segments else 0
+            layoutParams = LinearLayout.LayoutParams(-1, Ui.dp(this@MainActivity, height))
+        }
+
+    // ---------- Nível ----------
+
+    private fun levelCard(): View = W.card(this, highlight = true) {
+        val lv = Levels.of(prefs.totalPoints)
+        val next = Levels.of(prefs.totalPoints + lv.left)
+        addView(Ui.row(context, 14).apply {
+            addView(LevelBadge(context, lv.level), LinearLayout.LayoutParams(Ui.dp(context, 84), Ui.dp(context, 92)))
+            addView(Ui.column(context, 4).apply {
+                addView(W.label(context, "Nível ${lv.level}", HELP_LEVEL))
+                addView(Ui.text(context, lv.name, 30f, LevelLook.main(lv.level), bold = true))
+                addView(Ui.text(context, "${lv.into} de ${lv.needed} pontos", 14f, Ui.MUTED))
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        addView(bar("nivel${lv.level}", lv.into, lv.needed, height = 14, colors = LevelLook.colors(lv.level)))
+        addView(Ui.row(context, 8).apply {
+            addView(W.body(context, "Faltam ${lv.left} para", muted = true))
+            addView(LevelBadge(context, next.level), LinearLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 24)))
+            addView(Ui.text(context, next.name, 15f, LevelLook.main(next.level), bold = true))
+        })
+        val c = prefs.couponPct
+        if (c > 0) addView(Ui.text(context, "Desconto na loja: $c% na próxima troca", 15f, Ui.OK, bold = true))
+    }
+
+    private var levelDialogOpen = false
+
+
+    /** Festa de subir de nível: o emblema novo aparece a rodar e diz o desconto que ganhaste. */
+    private fun celebrateLevel(): Boolean {
+        if (levelDialogOpen) return true
+        val target = prefs.levelReached
+        if (prefs.levelCelebrated >= target || target <= 0) return false
+        val level = target
+        prefs.levelCelebrated = target
+        val name = Levels.NAMES[minOf(level - 1, Levels.NAMES.size - 1)]
+        val info = prefs.levelReward(level)?.split('|')
+        val pct = info?.getOrNull(0)?.toIntOrNull()
+        val took = info?.getOrNull(1)?.toDoubleOrNull()
+        val expected = info?.getOrNull(2)?.toDoubleOrNull()
+        val badge = LevelBadge(this, level)
+        val col = Ui.column(this, 10).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(Ui.dp(context, 20), Ui.dp(context, 28), Ui.dp(context, 20), 0)
+            addView(badge, LinearLayout.LayoutParams(Ui.dp(context, 170), Ui.dp(context, 180)))
+            addView(Ui.text(context, "Nível $level", 16f, Ui.MUTED).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+            addView(Ui.text(context, name, 32f, LevelLook.main(level), bold = true).apply { gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(-1, -2))
+            if (pct != null) {
+                addView(Ui.text(context, "-$pct% na loja", 26f, Ui.OK, bold = true).apply {
+                    gravity = Gravity.CENTER; alpha = 0f; translationY = Ui.dp(context, 16).toFloat()
+                    animate().alpha(1f).translationY(0f).setStartDelay(800).setDuration(500).start()
+                }, LinearLayout.LayoutParams(-1, -2))
+                if (took != null && expected != null) addView(Ui.text(context,
+                    "Demoraste ${LevelDiscount.daysText(took)} (o esperado era ${LevelDiscount.daysText(expected)}). " +
+                        "O desconto fica para a próxima troca.", 14f, Ui.MUTED).apply { gravity = Gravity.CENTER },
+                    LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        badge.scaleX = 0.1f; badge.scaleY = 0.1f; badge.rotation = -180f; badge.alpha = 0f
+        badge.animate().scaleX(1f).scaleY(1f).rotation(0f).alpha(1f).setStartDelay(150).setDuration(900)
+            .setInterpolator(android.view.animation.OvershootInterpolator(1.6f)).start()
+        levelDialogOpen = true
+        MaterialAlertDialogBuilder(this)
+            .setView(col)
+            .setPositiveButton("Boa!", null)
+            .setOnDismissListener { levelDialogOpen = false; render(); celebrateLevel() || run { celebrateMedals(); true } }
+            .show()
+        return true
+    }
+
     // ---------- Sequências ----------
 
     private var streakView = 0 // 0 = treino, 1 = acordar
@@ -454,11 +536,7 @@ class MainActivity : AppCompatActivity() {
             addView(col, LinearLayout.LayoutParams(0, -2, 1f))
         })
         val next = Streaks.nextMilestone(cur)
-        addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
-            max = next; progress = cur; trackCornerRadius = Ui.dp(context, 4)
-            trackThickness = Ui.dp(context, 8)
-            layoutParams = LinearLayout.LayoutParams(-1, -2)
-        })
+        addView(bar("streak$training", cur, next, colors = intArrayOf(0xFFE0561B.toInt(), 0xFFFFB347.toInt())))
         addView(W.body(context, when {
             training && doneToday -> "Hoje já está ✅. Faltam ${next - cur} dias para a meta de $next 🏅"
             training && cur > 0 -> "Treina hoje para não perder os $cur dias! Meta: $next"
@@ -882,37 +960,35 @@ class MainActivity : AppCompatActivity() {
             addView(W.title(context, "🎟️ Tempo comprado"))
             for ((pkg, ms) in passes) addView(W.body(context, "${appName(pkg)}: ${Summary.duration(ms)}"))
         })
+        val coupon = prefs.couponPct
+        if (coupon > 0) page.addView(W.card(this, padV = 12) {
+            addView(Ui.text(context, "Desconto de nível: -$coupon% na próxima troca", 16f, Ui.OK, bold = true))
+        })
         page.addView(W.label(this, "Recompensas"))
         val list = prefs.rewards
         if (list.isEmpty()) page.addView(W.body(this, "Ainda não tens recompensas. Carrega em \"Nova recompensa\".", muted = true))
         for (r in list) page.addView(W.card(this) {
+            val price = Gamify.price(prefs, r)
             addView(Ui.row(context, 12).apply {
                 val texts = Ui.column(context, 2)
                 texts.addView(Ui.text(context, r.name, 18f, bold = true))
-                texts.addView(Ui.text(context, "${r.cost} pontos" +
-                    (if (r.pkg != null) " · ${r.minutes} min em ${appName(r.pkg)}" else ""), 14f, Ui.MUTED))
+                val extra = if (r.pkg != null) " · ${r.minutes} min em ${appName(r.pkg)}" else ""
+                texts.addView(Ui.text(context, if (price < r.cost) android.text.SpannableStringBuilder().apply {
+                    append("${r.cost}", android.text.style.StrikethroughSpan(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    append("  ")
+                    append("$price pontos", android.text.style.ForegroundColorSpan(Ui.OK), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    append(extra)
+                } else "${r.cost} pontos$extra", 14f, Ui.MUTED))
                 addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(MaterialButton(context).apply {
-                    text = "Trocar"; isAllCaps = false; isEnabled = balance >= r.cost
+                    text = "Trocar"; isAllCaps = false; isEnabled = balance >= price
                     setOnClickListener { buyReward(r) }
                 })
             })
+            // Quanto falta, numa barra pequena (enche quando ganhas pontos).
+            if (balance < price) addView(bar("loja:${r.id}", balance.toInt(), price, height = 6))
         }.apply { setOnClickListener { editReward(r) } })
-        val have = list.map { it.name.lowercase() }.toSet()
-        val ideas = Reward.IDEAS.filter { it.first.lowercase() !in have }
-        if (ideas.isNotEmpty()) page.addView(W.card(this) {
-            addView(W.title(context, "💡 Ideias", "Toca numa ideia para a pores na loja. Depois podes mudar o nome ou o " +
-                "preço tocando na recompensa."))
-            addView(ChipGroup(context).apply {
-                for ((name, cost) in ideas) addView(Chip(context).apply {
-                    text = "$name · $cost"
-                    setOnClickListener {
-                        prefs.saveReward(Reward(prefs.newRewardId(), name, cost))
-                        toast("Na loja: $name"); render()
-                    }
-                })
-            })
-        })
+        page.addView(ideasCard(list))
         val history = prefs.redeemed
         if (history.isNotEmpty()) {
             page.addView(W.label(this, "Últimas trocas"))
@@ -927,13 +1003,53 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Ideias para a loja: as da app ou, com a chave Gemini, ideias novas da IA (botão "Outras ideias"). */
+    private fun ideasCard(list: List<Reward>): View = W.card(this) {
+        val have = list.map { it.name.lowercase() }.toSet()
+        val ai = prefs.aiIdeas
+        val ideas = (ai.ifEmpty { Reward.IDEAS }).filter { it.first.lowercase() !in have }
+        addView(W.title(context, "Ideias", "Toca numa ideia para a pores na loja. Depois podes mudar o nome ou o " +
+            "preço tocando na recompensa." + if (Gemini.ready(context)) "\n\n\"Outras ideias\" pede ideias novas à IA " +
+            "(Gemini), a partir das recompensas que já tens." else ""))
+        if (ideas.isEmpty()) addView(W.body(context, "Já puseste todas na loja.", muted = true))
+        addView(ChipGroup(context).apply {
+            for ((name, cost) in ideas) addView(Chip(context).apply {
+                text = "$name · $cost"
+                setOnClickListener {
+                    prefs.saveReward(Reward(prefs.newRewardId(), name, cost))
+                    toast("Na loja: $name"); render()
+                }
+            })
+        })
+        if (Gemini.ready(context)) addView(W.button(context, "Outras ideias", outlined = true) { refreshIdeas() })
+    }
+
+    private var ideasBusy = false
+
+    private fun refreshIdeas() {
+        if (ideasBusy) return
+        ideasBusy = true
+        toast("A pensar em ideias…")
+        val have = prefs.rewards.map { "${it.name} (${it.cost})" }
+        val bought = prefs.redeemed.take(10).map { it.substringAfter('|') }
+        val shown = (prefs.aiIdeas.ifEmpty { Reward.IDEAS }).map { it.first }
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { Gemini.call(this@MainActivity, Ideas.request(have, bought, shown)) }
+            ideasBusy = false
+            val got = r.content?.let { Ideas.parse(Gemini.text(it)) }.orEmpty()
+            if (got.isEmpty()) toast(r.error ?: "Não consegui ideias novas. Tenta outra vez.")
+            else { prefs.aiIdeas = got; toast("${got.size} ideias novas"); render() }
+        }
+    }
+
     private fun buyReward(r: Reward) {
+        val price = Gamify.price(prefs, r)
         MaterialAlertDialogBuilder(this)
-            .setTitle("Trocar ${r.cost} pontos?")
+            .setTitle("Trocar $price pontos?")
             .setMessage(r.name + if (r.pkg != null) "\n\n${r.minutes} min em ${appName(r.pkg)}, sem gastar o saldo normal." else "")
             .setPositiveButton("Trocar") { _, _ ->
                 if (Gamify.buy(this, r)) toast("🎉 Aproveita: ${r.name}")
-                else toast("Faltam ${r.cost - prefs.pointsBalance} pontos.")
+                else toast("Faltam ${price - prefs.pointsBalance} pontos.")
                 render()
             }
             .setNegativeButton("Cancelar", null)
@@ -1103,28 +1219,13 @@ class MainActivity : AppCompatActivity() {
                     LinearLayout.LayoutParams(0, -2, 1f))
                 addView(Ui.text(context, "${n.coerceAtMost(c.target)}/${c.target} · +${c.points}", 14f, Ui.MUTED))
             })
-            addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
-                max = c.target; progress = n.coerceAtMost(c.target); trackCornerRadius = Ui.dp(context, 4)
-                trackThickness = Ui.dp(context, 6)
-                if (done) setIndicatorColor(Ui.OK)
-                layoutParams = LinearLayout.LayoutParams(-1, -2)
-            })
+            addView(bar("desafio:${c.id}", n, c.target, height = 8, segments = if (c.target <= 7) c.target else 0))
         }
     }
 
     private fun progressSection(page: LinearLayout) {
         page.addView(challengesCard())
-        val lv = Levels.of(prefs.totalPoints)
-        page.addView(W.card(this, highlight = true) {
-            addView(W.label(context, "Nível", HELP_LEVEL))
-            addView(W.big(context, "${lv.level} · ${lv.name}", Ui.TEXT, 34f))
-            addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
-                max = lv.needed; progress = lv.into; trackCornerRadius = Ui.dp(context, 4)
-                trackThickness = Ui.dp(context, 10)
-                layoutParams = LinearLayout.LayoutParams(-1, -2)
-            })
-            addView(W.body(context, "Faltam ${lv.left} pontos para o nível ${lv.level + 1}", muted = true))
-        })
+        page.addView(levelCard())
 
         val have = prefs.medals
         page.addView(W.card(this) {
@@ -1233,11 +1334,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 val all = doneN == todays.size
                 addView(W.big(context, "$doneN de ${todays.size}", if (all) Ui.OK else Ui.TEXT, 40f))
-                addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
-                    max = todays.size; progress = doneN; trackCornerRadius = Ui.dp(context, 4)
-                    trackThickness = Ui.dp(context, 8)
-                    layoutParams = LinearLayout.LayoutParams(-1, -2)
-                })
+                addView(bar("hoje", doneN, todays.size, height = 12, segments = todays.size))
                 addView(W.body(context, if (prefs.missionBonusDay == today.toString())
                     "🎉 +${Reminders.BONUS_POINTS} pontos ganhos hoje!" else
                     "🎁 Todas feitas = +${Reminders.BONUS_POINTS} pontos (${Reminders.BONUS_POINTS / 10} min)",
@@ -2147,7 +2244,8 @@ class MainActivity : AppCompatActivity() {
             SETTINGS_CLEAN -> cleanupPage(page)
             SETTINGS_AI -> aiPage(page)
             3 -> {
-                page.addView(W.card(this) {
+                page.addView(section("def:avisos", "Avisos antes",
+                    if (prefs.missionPreHours == 0) "Desligados" else "${prefs.missionPreHours} h antes") {
                     addView(W.stepper(context, "Avisar antes (horas)", "${prefs.missionPreHours}",
                         { prefs.missionPreHours -= 1; Reminders.scheduleNext(context); render() },
                         { prefs.missionPreHours += 1; Reminders.scheduleNext(context); render() },
@@ -2156,15 +2254,14 @@ class MainActivity : AppCompatActivity() {
                     addView(W.body(context, "Depois da hora: de 30 em 30 min durante 2 h, depois de 5 em 5 min até " +
                         "carregares em Feito (ou até à hora de deitar).", muted = true).apply { textSize = 13f })
                 })
-                page.addView(W.card(this) {
+                page.addView(section("def:agua", "Água", if (prefs.waterOn) "Ligada" else "Desligada") {
                     addView(W.switchRow(context, "Lembretes de água", prefs.waterOn, help = "De ${Water.EVERY_MIN} em " +
                         "${Water.EVERY_MIN} minutos, desde que acordas até 1 h antes de deitar, até chegares a ${Water.GOAL} " +
                         "copos. Cada copo dá +${Water.POINTS} pontos (\"Bebi\" no aviso ou \"+1 copo\" nas Missões).") {
                         prefs.waterOn = it; if (!it) Habits.cancelWater(context); render()
                     })
                 })
-                page.addView(W.card(this) {
-                    addView(W.title(context, "Ecrã inteiro se não fizeres", HELP_COVER))
+                page.addView(section("def:ecra", "Ecrã inteiro", Overdue.delayText(prefs.coverDelay), HELP_COVER) {
                     addView(W.body(context, if (prefs.coverDelay < 0) "Desligado." else
                         "Uma missão por fazer tapa o telemóvel ${Overdue.delayText(prefs.coverDelay).lowercase()} " +
                             "da hora dela, até a marcares como feita.", muted = true))
@@ -2174,12 +2271,11 @@ class MainActivity : AppCompatActivity() {
                     }
                 })
             }
-            0 -> {
-                page.addView(permissionsCard())
-
-            }
+            0 -> permissionsSections(page)
             1 -> {
-                page.addView(W.card(this) {
+                page.addView(section("def:pessoa", "Pessoa de confiança",
+                    if (Emergency.ready(prefs)) prefs.contactName ?: prefs.contactNumber else "Por ligar",
+                    openByDefault = !Emergency.ready(prefs)) {
                     val has = !prefs.contactNumber.isNullOrBlank()
                     val ready = Emergency.ready(prefs)
                     val who = prefs.contactName ?: prefs.contactNumber
@@ -2207,23 +2303,20 @@ class MainActivity : AppCompatActivity() {
 
             }
             2 -> {
-                page.addView(autoCard())
-                page.addView(W.card(this) {
-                    addView(W.body(context, "Treino caseiro").also {
-                        W.addHelp(it, "Treino caseiro", "Os exercícios que aparecem no botão \"Começar treino\" do " +
-                            "separador Treino. Mais exercício = mais calorias = mais pontos.")
-                    })
+                autoSections(page)
+                page.addView(section("def:caseiro", "Treino caseiro", "${prefs.boxingMinutes} min · ${prefs.pushUps} flexões",
+                    "Os exercícios que aparecem no botão \"Começar treino\" do separador Treino. Mais exercício = mais " +
+                        "calorias = mais pontos.") {
                     addView(W.stepper(context, "Shadow boxing (min)", "${prefs.boxingMinutes}",
                         { prefs.boxingMinutes -= 1; render() }, { prefs.boxingMinutes += 1; render() }))
                     addView(W.stepper(context, "Flexões", "${prefs.pushUps}", { prefs.pushUps -= 10; render() }, { prefs.pushUps += 10; render() }))
                     addView(W.stepper(context, "Abdominais", "${prefs.sitUps}", { prefs.sitUps -= 10; render() }, { prefs.sitUps += 10; render() }))
                     addView(W.stepper(context, "Agachamentos", "${prefs.homeSquats}",
                         { prefs.homeSquats -= 10; render() }, { prefs.homeSquats += 10; render() }))
-                    addView(W.body(context, "Duolingo obrigatório").also {
-                        W.addHelp(it, "Duolingo obrigatório", "Minutos de Duolingo por dia antes de as apps bloqueadas " +
-                            "abrirem. Carrega no − até \"não\" para desligar.\n\nSubir conta logo. Baixar ou desligar só " +
-                            "conta no dia seguinte, para não dar para fugir no momento.")
-                    })
+                })
+                page.addView(section("def:duo", "Duolingo", if (prefs.duolingoOn) "${prefs.duolingoMinutes} min por dia" else "Desligado",
+                    "Minutos de Duolingo por dia antes de as apps bloqueadas abrirem. Carrega no − até \"não\" para " +
+                        "desligar.\n\nSubir conta logo. Baixar ou desligar só conta no dia seguinte, para não dar para fugir no momento.") {
                     addView(W.stepper(context, "Minutos por dia", if (prefs.duolingoOn) "${prefs.duolingoMinutes}" else "não",
                         { prefs.duolingoMinutes = prefs.duolingoMinutes - 5; render() },
                         { prefs.duolingoMinutes = prefs.duolingoMinutes + 5; render() }))
@@ -2231,7 +2324,8 @@ class MainActivity : AppCompatActivity() {
                         addView(W.body(context, "A partir de amanhã: ${if (it == 0) "desligado" else "$it min"}.",
                             muted = true).apply { textSize = 13f })
                     }
-                    addView(W.body(context, "Agachamentos do alarme"))
+                })
+                page.addView(section("def:agach", "Agachamentos do alarme", "${prefs.squatDepthCm} cm") {
                     addView(W.stepper(context, "Profundidade mínima", "${prefs.squatDepthCm} cm",
                         { prefs.squatDepthCm -= 5; render() }, { prefs.squatDepthCm += 5; render() },
                         help = "Quanto tens de descer em cada agachamento para contar. Se não contarem bem, baixa a " +
@@ -2241,9 +2335,8 @@ class MainActivity : AppCompatActivity() {
             }
             else -> {
                 Crash.last(this)?.let { err ->
-                    page.addView(W.card(this) {
-                        addView(W.title(context, "Último erro"))
-                        addView(W.body(context, err.lines().take(2).joinToString("\n"), muted = true))
+                    page.addView(section("def:erro", "Último erro", err.lines().getOrNull(1)?.take(16)) {
+                        addView(W.body(context, err.lines().take(4).joinToString("\n"), muted = true))
                         addView(W.button(context, "Copiar o erro", outlined = true) { Crash.copy(context, err); toast("Erro copiado.") })
                     })
                 }
@@ -2319,16 +2412,22 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    private fun permissionsCard(): View = W.card(this) {
+    /** Permissões: as que faltam abertas por cima; as que já estão ativas numa secção fechada. */
+    private fun permissionsSections(page: LinearLayout) {
         val rows = permissionRows()
-        for ((label, ok, fix) in rows) {
-            addView(Ui.row(context, 10).apply {
-                addView(W.statusDot(context, ok, label), LinearLayout.LayoutParams(0, -2, 1f))
-                if (!ok) addView(MaterialButton(context).apply {
+        val missing = rows.filter { !it.second }
+        val ok = rows.filter { it.second }
+        if (missing.isNotEmpty()) page.addView(section("def:perm-falta", "Por ativar", "${missing.size}", openByDefault = true) {
+            for ((label, _, fix) in missing) addView(Ui.row(context, 10).apply {
+                addView(W.statusDot(context, false, label), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(MaterialButton(context).apply {
                     text = "Ativar"; isAllCaps = false; setOnClickListener { tryStart(fix) }
                 })
             })
-        }
+        })
+        page.addView(section("def:perm-ok", "Ativas", "${ok.size} de ${rows.size}") {
+            for ((label, _, _) in ok) addView(W.statusDot(context, true, label))
+        })
     }
 
     private fun tryStart(fix: () -> Unit) {

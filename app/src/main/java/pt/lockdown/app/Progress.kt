@@ -22,6 +22,57 @@ object Levels {
     }
 }
 
+/**
+ * Desconto na loja ao subir de nível (pedido do David, 17 dez): depende do tempo que demoraste.
+ * Tempo esperado = pontos do nível ÷ o teu ritmo (média por dia dos últimos 14 dias, entre 300 e 1500).
+ * No tempo esperado: 10%. Mais depressa: até 25%. Mais devagar: menos, mas nunca zero.
+ */
+object LevelDiscount {
+    const val ON_TIME = 10
+    const val MIN_RATE = 300
+    const val MAX_RATE = 1500
+    private const val DAY_MS = 86_400_000.0
+
+    data class Result(val percent: Int, val actualDays: Double, val expectedDays: Double)
+
+    /** Pontos por dia esperados: a tua média dos 14 dias antes de hoje. */
+    fun rate(daily: Map<LocalDate, Long>, today: LocalDate): Int {
+        val sum = (1L..14L).sumOf { (daily[today.minusDays(it)] ?: 0L).coerceAtLeast(0L) }
+        return (sum / 14).toInt().coerceIn(MIN_RATE, MAX_RATE)
+    }
+
+    /** Dias esperados para chegar a [level] (vindo do anterior). */
+    fun expectedDays(level: Int, rate: Int): Double = Levels.need(level - 1).toDouble() / rate
+
+    fun percent(actualDays: Double, expectedDays: Double): Int {
+        val r = actualDays / expectedDays.coerceAtLeast(0.01)
+        return when {
+            r <= 0.5 -> 25
+            r <= 0.75 -> 15
+            r <= 1.0 -> ON_TIME
+            r <= 1.5 -> 5
+            else -> 2
+        }
+    }
+
+    fun of(level: Int, startMs: Long, nowMs: Long, rate: Int): Result {
+        val actual = ((nowMs - startMs) / DAY_MS).coerceAtLeast(0.0)
+        val expected = expectedDays(level, rate)
+        return Result(percent(actual, expected), actual, expected)
+    }
+
+    /** Preço com desconto (arredonda para cima). */
+    fun price(cost: Int, percent: Int): Int = if (percent <= 0) cost else (cost * (100 - percent) + 99) / 100
+
+    /** "2 dias", "5 h", "1,5 dias". */
+    fun daysText(days: Double): String = when {
+        days < 1.0 -> "${(days * 24).toInt().coerceAtLeast(1)} h"
+        days < 10.0 && days % 1.0 >= 0.25 -> "%.1f dias".format(days).replace('.', ',')
+        days < 1.5 -> "1 dia"
+        else -> "${days.toInt()} dias"
+    }
+}
+
 /** Números usados para ver as medalhas. */
 data class Stats(
     val totalPoints: Int,

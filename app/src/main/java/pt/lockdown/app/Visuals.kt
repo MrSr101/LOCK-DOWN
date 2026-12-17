@@ -151,3 +151,235 @@ class MedalView(ctx: Context, private val emoji: String, private val tier: Medal
         c.drawText(t, cx, y, text)
     }
 }
+
+/** Cores de cada nível: cada nível parece melhor do que o anterior (bronze, cobre, prata, ouro, esmeralda…). */
+object LevelLook {
+    private val TIERS = listOf(
+        intArrayOf(0xFF8C4A22.toInt(), 0xFFE0A070.toInt()), // 1 bronze
+        intArrayOf(0xFFB0521C.toInt(), 0xFFFFA45C.toInt()), // 2 cobre
+        intArrayOf(0xFF8E9AA6.toInt(), 0xFFF2F5F8.toInt()), // 3 prata
+        intArrayOf(0xFFC9952B.toInt(), 0xFFFFE27A.toInt()), // 4 ouro
+        intArrayOf(0xFF0E8A5F.toInt(), 0xFF5CF2B0.toInt()), // 5 esmeralda
+        intArrayOf(0xFF1F5FD1.toInt(), 0xFF7CC4FF.toInt()), // 6 safira
+        intArrayOf(0xFF7B2FD0.toInt(), 0xFFD9A6FF.toInt()), // 7 ametista
+        intArrayOf(0xFFD12F5B.toInt(), 0xFFFFB3C7.toInt()), // 8 rubi
+    )
+
+    /** [escuro, claro] do nível. Depois do 8 continua a rodar, sempre com mais estrelas. */
+    fun colors(level: Int): IntArray = TIERS[(level - 1).coerceAtLeast(0) % TIERS.size]
+    fun main(level: Int): Int = colors(level)[1]
+    /** Estrelas por baixo do número: 1 a 3, e voltam a 1 a cada volta das cores (com um anel a mais). */
+    fun stars(level: Int) = ((level - 1) / 3) % 3 + 1
+    fun laps(level: Int) = (level - 1) / TIERS.size
+}
+
+/**
+ * Barra de progresso animada: enche desde o valor que mostrou da última vez, com cor em degradé
+ * e um brilho que passa de vez em quando. Cheia, fica verde. [key] lembra o último valor entre ecrãs.
+ */
+class ProgressBarView(ctx: Context, private val key: String) : View(ctx) {
+    var fraction = 0f
+        set(v) { field = v.coerceIn(0f, 1f) }
+    var colors: IntArray = intArrayOf(0xFFB3262B.toInt(), Ui.ACCENT)
+    /** Marcas entre partes (ex.: 5 missões = 5 partes). 0 = sem marcas. */
+    var segments = 0
+
+    private val d = ctx.resources.displayMetrics.density
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val r = RectF()
+    private var shown = LAST[key] ?: 0f
+    private var shine = -1f
+    private var fill: android.animation.ValueAnimator? = null
+    private var sweep: android.animation.ValueAnimator? = null
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        val from = shown
+        fill = android.animation.ValueAnimator.ofFloat(from, fraction).apply {
+            duration = if (from == fraction) 0L else 900L
+            startDelay = 120L
+            interpolator = android.view.animation.DecelerateInterpolator(1.6f)
+            addUpdateListener { shown = it.animatedValue as Float; invalidate() }
+            start()
+        }
+        LAST[key] = fraction
+        sweep = android.animation.ValueAnimator.ofFloat(-0.3f, 1.6f).apply {
+            duration = 2600L
+            startDelay = 1000L
+            repeatCount = android.animation.ValueAnimator.INFINITE
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { shine = it.animatedValue as Float; if (shown > 0f) invalidate() }
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() {
+        fill?.cancel(); sweep?.cancel()
+        super.onDetachedFromWindow()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val rad = h / 2
+        p.shader = null
+        p.color = 0xFF1C0D13.toInt()
+        r.set(0f, 0f, w, h)
+        c.drawRoundRect(r, rad, rad, p)
+        val full = shown >= 0.999f
+        val fw = (w * shown).coerceAtLeast(if (shown > 0f) h else 0f)
+        if (fw > 0f) {
+            val cols = if (full) intArrayOf(0xFF1FA463.toInt(), Ui.OK) else colors
+            p.shader = LinearGradient(0f, 0f, fw, 0f, cols[0], cols[1], Shader.TileMode.CLAMP)
+            r.set(0f, 0f, fw, h)
+            c.drawRoundRect(r, rad, rad, p)
+            // brilho de cima (dá volume)
+            p.shader = LinearGradient(0f, 0f, 0f, h, Color.argb(70, 255, 255, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+            r.set(0f, 0f, fw, h * 0.55f)
+            c.drawRoundRect(r, rad, rad, p)
+            // faixa de luz que passa
+            if (shine in 0f..1.3f) {
+                val x = shine * w
+                val band = h * 3
+                p.shader = LinearGradient(x - band, 0f, x, 0f, intArrayOf(Color.TRANSPARENT, Color.argb(90, 255, 255, 255),
+                    Color.TRANSPARENT), null, Shader.TileMode.CLAMP)
+                c.save()
+                r.set(0f, 0f, fw, h)
+                val clip = Path().apply { addRoundRect(r, rad, rad, Path.Direction.CW) }
+                c.clipPath(clip)
+                c.drawRect(x - band, 0f, x, h, p)
+                c.restore()
+            }
+        }
+        p.shader = null
+        if (segments in 2..20) {
+            p.color = 0xFF26121A.toInt()
+            for (i in 1 until segments) {
+                val x = w * i / segments
+                c.drawRect(x - d, 0f, x + d, h, p)
+            }
+        }
+    }
+
+    companion object {
+        private val LAST = HashMap<String, Float>()
+    }
+}
+
+/**
+ * Emblema do nível: hexágono metálico com a cor do nível, o número ao meio e estrelas por baixo.
+ * Do nível 4 para cima tem raios de luz atrás; do 6 para cima os raios rodam devagar.
+ */
+class LevelBadge(ctx: Context, private val level: Int) : View(ctx) {
+    private val d = ctx.resources.displayMetrics.density
+    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val num = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        textAlign = Paint.Align.CENTER; typeface = Typeface.DEFAULT_BOLD; color = Color.WHITE
+        setShadowLayer(3f, 0f, 1.5f, 0x88000000.toInt())
+    }
+    private val hex = Path()
+    private val star = Path()
+    private var spin = 0f
+    private var anim: android.animation.ValueAnimator? = null
+    private val cols = LevelLook.colors(level)
+
+    override fun onAttachedToWindow() {
+        super.onAttachedToWindow()
+        if (level >= 6) anim = android.animation.ValueAnimator.ofFloat(0f, 360f).apply {
+            duration = 24_000L; repeatCount = android.animation.ValueAnimator.INFINITE
+            interpolator = android.view.animation.LinearInterpolator()
+            addUpdateListener { spin = it.animatedValue as Float; invalidate() }
+            start()
+        }
+    }
+
+    override fun onDetachedFromWindow() { anim?.cancel(); super.onDetachedFromWindow() }
+
+    private fun hexagon(cx: Float, cy: Float, rad: Float) {
+        hex.reset()
+        for (i in 0 until 6) {
+            val a = Math.toRadians(60.0 * i - 90.0)
+            val x = cx + rad * Math.cos(a).toFloat()
+            val y = cy + rad * Math.sin(a).toFloat()
+            if (i == 0) hex.moveTo(x, y) else hex.lineTo(x, y)
+        }
+        hex.close()
+    }
+
+    override fun onDraw(c: Canvas) {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val cx = w / 2
+        val cy = h * 0.46f
+        val rad = minOf(w, h) * 0.38f
+        // raios de luz (nível 4+)
+        if (level >= 4) {
+            c.save()
+            c.rotate(spin, cx, cy)
+            p.shader = RadialGradient(cx, cy, rad * 1.6f, intArrayOf((cols[1] and 0x00FFFFFF) or 0x66000000, Color.TRANSPARENT),
+                null, Shader.TileMode.CLAMP)
+            val rays = 12
+            for (i in 0 until rays) {
+                val a0 = Math.toRadians(360.0 / rays * i)
+                val a1 = Math.toRadians(360.0 / rays * i + 12)
+                star.reset()
+                star.moveTo(cx, cy)
+                star.lineTo(cx + rad * 1.6f * Math.cos(a0).toFloat(), cy + rad * 1.6f * Math.sin(a0).toFloat())
+                star.lineTo(cx + rad * 1.6f * Math.cos(a1).toFloat(), cy + rad * 1.6f * Math.sin(a1).toFloat())
+                star.close()
+                c.drawPath(star, p)
+            }
+            c.restore()
+        }
+        // anéis extra por cada volta às cores (nível 9+)
+        p.shader = null
+        p.style = Paint.Style.STROKE
+        p.strokeWidth = 2 * d
+        p.color = cols[1]
+        for (i in 1..LevelLook.laps(level).coerceAtMost(3)) {
+            hexagon(cx, cy, rad + (3 + 4 * i) * d)
+            c.drawPath(hex, p)
+        }
+        p.style = Paint.Style.FILL
+        // aro metálico
+        hexagon(cx, cy, rad)
+        p.shader = SweepGradient(cx, cy, intArrayOf(cols[0], cols[1], cols[0], cols[1], cols[0]), null)
+        c.drawPath(hex, p)
+        // centro com luz de cima
+        hexagon(cx, cy, rad * 0.82f)
+        p.shader = RadialGradient(cx - rad * 0.25f, cy - rad * 0.35f, rad * 1.3f,
+            intArrayOf(cols[1], cols[0], (cols[0] and 0x00FFFFFF) or 0xFF000000.toInt()), floatArrayOf(0f, 0.6f, 1f),
+            Shader.TileMode.CLAMP)
+        c.drawPath(hex, p)
+        // reflexo
+        p.shader = LinearGradient(cx - rad, cy - rad, cx, cy, Color.argb(110, 255, 255, 255), Color.TRANSPARENT,
+            Shader.TileMode.CLAMP)
+        c.drawPath(hex, p)
+        p.shader = null
+        // número
+        num.textSize = rad * (if (level >= 10) 0.75f else 0.95f)
+        c.drawText("$level", cx, cy - (num.descent() + num.ascent()) / 2, num)
+        // estrelas por baixo
+        val n = LevelLook.stars(level)
+        val sr = rad * 0.16f
+        val sy = cy + rad + sr * 1.8f
+        p.color = cols[1]
+        for (i in 0 until n) {
+            val sx = cx + (i - (n - 1) / 2f) * sr * 2.6f
+            drawStar(c, sx, sy, sr)
+        }
+    }
+
+    private fun drawStar(c: Canvas, x: Float, y: Float, r: Float) {
+        star.reset()
+        for (i in 0 until 10) {
+            val a = Math.toRadians(36.0 * i - 90.0)
+            val rr = if (i % 2 == 0) r else r * 0.45f
+            val px = x + rr * Math.cos(a).toFloat()
+            val py = y + rr * Math.sin(a).toFloat()
+            if (i == 0) star.moveTo(px, py) else star.lineTo(px, py)
+        }
+        star.close()
+        c.drawPath(star, p)
+    }
+}

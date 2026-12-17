@@ -745,6 +745,34 @@ class Prefs(ctx: Context) {
 
     /** Medalhas ganhas: id → data. */
     /** Medalhas que já foram festejadas no ecrã (null = ainda nunca vimos). */
+    // ---------- Níveis e desconto na loja ----------
+
+    /** Nível mais alto já registado (-1 = ainda não começou a contar; os níveis que já tinhas não dão desconto). */
+    var levelReached: Int
+        get() = int("levelReached", -1)
+        set(v) = put("levelReached", v)
+    /** Último nível que já teve festa no ecrã. */
+    var levelCelebrated: Int
+        get() = int("levelCelebrated", 0)
+        set(v) = put("levelCelebrated", v)
+    /** Quando chegaste a cada nível. */
+    fun levelAt(level: Int): Long? = long("levelAt$level", 0L).takeIf { it > 0 }
+    fun setLevelAt(level: Int, at: Long) = put("levelAt$level", at)
+    /** Desconto que ganhaste ao chegar a [level] (para a festa mostrar porquê). "pct|dias|esperado" */
+    fun levelReward(level: Int): String? = str("levelReward$level")
+    fun setLevelReward(level: Int, v: String) = put("levelReward$level", v)
+    /** Desconto (%) guardado para a próxima troca na loja. Fica o maior, até o usares. */
+    var couponPct: Int
+        get() = int("couponPct", 0)
+        set(v) = put("couponPct", v.coerceIn(0, 90))
+
+    /** Ideias da loja dadas pela IA: "nome|pontos" por linha. */
+    var aiIdeas: List<Pair<String, Int>>
+        get() = (str("aiIdeas") ?: "").lines().mapNotNull { l ->
+            val f = l.split('|'); f.getOrNull(1)?.toIntOrNull()?.let { f[0] to it }
+        }
+        set(v) = put("aiIdeas", v.joinToString("\n") { "${it.first.replace('|', '/')}|${it.second}" })
+
     var medalsSeen: Set<String>?
         get() = if (p.contains("medalsSeen")) p.getStringSet("medalsSeen", emptySet()) else null
         set(v) = p.edit().putStringSet("medalsSeen", v ?: emptySet()).apply()

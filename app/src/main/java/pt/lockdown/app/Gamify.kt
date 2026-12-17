@@ -38,7 +38,41 @@ object Gamify {
     }
 
     /** Vê se ganhaste medalhas novas e avisa. */
+    /**
+     * Subiste de nível? Guarda quando, calcula o desconto pelo tempo que demoraste e avisa.
+     * Devolve true se houve nível novo.
+     */
+    fun checkLevel(ctx: Context): Boolean {
+        val p = Prefs(ctx)
+        val lv = Levels.of(p.totalPoints).level
+        val now = System.currentTimeMillis()
+        val reached = p.levelReached
+        if (reached < 0) {
+            // Primeira vez: o nível atual conta a partir de agora, sem desconto retroativo.
+            p.levelReached = lv; p.levelCelebrated = lv; p.setLevelAt(lv, now)
+            return false
+        }
+        if (lv <= reached) return false
+        val rate = LevelDiscount.rate(p.dayLog("pts"), LocalDate.now())
+        var best = p.couponPct
+        var last: LevelDiscount.Result? = null
+        for (l in reached + 1..lv) {
+            val start = p.levelAt(l - 1) ?: now
+            val r = LevelDiscount.of(l, start, now, rate)
+            p.setLevelAt(l, now)
+            p.setLevelReward(l, "${r.percent}|${r.actualDays}|${r.expectedDays}")
+            best = maxOf(best, r.percent)
+            last = r
+        }
+        p.couponPct = best
+        p.levelReached = lv
+        val name = Levels.of(p.totalPoints).name
+        Notify.points(ctx, "Nível $lv · $name!", "Ganhaste ${last?.percent ?: best}% de desconto na próxima troca da loja.")
+        return true
+    }
+
     fun checkMedals(ctx: Context) {
+        checkLevel(ctx)
         val p = Prefs(ctx)
         val have = p.medals
         val won = Medals.newlyWon(stats(ctx), have.keys)
@@ -119,9 +153,13 @@ object Gamify {
     // ---------- Loja ----------
 
     /** Troca pontos por uma recompensa. Devolve false se não chegarem os pontos. */
+    /** Preço de [r] agora (com o desconto de nível, se houver). */
+    fun price(p: Prefs, r: Reward) = LevelDiscount.price(r.cost, p.couponPct)
+
     fun buy(ctx: Context, r: Reward): Boolean {
         val p = Prefs(ctx)
-        if (!p.spendPoints(r.cost)) return false
+        if (!p.spendPoints(price(p, r))) return false
+        p.couponPct = 0 // o desconto é para uma troca
         if (r.pkg != null && r.minutes > 0) {
             p.addPass(r.pkg, r.minutes * 60_000L)
             if (r.pkg !in p.blockedApps) p.setBlocked(r.pkg, true) // fora da loja, a app fica bloqueada

@@ -83,4 +83,28 @@ class ProgressTest {
         assertEquals(BlockRules.Verdict.CLOCK, BlockRules.decide("com.instagram.android", blocked, 15, 0, 60_000L, clockOk = false))
         assertEquals(BlockRules.Verdict.ALLOWED, BlockRules.decide("com.whatsapp", blocked, 15, 0, 0L, clockOk = false))
     }
+
+    @Test fun levelDiscount() {
+        val today = LocalDate.of(2026, 12, 17)
+        // pouco histórico: ritmo mínimo de 300/dia
+        assertEquals(LevelDiscount.MIN_RATE, LevelDiscount.rate(emptyMap(), today))
+        assertEquals(600, LevelDiscount.rate((1L..14L).associate { today.minusDays(it) to 600L }, today))
+        // nível 3 pede 750 pontos; a 300/dia espera-se 2,5 dias
+        val day = 86_400_000L
+        assertEquals(10, LevelDiscount.of(3, 0L, (2.5 * day).toLong(), 300).percent)
+        assertEquals(25, LevelDiscount.of(3, 0L, day, 300).percent)
+        assertEquals(15, LevelDiscount.of(3, 0L, (1.8 * day).toLong(), 300).percent)
+        assertEquals(5, LevelDiscount.of(3, 0L, 3 * day, 300).percent)
+        assertEquals(2, LevelDiscount.of(3, 0L, 10 * day, 300).percent)
+        assertEquals(270, LevelDiscount.price(300, 10))
+        assertEquals(1, LevelDiscount.price(1, 10))
+        assertEquals(300, LevelDiscount.price(300, 0))
+    }
+
+    @Test fun aiIdeas() {
+        val got = Ideas.parse("```json\n[{\"nome\":\"Ir à praia\",\"pontos\":900},{\"nome\":\"\",\"pontos\":5}," +
+            "{\"nome\":\"ir à praia\",\"pontos\":100},{\"nome\":\"Gelado\",\"pontos\":-3}]\n```")
+        assertEquals(listOf("Ir à praia" to 900), got)
+        assertTrue(Ideas.parse("não sei").isEmpty())
+    }
 }
