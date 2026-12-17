@@ -151,6 +151,7 @@ class BlockService : Service() {
                 try { flushUsed() } catch (_: Exception) {}
                 try { Reminders.tick(this@BlockService) } catch (_: Exception) {}
                 try { webWatch() } catch (_: Exception) {}
+                try { Gym.watch(this@BlockService) } catch (_: Exception) {}
                 try { Gamify.checkMedals(this@BlockService) } catch (_: Exception) {}
                 try { refreshStatus() } catch (_: Exception) {}
                 try { permissionNag(now) } catch (_: Exception) {}

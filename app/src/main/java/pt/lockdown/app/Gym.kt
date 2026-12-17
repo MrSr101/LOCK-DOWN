@@ -16,8 +16,9 @@ import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 
 /**
- * Ginásio por localização: guardas o sítio uma vez e, sempre que lá ficas pelo menos 20 minutos,
- * ganhas 5 pontos por minuto (máximo 300 pontos = 30 min por visita). Visitas com mais de 3 h não contam.
+ * Ginásio por localização: guardas o sítio uma vez (Definições › Treino). No Treino ligas "Estou no ginásio":
+ * a app confirma onde estás e começa a contar. Pelo menos 20 minutos lá dão 5 pontos por minuto
+ * (máximo 300 pontos = 30 min por visita). De 10 em 10 min confirma que ainda lá estás; ao saíres, acaba sozinha.
  * Se o relógio também registar o treino, conta o maior dos dois (não soma duas vezes).
  */
 object Gym {
@@ -73,12 +74,164 @@ object Gym {
         } catch (_: SecurityException) {}
     }
 
-    /** Mais de 3 horas seguidas "no ginásio" não é treino (é casa ou trabalho): não conta. */
+    /** Uma visita conta no máximo 3 horas (depois a contagem acaba sozinha). */
     const val MAX_MINUTES = 180
+    /** De quanto em quanto tempo confirma que ainda estás no ginásio. */
+    const val WATCH_MS = 10 * 60_000L
 
     fun points(minutes: Long): Int =
-        if (minutes < MIN_MINUTES || minutes > MAX_MINUTES) 0
-        else (minutes * POINTS_PER_MIN).toInt().coerceAtMost(MAX_POINTS)
+        if (minutes < MIN_MINUTES) 0
+        else (minutes.coerceAtMost(MAX_MINUTES.toLong()) * POINTS_PER_MIN).toInt().coerceAtMost(MAX_POINTS)
+
+    enum class Where { HERE, AWAY, NO_GYM, NO_LOCATION }
+
+    /** Vê onde estás agora e se é no ginásio (com uma margem para o erro do GPS). [done] recebe também a distância em m. */
+    fun locate(ctx: Context, precise: Boolean, done: (Where, Float) -> Unit) {
+        val p = Prefs(ctx)
+        if (!p.hasGym) { done(Where.NO_GYM, 0f); return }
+        if (!hasForeground(ctx)) { done(Where.NO_LOCATION, 0f); return }
+        try {
+            LocationServices.getFusedLocationProviderClient(ctx)
+                .getCurrentLocation(if (precise) Priority.PRIORITY_HIGH_ACCURACY else Priority.PRIORITY_BALANCED_POWER_ACCURACY, null)
+                .addOnSuccessListener { loc ->
+                    if (loc == null) { done(Where.NO_LOCATION, 0f); return@addOnSuccessListener }
+                    val d = FloatArray(1)
+                    android.location.Location.distanceBetween(loc.latitude, loc.longitude, p.gymLat, p.gymLon, d)
+                    val margin = if (loc.hasAccuracy()) loc.accuracy.coerceAtMost(100f) else 50f
+                    done(if (d[0] <= RADIUS_M + margin) Where.HERE else Where.AWAY, d[0])
+                }
+                .addOnFailureListener { done(Where.NO_LOCATION, 0f) }
+        } catch (_: SecurityException) { done(Where.NO_LOCATION, 0f) }
+    }
+
+    /** "Estou no ginásio": confirma a localização e, se estiveres lá, começa a contar. */
+    fun turnOn(ctx: Context, done: (Where, Float) -> Unit) {
+        val p = Prefs(ctx)
+        if (p.gymEnter > 0) { done(Where.HERE, 0f); return }
+        locate(ctx, precise = true) { where, d ->
+            if (where == Where.HERE) {
+                val now = System.currentTimeMillis()
+                p.gymEnter = now; p.gymSeen = now; p.gymCheckedAt = now
+                ctx.getSystemService(NotificationManager::class.java).cancel(ARRIVED_ID)
+            }
+            done(where, d)
+        }
+    }
+
+    /**
+     * Desligar: se ainda estás lá, conta até agora; se já saíste, só até à última vez que confirmei que lá estavas.
+     * [done] recebe os minutos e os pontos ganhos.
+     */
+    fun turnOff(ctx: Context, done: (Long, Int) -> Unit) {
+        val p = Prefs(ctx)
+        if (p.gymEnter == 0L) { done(0, 0); return }
+        locate(ctx, precise = false) { where, _ ->
+            val now = System.currentTimeMillis()
+            val end = when (where) {
+                Where.HERE -> now
+                Where.NO_LOCATION -> if (now - p.gymSeen <= WATCH_MS + 5 * 60_000L) now else p.gymSeen
+                else -> p.gymSeen
+            }
+            val r = finish(ctx, end)
+            done(r.first, r.second)
+        }
+    }
+
+    /** Acaba a visita em [end] e dá os pontos. Devolve (minutos, pontos). */
+    fun finish(ctx: Context, end: Long): Pair<Long, Int> {
+        val p = Prefs(ctx)
+        val start = p.gymEnter
+        p.gymEnter = 0L
+        if (start == 0L || end <= start) return 0L to 0
+        val minutes = (end - start) / 60_000L
+        val pts = (points(minutes) - p.creditedOverlapping(start, end)).coerceAtLeast(0)
+        if (pts > 0) {
+            p.addCredit(start, end, pts)
+            p.addPoints(pts)
+            p.markWorkout(end)
+        }
+        return minutes to pts
+    }
+
+    /** De 10 em 10 min, enquanto "Estou no ginásio" está ligado: ainda lá estás? (chamado pelo serviço do bloqueio) */
+    fun watch(ctx: Context) {
+        val p = Prefs(ctx)
+        if (p.gymEnter == 0L) return
+        val now = System.currentTimeMillis()
+        if (now - p.gymEnter >= MAX_MINUTES * 60_000L) {
+            val (m, pts) = finish(ctx, p.gymEnter + MAX_MINUTES * 60_000L)
+            Notify.points(ctx, "Ginásio: $m min", "Passaram 3 h: acabei a contagem. +$pts pontos.")
+            return
+        }
+        if (now - p.gymCheckedAt < WATCH_MS || !hasBackground(ctx)) return
+        p.gymCheckedAt = now
+        locate(ctx, precise = false) { where, _ ->
+            when (where) {
+                Where.HERE -> p.gymSeen = System.currentTimeMillis()
+                Where.AWAY -> left(ctx, p.gymSeen)
+                else -> {}
+            }
+        }
+    }
+
+    /** Saíste do ginásio sem desligar: acaba sozinho e avisa. */
+    fun left(ctx: Context, end: Long) {
+        val (m, pts) = finish(ctx, end)
+        Notify.points(ctx, "Saíste do ginásio: $m min", if (pts > 0) "+$pts pontos = +${pts / 10} min de apps. Boa!"
+            else "Menos de $MIN_MINUTES min: desta vez sem pontos.")
+    }
+
+    const val ACTION_ON = "pt.lockdown.app.GINASIO_ON"
+    private const val ARRIVED_ID = 63
+    private const val CHANNEL = "ginasio"
+
+    /** Ao chegar ao sítio do ginásio: pergunta se queres começar (não conta sozinho). */
+    fun askArrived(ctx: Context) {
+        val p = Prefs(ctx)
+        val now = System.currentTimeMillis()
+        if (p.gymEnter > 0 || now - p.gymAskedAt < 2 * 3600_000L) return
+        p.gymAskedAt = now
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Ginásio", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(ctx, 64, Intent(ctx, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TREINO), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val on = PendingIntent.getBroadcast(ctx, 65, Intent(ctx, GymReceiver::class.java).setAction(ACTION_ON),
+            PendingIntent.FLAG_IMMUTABLE)
+        nm.notify(ARRIVED_ID, Notification.Builder(ctx, CHANNEL)
+            .setSmallIcon(android.R.drawable.star_on)
+            .setContentTitle("Estás no ginásio?")
+            .setContentText("Liga \"Estou no ginásio\" para começar a contar pontos.")
+            .setContentIntent(open)
+            .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(ctx, R.drawable.ic_fitness_center), "Estou no ginásio", on).build())
+            .setAutoCancel(true)
+            .build())
+    }
+
+    /** Aviso do resultado quando se liga pela notificação. */
+    fun notifyResult(ctx: Context, where: Where, d: Float) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Ginásio", NotificationManager.IMPORTANCE_DEFAULT))
+        val (title, text) = resultText(where, d)
+        nm.notify(ARRIVED_ID, Notification.Builder(ctx, CHANNEL)
+            .setSmallIcon(android.R.drawable.star_on)
+            .setContentTitle(title).setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(PendingIntent.getActivity(ctx, 64, Intent(ctx, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TREINO), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+            .setAutoCancel(true)
+            .build())
+    }
+
+    fun resultText(where: Where, d: Float): Pair<String, String> = when (where) {
+        Where.HERE -> "Confirmei: estás no ginásio ✓" to "Comecei a contar. Pelo menos $MIN_MINUTES min dão " +
+            "$POINTS_PER_MIN pontos por minuto (até $MAX_POINTS). Quando saíres, eu vejo e acabo a contagem."
+        Where.AWAY -> "Não estás no ginásio" to "Estás a ${distText(d)} do ginásio guardado. Liga quando lá chegares " +
+            "(se o sítio estiver errado, muda-o em Definições › Treino)."
+        Where.NO_GYM -> "Falta guardar o ginásio" to "Guarda o sítio em Definições › Treino quando lá estiveres."
+        Where.NO_LOCATION -> "Não consegui ver onde estás" to "Liga a localização (GPS) e tenta outra vez."
+    }
+
+    fun distText(d: Float) = if (d >= 1000f) "%.1f km".format(d / 1000f).replace('.', ',') else "${d.toInt()} m"
 
     /** Apaga o ginásio guardado (e a visita em curso, sem dar pontos). */
     fun clear(ctx: Context) {
@@ -92,25 +245,22 @@ object Gym {
 
 class GymReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
+        if (intent.action == Gym.ACTION_ON) {
+            // "Estou no ginásio" carregado na notificação: confirma onde estás antes de contar.
+            val pending = goAsync()
+            Gym.turnOn(ctx) { where, d ->
+                Gym.notifyResult(ctx, where, d)
+                pending.finish()
+            }
+            return
+        }
         val ev = GeofencingEvent.fromIntent(intent) ?: return
         if (ev.hasError()) return
         val p = Prefs(ctx)
-        val now = System.currentTimeMillis()
         when (ev.geofenceTransition) {
-            Geofence.GEOFENCE_TRANSITION_ENTER -> if (p.gymEnter == 0L) p.gymEnter = now
-            Geofence.GEOFENCE_TRANSITION_EXIT -> {
-                val start = p.gymEnter
-                p.gymEnter = 0L
-                if (start == 0L) return
-                val minutes = (now - start) / 60_000L
-                val pts = (Gym.points(minutes) - p.creditedOverlapping(start, now)).coerceAtLeast(0)
-                if (pts > 0) {
-                    p.addCredit(start, now, pts)
-                    p.addPoints(pts)
-                    p.markWorkout(now)
-                    Notify.points(ctx, "Ginásio: $minutes min", "+$pts pontos = +${pts / 10} min de apps. Boa! 💪")
-                }
-            }
+            // Chegar não conta sozinho: só pergunta. Os pontos começam quando ligas "Estou no ginásio".
+            Geofence.GEOFENCE_TRANSITION_ENTER -> Gym.askArrived(ctx)
+            Geofence.GEOFENCE_TRANSITION_EXIT -> if (p.gymEnter > 0) Gym.left(ctx, System.currentTimeMillis())
         }
     }
 }

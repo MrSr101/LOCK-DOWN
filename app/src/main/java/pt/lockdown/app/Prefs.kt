@@ -348,6 +348,17 @@ class Prefs(ctx: Context) {
     var gymEnter: Long
         get() = long("gymEnter")
         set(v) = put("gymEnter", v)
+    /** Última vez que a localização confirmou que estavas no ginásio. */
+    var gymSeen: Long
+        get() = long("gymSeen")
+        set(v) = put("gymSeen", v)
+    var gymCheckedAt: Long
+        get() = long("gymCheckedAt")
+        set(v) = put("gymCheckedAt", v)
+    /** Última vez que perguntou "Estás no ginásio?" ao chegar. */
+    var gymAskedAt: Long
+        get() = long("gymAskedAt")
+        set(v) = put("gymAskedAt", v)
 
     // ---------- Pontos já dados (para não contar o mesmo treino duas vezes) ----------
 

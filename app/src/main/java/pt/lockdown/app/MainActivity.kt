@@ -306,8 +306,11 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        // Relógio e ginásio
-        page.addView(W.card(this) {
+        page.addView(gymCard())
+    }
+
+    /** Definições › Treino: relógio (Health Connect), ginásio guardado e apps ligadas. */
+    private fun autoCard(): View = W.card(this) {
             addView(W.title(context, "Ganhar automaticamente", HELP_AUTO))
             if (!HealthSync.available(context)) {
                 addView(W.body(context, "O Health Connect não está disponível neste telemóvel."))
@@ -338,7 +341,7 @@ class MainActivity : AppCompatActivity() {
                     setOnClickListener { openSettings(SETTINGS_LINKS) }
                 })
             }
-            addView(W.button(context, if (prefs.hasGym) "Estou no ginásio: mudar para aqui" else "Estou no ginásio agora",
+            addView(W.button(context, if (prefs.hasGym) "Mudar o ginásio para aqui" else "Guardar o ginásio (estou lá agora)",
                 outlined = prefs.hasGym) {
                 if (!Gym.hasForeground(context)) {
                     requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
@@ -353,8 +356,66 @@ class MainActivity : AppCompatActivity() {
                     .setNegativeButton("Cancelar", null)
                     .show()
             })
-        })
+        }
 
+    // ---------- Ginásio ----------
+
+    /** Treino: só "Estou no ginásio". Ligar confirma a localização; os pontos contam enquanto lá estiveres. */
+    private fun gymCard(): View = W.card(this, padV = 12) {
+        val active = prefs.gymEnter > 0
+        if (!prefs.hasGym) {
+            addView(W.title(context, "Ginásio"))
+            addView(W.body(context, "Primeiro guarda o sítio do ginásio em Definições › Treino (quando lá estiveres).", muted = true))
+            addView(W.button(context, "Abrir Definições › Treino", outlined = true) { openSettings(2) })
+            return@card
+        }
+        addView(W.switchRow(context, "Estou no ginásio", active, help = HELP_GYM) { v ->
+            if (v) gymOn() else gymOff()
+        })
+        if (active) {
+            val min = (System.currentTimeMillis() - prefs.gymEnter) / 60_000L
+            val pts = Gym.points(min)
+            addView(W.body(context, "Confirmei às ${BlockService.clock(prefs.gymEnter)}. Já vais em $min min" +
+                if (min < Gym.MIN_MINUTES) " (pontos a partir dos ${Gym.MIN_MINUTES})." else ": +$pts pontos.", muted = true))
+        } else if (!Gym.hasBackground(context)) {
+            addView(W.body(context, "Para eu ver quando sais, a localização tem de estar em \"Permitir sempre\".", muted = true))
+        }
+    }
+
+    private fun gymOn() {
+        if (!Gym.hasForeground(this)) {
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION_GYM_ON)
+            render(); return
+        }
+        if (!Gym.hasBackground(this)) {
+            toast("Escolhe \"Permitir sempre\" e depois liga outra vez.")
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+            render(); return
+        }
+        Toast.makeText(this, "A confirmar onde estás…", Toast.LENGTH_SHORT).show()
+        Gym.turnOn(this) { where, d ->
+            val (title, text) = Gym.resultText(where, d)
+            MaterialAlertDialogBuilder(this).setTitle(title).setMessage(text).setPositiveButton("Ok", null).show()
+            render()
+        }
+    }
+
+    private fun gymOff() {
+        val min = (System.currentTimeMillis() - prefs.gymEnter) / 60_000L
+        fun stop() = Gym.turnOff(this) { m, pts ->
+            toast(if (pts > 0) "Ginásio: $m min · +$pts pontos = +${pts / 10} min. Boa!" else "Ginásio: $m min · sem pontos.")
+            render()
+        }
+        if (min < Gym.MIN_MINUTES) {
+            MaterialAlertDialogBuilder(this)
+                .setTitle("Sair do ginásio?")
+                .setMessage("Só passaram $min min. Com menos de ${Gym.MIN_MINUTES} min não ganhas pontos.")
+                .setPositiveButton("Sair") { _, _ -> stop() }
+                .setNegativeButton("Ainda cá estou") { _, _ -> render() }
+                .setOnCancelListener { render() }
+                .show()
+        } else stop()
     }
 
     // ---------- Sequências ----------
@@ -1170,7 +1231,8 @@ class MainActivity : AppCompatActivity() {
                     "🎉 +${Reminders.BONUS_POINTS} pontos ganhos hoje!" else
                     "🎁 Todas feitas = +${Reminders.BONUS_POINTS} pontos (${Reminders.BONUS_POINTS / 10} min)",
                     muted = !all).apply { if (all) setTextColor(Ui.OK) })
-                for (o in todays) addView(missionCheckRow(o, today))
+                // Cada missão só uma vez: a próxima hora por fazer (a das 21:00 só aparece depois de feita a das 15:00).
+                for ((o, later) in nextPerMission(todays, today)) addView(missionCheckRow(o, today, later))
             }
             addView(W.button(context, "Estou a fazer outra coisa", R.drawable.ic_timer, outlined = true) {
                 startActivity(DoActivity.intent(context, ""))
@@ -1209,10 +1271,11 @@ class MainActivity : AppCompatActivity() {
         for (o in ahead) page.addView(todoCard(o, today))
         page.addView(W.button(this, "Nova tarefa com prazo", R.drawable.ic_add, outlined = true) { editTodo(null) })
 
-        page.addView(W.label(this, "Todas as missões"))
         val all = prefs.missions.filter { !it.isTodo }
-        if (all.isEmpty()) page.addView(W.body(this, "Ainda não tens missões. Carrega em \"Nova missão\".", muted = true))
-        for (m in all) page.addView(missionCard(m))
+        page.addView(section("todas", "Todas as missões", if (all.size == 1) "1 missão" else "${all.size} missões") {
+            if (all.isEmpty()) addView(W.body(context, "Ainda não tens missões. Carrega em \"Nova missão\".", muted = true))
+            for (m in all) addView(missionRow(m))
+        })
         return page
     }
 
@@ -1358,8 +1421,25 @@ class MainActivity : AppCompatActivity() {
         b.show()
     }
 
-    private fun missionCheckRow(o: Occ, day: java.time.LocalDate): View = Ui.column(this, 2).apply {
+    /** Para cada missão, a primeira hora ainda por fazer (ou a última, se já fizeste todas) e quantas faltam depois. */
+    private fun nextPerMission(todays: List<Occ>, day: java.time.LocalDate): List<Pair<Occ, Int>> =
+        todays.groupBy { it.mission.id }.values.map { occ ->
+            val open = occ.filter { !prefs.isDone(it, day) }
+            (open.firstOrNull() ?: occ.last()) to (open.size - 1).coerceAtLeast(0)
+        }.sortedBy { it.first.minute }
+
+    private fun missionCheckRow(o: Occ, day: java.time.LocalDate, later: Int = 0): View = Ui.column(this, 2).apply {
         val done = prefs.isDone(o, day)
+        val steps = o.mission.steps
+        val stepsKey = "passos:${o.key}@$day"
+        val stepsBox = Ui.column(context, 2)
+        val arrow = ImageView(context).apply {
+            setImageResource(R.drawable.ic_expand)
+            setColorFilter(Ui.MUTED)
+            rotation = if (sectionOpen[stepsKey] == true) 180f else 0f
+            contentDescription = "Ver os passos"
+            val p = Ui.dp(context, 8); setPadding(p, p, p, p)
+        }
         addView(Ui.row(context, 8).apply {
             val box = com.google.android.material.checkbox.MaterialCheckBox(context).apply {
                 isChecked = done
@@ -1376,7 +1456,13 @@ class MainActivity : AppCompatActivity() {
                 if (done) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
             }, LinearLayout.LayoutParams(0, -2, 1f))
             val late = o.mission.due?.let { it < day } == true
-            addView(Ui.text(context, if (late) "Atrasada" else o.time, 14f, if (late) Ui.ACCENT else Ui.MUTED))
+            addView(Ui.column(context, 0).apply {
+                gravity = Gravity.END
+                addView(Ui.text(context, if (late) "Atrasada" else o.time, 14f, if (late) Ui.ACCENT else Ui.MUTED))
+                if (later > 0) addView(Ui.text(context, "+$later mais tarde", 12f, Ui.MUTED))
+                if (!done && steps.isNotEmpty()) addView(Ui.text(context,
+                    "${steps.indices.count { prefs.isStepDone(o.key, it, day) }}/${steps.size} passos", 12f, Ui.MUTED))
+            })
             // ▶ "Estou a fazer": tempo à escolha, círculo a encolher e lembretes em voz alta.
             if (!done) addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_timer)
@@ -1385,12 +1471,24 @@ class MainActivity : AppCompatActivity() {
                 val p = Ui.dp(context, 8); setPadding(p, p, p, p)
                 setOnClickListener { startActivity(DoActivity.intent(context, o.mission.name, o.key, day)) }
             }, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
-            setOnClickListener { box.toggle() }
+            // A seta abre os passos; fechados por defeito para a lista ficar curta.
+            if (!done && steps.isNotEmpty()) {
+                arrow.setOnClickListener {
+                    val open = stepsBox.visibility != View.VISIBLE
+                    stepsBox.visibility = if (open) View.VISIBLE else View.GONE
+                    arrow.animate().rotation(if (open) 180f else 0f).setDuration(150).start()
+                    sectionOpen[stepsKey] = open
+                }
+                addView(arrow, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
+            }
+            setOnClickListener { if (!done && steps.isNotEmpty()) arrow.performClick() else box.toggle() }
         })
+        stepsBox.visibility = if (sectionOpen[stepsKey] == true) View.VISIBLE else View.GONE
+        addView(stepsBox)
         // Passos pequenos (cada um dá pontos).
-        if (!done) o.mission.steps.forEachIndexed { i, s ->
+        if (!done) steps.forEachIndexed { i, s ->
             val stepDone = prefs.isStepDone(o.key, i, day)
-            addView(com.google.android.material.checkbox.MaterialCheckBox(context).apply {
+            stepsBox.addView(com.google.android.material.checkbox.MaterialCheckBox(context).apply {
                 text = s; textSize = 15f; isChecked = stepDone
                 setTextColor(if (stepDone) Ui.MUTED else Ui.TEXT)
                 setOnCheckedChangeListener { _, v ->
@@ -1402,13 +1500,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun timeLine(t: MTime) = "⏰ %02d:%02d · %s".format(t.hour, t.min, if (t.days.isEmpty()) "Só hoje" else daysText(t.days))
-
-    private fun missionCard(m: Mission) = W.card(this) {
-        addView(Ui.text(context, m.name, 20f, bold = true))
-        for (t in m.times.sortedBy { it.minute }) addView(Ui.text(context, timeLine(t), 14f, Ui.MUTED))
-        if (m.steps.isNotEmpty()) addView(Ui.text(context, "${m.steps.size} passos: " + m.steps.joinToString(" · "), 14f, Ui.MUTED))
-    }.apply { setOnClickListener { editMission(m) } }
+    /** Uma missão na lista "Todas as missões": nome e horas; tocar abre para mudar. */
+    private fun missionRow(m: Mission) = Ui.column(this, 2).apply {
+        setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8))
+        addView(Ui.text(context, m.name, 17f, bold = true))
+        addView(Ui.text(context, m.times.sortedBy { it.minute }.joinToString("  ·  ") { "%02d:%02d".format(it.hour, it.min) } +
+            if (m.steps.isNotEmpty()) "  ·  ${m.steps.size} passos" else "", 14f, Ui.MUTED))
+        setOnClickListener { editMission(m) }
+    }
 
     private fun editMission(existing: Mission?) {
         val times = (existing?.times ?: listOf(MTime((1..7).toSet(), 18 * 60))).toMutableList()
@@ -2084,6 +2183,7 @@ class MainActivity : AppCompatActivity() {
 
             }
             2 -> {
+                page.addView(autoCard())
                 page.addView(W.card(this) {
                     addView(W.body(context, "Treino caseiro").also {
                         W.addHelp(it, "Treino caseiro", "Os exercícios que aparecem no botão \"Começar treino\" do " +
@@ -2217,6 +2317,7 @@ class MainActivity : AppCompatActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         when (requestCode) {
             REQ_LOCATION -> if (Gym.hasForeground(this)) saveGym()
+            REQ_LOCATION_GYM_ON -> if (Gym.hasForeground(this)) gymOn()
             REQ_LOCATION_HOME -> if (Gym.hasForeground(this)) saveHome()
             REQ_BG_LOCATION -> { Gym.register(this); render() }
             REQ_CAMERA -> render()
@@ -2241,6 +2342,7 @@ class MainActivity : AppCompatActivity() {
         private const val REQ_LOCATION = 12
         private const val REQ_BG_LOCATION = 13
         private const val REQ_LOCATION_HOME = 16
+        private const val REQ_LOCATION_GYM_ON = 17
         private const val HELP_PERMS = "Tudo a verde = o alarme e o bloqueio funcionam a sério. Toca em " +
             "\"Ativar\" nas que estão a vermelho.\n\n" +
             "Se aparecer \"Definição restrita\": Definições › Aplicações › LOCK Down › ⋮ › Permitir definições restritas.\n\n" +
@@ -2311,8 +2413,10 @@ class MainActivity : AppCompatActivity() {
             "duas vezes.\n\nPara ligar outra app: docs/LIGACOES.md no GitHub do LOCK Down."
         private const val HELP_AUTO = "Samsung Health / Fitbit: os treinos que o relógio regista dão pontos sozinhos " +
             "(300 kcal = 300 pontos = 30 min). A app verifica de 15 em 15 min. Treinos escritos à mão não contam.\n\n" +
-            "Ginásio: ficar entre 20 min e 3 h no ginásio dá 5 pontos por minuto (até 300 por visita). Se o relógio " +
-            "também registar o treino, conta só o maior dos dois."
+            "Ginásio: guarda aqui o sítio quando lá estiveres. Depois, no Treino, ligas \"Estou no ginásio\" ao chegar.""
+        private const val HELP_GYM = "Liga quando chegares: confirmo pela localização que estás no ginásio e começo a contar.\n\n" +
+            "Pelo menos 20 min dão 5 pontos por minuto (até 300 por visita). De 10 em 10 min confirmo que ainda lá estás; " +
+            "se saíres sem desligar, acabo a contagem sozinho.\n\nSe o relógio também registar o treino, conta só o maior dos dois."
         const val RELEASE_URL = "https://github.com/MrSr101/LOCK-DOWN/releases/tag/ultima"
     }
 }
