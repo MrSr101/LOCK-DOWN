@@ -102,6 +102,19 @@
             android:taskAffinity="pt.lockdown.app.bloqueio"
             android:theme="@style/Theme.LockDown.Block" />
 
+        <!-- Luz ao acordar: 10 min antes do alarme, por cima do ecrã bloqueado -->
+        <activity
+            android:name=".SunriseActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:showWhenLocked="true"
+            android:taskAffinity="pt.lockdown.app.sol"
+            android:theme="@style/Theme.LockDown.Block"
+            android:turnScreenOn="true"
+            tools:ignore="DiscouragedApi,LockedOrientationActivity" />
+
         <activity
             android:name=".WorkoutActivity"
             android:exported="false"
@@ -170,6 +183,10 @@
 
         <receiver
             android:name=".UpdateReceiver"
+            android:exported="false" />
+
+        <receiver
+            android:name=".HomeReceiver"
             android:exported="false" />
 
         <receiver

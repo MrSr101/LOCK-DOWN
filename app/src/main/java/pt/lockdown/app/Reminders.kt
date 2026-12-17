@@ -61,9 +61,11 @@ object Reminders {
             if (Night.plugged(ctx)) {
                 p.markCharged(night)
                 val n = p.nightStreak
+                val noNote = p.tomorrowNote.isBlank()
                 notify(ctx, ID_BED, CH_BED, "🌙 Boa noite!",
-                    "🔌 A carregar longe da cama." + if (n > 1) " $n noites seguidas." else "",
-                    open(ctx, MainActivity.TAB_DESPERTAR, 2), silent = true, timeoutMs = 20 * 60_000L)
+                    "🔌 A carregar longe da cama." + (if (n > 1) " $n noites seguidas." else "") +
+                        (if (noNote) "\n✍️ Toca para escreveres a frase para amanhã." else ""),
+                    open(ctx, MainActivity.TAB_DESPERTAR, if (noNote) 0 else 2), silent = true, timeoutMs = 20 * 60_000L)
             } else if (System.currentTimeMillis() - p.lastBedReminder >= Plan.BED_NAG_EVERY_MS) {
                 p.lastBedReminder = System.currentTimeMillis()
                 notify(ctx, ID_BED, CH_BED, "🌙 Hora de deitar",

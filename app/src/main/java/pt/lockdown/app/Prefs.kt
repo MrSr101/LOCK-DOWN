@@ -696,6 +696,67 @@ class Prefs(ctx: Context) {
     val nightStreak get() = Streaks.current(chargedNights)
     val bestNightStreak get() = maxOf(Streaks.best(chargedNights), int("bestNightStreak", 0))
 
+    // ---------- Manhã ----------
+
+    /** Luz ao acordar: o ecrã clareia devagar nos 10 minutos antes do alarme. */
+    var sunriseOn: Boolean
+        get() = bool("sunriseOn", true)
+        set(v) = put("sunriseOn", v)
+
+    /** Frase que escreveste para ti; aparece quando o alarme toca e apaga-se depois. */
+    var tomorrowNote: String
+        get() = str("tomorrowNote").orEmpty()
+        set(v) = put("tomorrowNote", v.take(200))
+
+    /** Perder pontos por cada minuto que demoras a ficar acordado. */
+    var penaltyOn: Boolean
+        get() = bool("penaltyOn", true)
+        set(v) = put("penaltyOn", v)
+    var penaltyGrace: Int
+        get() = int("penaltyGrace", Morning.GRACE_DEFAULT)
+        set(v) = put("penaltyGrace", v.coerceIn(0, 15))
+    /** Quando o alarme começou a tocar (0 = não está a tocar). */
+    var ringSince: Long
+        get() = long("ringSince")
+        set(v) = put("ringSince", v)
+
+    /** Tira pontos (e os minutos que valem). Os "pontos hoje" podem ficar negativos. */
+    fun losePoints(points: Int) = synchronized(BANK) {
+        if (points <= 0) return@synchronized
+        bankMs -= points * 6_000L
+        val today = today()
+        val before = if (str("pointsDay") == today) int("pointsToday", 0) else 0
+        put("pointsDay", today)
+        put("pointsToday", before - points)
+        addDay("pts", LocalDate.now(), -points.toLong())
+        addDay("lost", LocalDate.now(), points.toLong())
+    }
+
+    /** Primeiro passo: sair de casa e abrir o Duolingo logo depois de acordar dão pontos. */
+    var firstStepOn: Boolean
+        get() = bool("firstStepOn", true)
+        set(v) = put("firstStepOn", v)
+    /** Quando desligaste o último alarme (começa a contar o primeiro passo). */
+    var wokeAt: Long
+        get() = long("wokeAt")
+        set(v) = put("wokeAt", v)
+    /** O que já ganhaste hoje no primeiro passo ("casa", "duo"). */
+    val firstStepGot: Set<String>
+        get() = if (str("firstStepDay") == today()) p.getStringSet("firstStepGot", emptySet()) ?: emptySet() else emptySet()
+    fun markFirstStep(key: String): Boolean {
+        val got = firstStepGot
+        if (key in got) return false
+        p.edit().putString("firstStepDay", today()).putStringSet("firstStepGot", got + key).apply()
+        return true
+    }
+    var homeLat: Double
+        get() = java.lang.Double.longBitsToDouble(long("homeLat", java.lang.Double.doubleToLongBits(Double.NaN)))
+        set(v) = put("homeLat", java.lang.Double.doubleToLongBits(v))
+    var homeLon: Double
+        get() = java.lang.Double.longBitsToDouble(long("homeLon", java.lang.Double.doubleToLongBits(Double.NaN)))
+        set(v) = put("homeLon", java.lang.Double.doubleToLongBits(v))
+    val hasHome get() = !homeLat.isNaN() && !homeLon.isNaN()
+
     companion object {
         const val CONTAS = "contas"
         const val MEMORIA = "memoria"

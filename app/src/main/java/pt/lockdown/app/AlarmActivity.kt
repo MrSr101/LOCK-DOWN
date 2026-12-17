@@ -65,6 +65,16 @@ class AlarmActivity : Activity() {
         header = Ui.text(this, "", 18f, Ui.MUTED).apply { gravity = Gravity.CENTER }
         body = FrameLayout(this)
         root.addView(clock, LinearLayout.LayoutParams(-1, -2))
+        // A frase que escreveste ontem à noite para ti.
+        val note = prefs.tomorrowNote.trim()
+        if (note.isNotEmpty() && !practice && AlarmService.currentMode == AlarmService.MODE_ALARM) {
+            root.addView(Ui.card(this).apply {
+                addView(Ui.text(context, "De ti, ontem à noite", 13f, Ui.MUTED))
+                addView(Ui.text(context, "“$note”", 20f, Ui.TEXT).apply {
+                    setTypeface(typeface, android.graphics.Typeface.ITALIC)
+                })
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
         root.addView(body, LinearLayout.LayoutParams(-1, -2))
         if (!intent.getBooleanExtra(EXTRA_SQUAT_TEST, false)) {
@@ -187,10 +197,22 @@ class AlarmActivity : Activity() {
     private fun allDone() {
         val mode = AlarmService.currentMode
         var streak = 0
+        var lost = 0
+        var lostMin = 0
         if (!practice) {
             // só conta agachamentos se os fizeste (a confirmação de acordado não tem)
             if (Challenge.SQUATS in AlarmState.queue) prefs.totalSquats += prefs.squatReps
             if (mode == AlarmService.MODE_ALARM) {
+                // Cada minuto a mais até ficares acordado custa pontos (depois da folga).
+                val since = prefs.ringSince
+                prefs.ringSince = 0L
+                if (prefs.penaltyOn && since > 0L) {
+                    lost = Morning.penalty(System.currentTimeMillis() - since, prefs.penaltyGrace)
+                    lostMin = ((System.currentTimeMillis() - since) / 60_000L).toInt()
+                    if (lost > 0) prefs.losePoints(lost)
+                }
+                prefs.tomorrowNote = "" // a frase já foi lida
+                FirstStep.start(this)
                 streak = prefs.recordWake()
                 Night.dndOff(this) // bom dia: o "Não incomodar" da noite desliga-se
                 Reminders.morning(this) // lista das missões de hoje
@@ -211,7 +233,8 @@ class AlarmActivity : Activity() {
             mode == AlarmService.MODE_ALARM && prefs.checkInOn ->
                 "Bom dia! Daqui a ${prefs.checkInMinutes} minutos pergunto se continuas acordado.$streakText"
             else -> "Bom dia!$streakText"
-        }
+        } + (if (lost > 0) "\nDemoraste $lostMin min a acordar: −$lost pontos." else "") +
+            (if (mode == AlarmService.MODE_ALARM && !practice) FirstStep.untilText(this)?.let { "\n$it" } ?: "" else "")
         val today = java.time.LocalDate.now().toString()
         if (mode == AlarmService.MODE_ALARM && prefs.moodAsked != today) { askMood(msg); return }
         body.addView(Ui.text(this, msg, 24f, bold = true).apply { gravity = Gravity.CENTER })

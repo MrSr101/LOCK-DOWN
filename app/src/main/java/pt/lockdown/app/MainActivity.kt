@@ -486,10 +486,80 @@ class MainActivity : AppCompatActivity() {
                 addView(W.body(context, "${dayName(at)} · daqui a ${untilText(at)}", muted = true))
             }
         })
+        page.addView(noteCard())
         for (a in prefs.alarms) page.addView(alarmCard(a))
         page.addView(W.button(this, "Testar o alarme agora", R.drawable.ic_alarm, outlined = true) {
             AlarmService.start(this, AlarmService.MODE_TEST)
         })
+        page.addView(morningCard())
+    }
+
+    /** Frase para o eu de amanhã: aparece quando o alarme tocar. */
+    private fun noteCard(): View = W.card(this) {
+        addView(W.title(context, "Frase para amanhã", "Escreve uma frase para ti, à noite. Aparece no ecrã quando o " +
+            "alarme tocar e apaga-se depois de o desligares.\n\nExemplo: \"Levanta-te já, hoje vais ao ginásio às 9.\""))
+        val til = TextInputLayout(context).apply { hint = "O que queres ler amanhã quando acordares?" }
+        val input = TextInputEditText(til.context).apply {
+            setText(prefs.tomorrowNote)
+            maxLines = 4
+            filters = arrayOf(android.text.InputFilter.LengthFilter(200))
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                override fun afterTextChanged(s: Editable?) { prefs.tomorrowNote = s?.toString().orEmpty() }
+            })
+        }
+        til.addView(input)
+        addView(til, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    /** Luz ao acordar, pontos perdidos por demorar e primeiro passo. */
+    private fun morningCard(): View = W.card(this) {
+        addView(W.title(context, "Manhã"))
+        addView(W.switchRow(context, "Luz ao acordar", prefs.sunriseOn, help = "${Morning.SUNRISE_MIN} minutos antes do " +
+            "alarme o ecrã acende quase apagado e vai clareando, como um nascer do sol.\n\nSó acontece com o ecrã " +
+            "desligado. \"Desligar a luz\" apaga-a (o alarme toca na mesma).") {
+            prefs.sunriseOn = it; Scheduler.scheduleAlarm(context); render()
+        })
+        addView(W.switchRow(context, "Perder pontos se demorar", prefs.penaltyOn, help = "Cada minuto a mais até " +
+            "desligares o alarme (com os desafios feitos) custa ${Morning.PENALTY_PER_MIN} pontos = 1 min de apps.\n\n" +
+            "Os minutos de folga não contam: é o tempo de fazer os desafios.") {
+            prefs.penaltyOn = it; render()
+        })
+        if (prefs.penaltyOn) addView(W.stepper(context, "Minutos de folga", "${prefs.penaltyGrace}",
+            { prefs.penaltyGrace -= 1; render() }, { prefs.penaltyGrace += 1; render() }))
+        addView(W.switchRow(context, "Primeiro passo", prefs.firstStepOn, help = "Até ${Morning.FIRST_STEP_MIN} minutos " +
+            "depois de desligares o alarme: sair de casa dá +${Morning.LEAVE_HOME_PTS} pontos e abrir o Duolingo dá " +
+            "+${Morning.DUOLINGO_PTS}. Cada um conta uma vez por dia.\n\nPara a saída de casa contar, guarda a casa " +
+            "(precisa da localização \"sempre\", como o ginásio).") {
+            prefs.firstStepOn = it; render()
+        })
+        if (prefs.firstStepOn) {
+            addView(W.statusDot(context, prefs.hasHome && Gym.hasBackground(context),
+                if (prefs.hasHome) "Casa guardada" else "Casa por guardar"))
+            if (prefs.hasHome && !Gym.hasBackground(context)) addView(W.button(context, "Permitir localização \"sempre\"") {
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+            })
+            addView(W.button(context, if (prefs.hasHome) "Estou em casa: mudar para aqui" else "Estou em casa agora",
+                outlined = prefs.hasHome) {
+                if (!Gym.hasForeground(context)) {
+                    requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                        Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION_HOME)
+                } else saveHome()
+            })
+        }
+    }
+
+    private fun saveHome() {
+        Toast.makeText(this, "A procurar a tua localização…", Toast.LENGTH_SHORT).show()
+        FirstStep.setHome(this) { ok ->
+            Toast.makeText(this, if (ok) "Casa guardada ✓" else "Não consegui a localização. Liga o GPS e tenta outra vez.",
+                Toast.LENGTH_LONG).show()
+            if (ok && !Gym.hasBackground(this)) {
+                requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+            }
+            render()
+        }
     }
 
     private fun challengesSection(page: LinearLayout) {
@@ -1319,7 +1389,49 @@ class MainActivity : AppCompatActivity() {
                     else -> apps.filter { it.on }.joinToString(", ") { it.name } + " ✓"
                 }, waiting > 0)
             },
+            Category(R.drawable.ic_delete, "Limpeza", "Apps que já não usas", false),
         )
+    }
+
+    private var cleanupCache: List<AppUse>? = null
+
+    /** Apps que não abres há mais de 30 dias: tocar abre a página da app para a desinstalares. */
+    private fun cleanupPage(page: LinearLayout) {
+        val card = W.card(this) {}
+        page.addView(card)
+        val inner = card.getChildAt(0) as? LinearLayout ?: return
+        val cached = cleanupCache
+        if (cached == null) {
+            inner.addView(W.body(this, "A ver as tuas apps…", muted = true))
+            scope.launch {
+                val apps = withContext(Dispatchers.Default) { try { Cleanup.load(this@MainActivity) } catch (_: Exception) { emptyList() } }
+                cleanupCache = apps
+                if (tab == TAB_DEFINICOES && settingsSection == SETTINGS_CLEAN) render()
+            }
+            return
+        }
+        val now = System.currentTimeMillis()
+        val unused = Cleanup.unused(cached, now)
+        if (unused.isEmpty()) {
+            inner.addView(W.statusDot(this, true, "Usaste todas as tuas apps no último mês ✓"))
+            return
+        }
+        inner.addView(W.body(this, "${unused.size} apps sem uso há mais de ${Cleanup.DAYS} dias · " +
+            "${Cleanup.size(unused.sumOf { it.bytes })} no total. Toca numa para a desinstalar.", muted = true))
+        for (a in unused) inner.addView(Ui.row(this, 12).apply {
+            setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8))
+            addView(ImageView(context).apply {
+                try { setImageDrawable(packageManager.getApplicationIcon(a.pkg)) } catch (_: Exception) {}
+            }, LinearLayout.LayoutParams(Ui.dp(context, 36), Ui.dp(context, 36)))
+            val texts = Ui.column(context, 2)
+            texts.addView(Ui.text(context, a.name, 16f, bold = true))
+            texts.addView(Ui.text(context, "${Cleanup.ago(a.lastUsed, now)} · ${Cleanup.size(a.bytes)}", 13f, Ui.MUTED))
+            addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+            setOnClickListener {
+                cleanupCache = null // ao voltar, volta a ver
+                tryStart { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${a.pkg}"))) }
+            }
+        })
     }
 
     private fun openSettings(section: Int) {
@@ -1413,6 +1525,7 @@ class MainActivity : AppCompatActivity() {
         }))
         when (settingsSection) {
             SETTINGS_LINKS -> linksPage(page)
+            SETTINGS_CLEAN -> cleanupPage(page)
             3 -> {
                 page.addView(W.card(this) {
                     addView(W.stepper(context, "Avisar antes (horas)", "${prefs.missionPreHours}",
@@ -1590,6 +1703,7 @@ class MainActivity : AppCompatActivity() {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         when (requestCode) {
             REQ_LOCATION -> if (Gym.hasForeground(this)) saveGym()
+            REQ_LOCATION_HOME -> if (Gym.hasForeground(this)) saveHome()
             REQ_BG_LOCATION -> { Gym.register(this); render() }
             REQ_CAMERA -> render()
         }
@@ -1605,11 +1719,13 @@ class MainActivity : AppCompatActivity() {
         const val EXTRA_SECTION = "section"
         /** Definições › Ligações (a 6.ª categoria). */
         const val SETTINGS_LINKS = 5
+        const val SETTINGS_CLEAN = 6
         private const val REQ_CAMERA = 14
         private const val REQ_NOTIF = 10
         private const val REQ_HEALTH = 11
         private const val REQ_LOCATION = 12
         private const val REQ_BG_LOCATION = 13
+        private const val REQ_LOCATION_HOME = 16
         private const val HELP_PERMS = "Tudo a verde = o alarme e o bloqueio funcionam a sério. Toca em " +
             "\"Ativar\" nas que estão a vermelho.\n\n" +
             "Se aparecer \"Definição restrita\": Definições › Aplicações › LOCK Down › ⋮ › Permitir definições restritas.\n\n" +

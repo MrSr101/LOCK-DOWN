@@ -175,6 +175,8 @@ class BlockService : Service() {
 
         val t = LocalTime.now()
         val prefs = Prefs(this)
+        // Primeiro passo: abrir o Duolingo logo depois de acordar dá pontos.
+        if (foreground == Duolingo.PACKAGE && Morning.inFirstStep(prefs.wokeAt, now)) FirstStep.duolingoOpened(this)
         val blocked = prefs.effectiveBlocked(now)
         val duoDone = if (foreground in blocked) duolingoDoneCached(now) else true
         val fg = foreground?.takeIf { it != homePkg }

@@ -18,6 +18,15 @@ class AlarmReceiver : BroadcastReceiver() {
             }
             MODE_REMINDERS -> Reminders.tick(ctx)
             MODE_FOCUS_END -> Gamify.finishFocus(ctx)
+            MODE_SUNRISE -> {
+                val p = Prefs(ctx)
+                val id = intent.getIntExtra(EXTRA_ALARM_ID, 0)
+                val a = p.alarms.firstOrNull { it.id == id }
+                val at = a?.let { Scheduler.next(it) }
+                    ?.atZone(java.time.ZoneId.systemDefault())?.toInstant()?.toEpochMilli()
+                if (at != null && p.sunriseOn && !p.paused && !p.ringing &&
+                    at - System.currentTimeMillis() in 0..(Morning.SUNRISE_MIN + 1) * 60_000L) Sunrise.start(ctx, at)
+            }
         }
     }
 
@@ -27,6 +36,7 @@ class AlarmReceiver : BroadcastReceiver() {
         const val MODE_WATCHDOG = "watchdog"
         const val MODE_REMINDERS = "avisos"
         const val MODE_FOCUS_END = "foco"
+        const val MODE_SUNRISE = "sol"
     }
 }
 

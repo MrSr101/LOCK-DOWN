@@ -79,6 +79,12 @@ class AlarmService : Service() {
             prefs.ringing = true
             prefs.ringingMode = mode
         }
+        if (mode == MODE_ALARM) {
+            // Começa a contar o tempo até acordares (se o alarme recomeçar depois de a app ser parada, continua).
+            val since = prefs.ringSince
+            if (since == 0L || System.currentTimeMillis() - since > 6 * 60 * 60_000L) prefs.ringSince = System.currentTimeMillis()
+            Sunrise.stop(this)
+        }
         if (fresh || intent != null) {
             AlarmState.queue = emptyList()
             AlarmState.done = 0
@@ -129,6 +135,7 @@ class AlarmService : Service() {
         currentMode = MODE_ALARM
         Prefs(this).ringingMode = MODE_ALARM
         Prefs(this).loseWakeToday() // voltaste a adormecer: hoje não conta para a sequência
+        Prefs(this).let { if (it.ringSince == 0L) it.ringSince = System.currentTimeMillis() }
         AlarmState.queue = emptyList()
         AlarmState.done = 0
         startedAt = SystemClock.elapsedRealtime()
@@ -232,7 +239,7 @@ class AlarmService : Service() {
 
     private fun finishRinging() {
         val wasReal = currentMode != null && currentMode != MODE_TEST
-        Prefs(this).apply { ringing = false; ringingMode = null }
+        Prefs(this).apply { ringing = false; ringingMode = null; ringSince = 0L }
         if (wasReal) {
             Scheduler.cancelRetry(this) // já não é preciso o alarme de reserva
             Scheduler.scheduleAlarm(this)

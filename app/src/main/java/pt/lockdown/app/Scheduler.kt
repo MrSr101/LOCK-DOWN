@@ -15,6 +15,7 @@ object Scheduler {
     private const val REQ_REMINDERS = 4
     private const val REQ_FOCUS = 5
     private const val REQ_ALARM_BASE = 1000
+    private const val REQ_SUNRISE_BASE = 3000
 
     /** Próxima hora de alarme depois de [now], ou null se não houver dias escolhidos. */
     fun nextAlarm(now: LocalDateTime, hour: Int, minute: Int, days: Set<Int>): LocalDateTime? {
@@ -54,6 +55,7 @@ object Scheduler {
         for (id in 1..200) {
             if (alarms.none { it.id == id && it.enabled }) {
                 pending(ctx, REQ_ALARM_BASE + id, AlarmService.MODE_ALARM, id, create = false)?.let { am(ctx).cancel(it) }
+                pending(ctx, REQ_SUNRISE_BASE + id, AlarmReceiver.MODE_SUNRISE, id, create = false)?.let { am(ctx).cancel(it) }
             }
         }
         for (a in alarms) scheduleOne(ctx, a)
@@ -62,8 +64,14 @@ object Scheduler {
     fun scheduleOne(ctx: Context, a: AlarmDef) {
         val op = pending(ctx, REQ_ALARM_BASE + a.id, AlarmService.MODE_ALARM, a.id)!!
         am(ctx).cancel(op)
+        val sun = pending(ctx, REQ_SUNRISE_BASE + a.id, AlarmReceiver.MODE_SUNRISE, a.id)!!
+        am(ctx).cancel(sun)
         val t = next(a) ?: return
-        setAlarmClock(ctx, toMillis(t), op)
+        val at = toMillis(t)
+        setAlarmClock(ctx, at, op)
+        // Luz ao acordar: 10 minutos antes (se ainda faltar tanto).
+        val sunAt = at - Morning.SUNRISE_MIN * 60_000L
+        if (Prefs(ctx).sunriseOn && sunAt > System.currentTimeMillis() + 5_000L) exact(ctx, sunAt, sun)
     }
 
     /** Alarme de reserva: volta a tocar daqui a [delayMs] se a app for parada a meio do alarme. */
