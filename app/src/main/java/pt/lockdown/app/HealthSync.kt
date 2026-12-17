@@ -101,6 +101,10 @@ object HealthSync {
             ReadRecordsRequest(ExerciseSessionRecord::class, TimeRangeFilter.between(since, now))
         ).records
 
+        // Para o "Está tudo a funcionar?": o último treino que chegou do relógio (a Fitbit às vezes só manda calorias).
+        sessions.filter { it.metadata.recordingMethod != Metadata.RECORDING_METHOD_MANUAL_ENTRY }
+            .maxOfOrNull { it.endTime.toEpochMilli() }
+            ?.let { if (it > prefs.lastHealthWorkout) prefs.lastHealthWorkout = it }
         val done = prefs.healthProcessed.toMutableSet()
         val result = mutableListOf<Workout>()
         for (s in sessions) {

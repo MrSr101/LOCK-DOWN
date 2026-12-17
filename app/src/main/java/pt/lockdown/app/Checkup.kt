@@ -82,7 +82,9 @@ object Checkup {
             !health.workouts -> Item("Relógio (Fitbit / Samsung Health)", State.BAD,
                 "Falta autorizar o LOCK Down a ler treinos e calorias.", Fix.HEALTH, "Autorizar")
             else -> {
-                val last = p.lastHealthSync.takeIf { it > 0 }?.let { "Última leitura ${whenText(it)}" } ?: "Ainda sem leituras"
+                val last = (p.lastHealthSync.takeIf { it > 0 }?.let { "Última leitura ${whenText(it)}" } ?: "Ainda sem leituras") +
+                    (p.lastHealthWorkout.takeIf { it > 0 }?.let { " · último treino do relógio ${whenText(it)}" }
+                        ?: " · ainda não chegou nenhum treino do relógio")
                 val err = p.healthError?.let { " · erro: $it" } ?: ""
                 if (!health.background) Item("Relógio (Fitbit / Samsung Health)", State.WARN,
                     "$last. Só lê com o LOCK Down aberto: falta \"ler em segundo plano\".$err", Fix.HEALTH, "Autorizar")
