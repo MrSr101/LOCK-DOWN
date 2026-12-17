@@ -66,6 +66,8 @@ dependencies {
     implementation("androidx.camera:camera-camera2:1.4.2")
     implementation("androidx.camera:camera-lifecycle:1.4.2")
     implementation("androidx.camera:camera-view:1.4.2")
+    // ListenableFuture da CameraX (antes vinha sem querer com a MediaPipe)
+    implementation("com.google.guava:listenablefuture:1.0")
     // Modelo da foto: LiteRT que vem com o Google Play (a MediaPipe punha 14 MB de biblioteca na app)
     implementation("com.google.android.gms:play-services-tflite-java:16.5.0")
     // QR do autenticador da pessoa de confiança (emergência)
