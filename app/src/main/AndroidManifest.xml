@@ -4,6 +4,8 @@
 
     <!-- Atualização automática a partir do GitHub -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Microfone do assistente: só ouve enquanto o botão está carregado -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <!-- Despertador -->
@@ -55,6 +57,9 @@
         </intent>
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
         </intent>
         <!-- Para mostrar a lista de apps que podes bloquear -->
         <intent>
@@ -131,6 +136,7 @@
         <activity
             android:name=".AssistantActivity"
             android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize" />
 
         <activity

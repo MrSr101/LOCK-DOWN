@@ -50,8 +50,9 @@ object BlockRules {
      * PASS = a usar tempo comprado na loja para esta app; FOCUS = modo foco (só apps permitidas);
      * CLOCK = a data/hora do telemóvel está em manual (as apps bloqueadas ficam fechadas até voltar a automática).
      * MINDFUL não sai de [decide]: é o serviço a mostrar a pausa consciente antes de SPENDING.
+     * BREAK (pausa obrigatória depois de X min seguidos) e MISSION (missão em atraso tapa tudo) também vêm do serviço.
      */
-    enum class Verdict { ALLOWED, NIGHT, NO_TIME, NEED_DUOLINGO, SPENDING, PASS, FOCUS, MINDFUL, CLOCK }
+    enum class Verdict { ALLOWED, NIGHT, NO_TIME, NEED_DUOLINGO, SPENDING, PASS, FOCUS, MINDFUL, CLOCK, BREAK, MISSION }
 
     fun decide(
         pkg: String?,

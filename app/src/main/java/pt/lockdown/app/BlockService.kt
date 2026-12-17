@@ -183,6 +183,15 @@ class BlockService : Service() {
         var verdict = BlockRules.decide(fg, blocked, t.hour, t.minute, prefs.bankMs, prefs.paused, duoDone,
             focus = prefs.focusActive, focusAllowed = prefs.focusAllowed, passMs = fg?.let { prefs.passMs(it) } ?: 0L,
             clockOk = autoClock(now))
+        var target = fg
+        // Missão em atraso: tapa tudo (também o ecrã inicial) até estar feita, menos chamadas, mapas e o LOCK Down.
+        if (foreground != null && foreground !in Overdue.SAFE && overdue(prefs, now) != null && !inCall()) {
+            verdict = BlockRules.Verdict.MISSION
+            target = foreground
+        }
+        // Pausa obrigatória depois de X minutos seguidos nas apps marcadas (mesmo com minutos no banco).
+        if ((verdict == BlockRules.Verdict.SPENDING || verdict == BlockRules.Verdict.PASS) &&
+            prefs.sessionLimit > 0 && Session.onBreak(prefs.session, now)) verdict = BlockRules.Verdict.BREAK
         // Pausa consciente: antes de gastar minutos, 10 segundos para pensar.
         if (verdict == BlockRules.Verdict.SPENDING && fg != null && prefs.mindfulOn) {
             val last = mindfulOk[fg]
@@ -193,6 +202,9 @@ class BlockService : Service() {
             val spent = (now - lastSpend).coerceIn(0L, 2_000L)
             prefs.usePass(fg, spent)
             pendingUsed += spent
+        }
+        if (verdict == BlockRules.Verdict.PASS || verdict == BlockRules.Verdict.SPENDING) {
+            countSession(prefs, now, (now - lastSpend).coerceIn(0L, 2_000L))
         }
         if (verdict == BlockRules.Verdict.SPENDING) {
             // Estás a gastar minutos ganhos: desconta o tempo desde a última verificação.
@@ -209,7 +221,8 @@ class BlockService : Service() {
         if (now < suppressUntil) return
         when (verdict) {
             BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO,
-            BlockRules.Verdict.FOCUS, BlockRules.Verdict.CLOCK, BlockRules.Verdict.MINDFUL -> cover(fg!!, verdict, now)
+            BlockRules.Verdict.FOCUS, BlockRules.Verdict.CLOCK, BlockRules.Verdict.MINDFUL,
+            BlockRules.Verdict.BREAK, BlockRules.Verdict.MISSION -> cover(target!!, verdict, now)
             else -> {
                 // O ecrã de bloqueio acabou de abrir mas ainda não se desenhou: a camada fica mais um pouco.
                 val opening = foreground == packageName && !BlockActivity.drawn && now - lastLaunch < 2_000L
@@ -217,6 +230,42 @@ class BlockService : Service() {
             }
         }
     }
+
+    /** Soma o tempo seguido nas apps marcadas; avisa 5 e 1 min antes e começa a pausa no limite. */
+    private fun countSession(prefs: Prefs, now: Long, spent: Long) {
+        val limit = prefs.sessionLimit
+        if (limit <= 0) return
+        val step = Session.use(prefs.session, now, spent, limit, prefs.sessionBreak)
+        prefs.session = step.state
+        step.warn?.let { m ->
+            val msg = "Pausa de ${prefs.sessionBreak} min daqui a ${Warnings.text(m)}"
+            Warnings.notify(this, "⏸️ $msg", "Já estás quase $limit min seguidos nas apps. Acaba o que estás a ver.")
+            android.widget.Toast.makeText(this, "LOCK Down: $msg", android.widget.Toast.LENGTH_LONG).show()
+        }
+        if (step.breakStarted) {
+            Warnings.notify(this, "⏸️ Pausa de ${prefs.sessionBreak} min",
+                "Estiveste $limit min seguidos nas apps. Voltam a abrir às ${clock(step.state.breakUntil)}.")
+        }
+    }
+
+    private var overdueAt = 0L
+    private var overdueOcc: Occ? = null
+
+    /** A missão em atraso que tapa o ecrã (vista de segundo a segundo, para não ler tudo a cada 0,3 s). */
+    private fun overdue(prefs: Prefs, now: Long): Occ? {
+        if (now - overdueAt > 1_000L || now < overdueAt) {
+            overdueAt = now
+            overdueOcc = try { overdueNow(prefs) } catch (_: Exception) { null }
+        }
+        return overdueOcc
+    }
+
+    /** Numa chamada (normal, WhatsApp, Meet…) nunca se tapa nada. */
+    private fun inCall(): Boolean = try {
+        val mode = getSystemService(android.media.AudioManager::class.java).mode
+        mode == android.media.AudioManager.MODE_IN_CALL || mode == android.media.AudioManager.MODE_IN_COMMUNICATION ||
+            mode == android.media.AudioManager.MODE_RINGTONE
+    } catch (_: Exception) { false }
 
     private var overlayPkg: String? = null
     private var lastLaunch = 0L
@@ -400,6 +449,28 @@ class BlockService : Service() {
         }
 
         /** Tempo gasto hoje nas apps bloqueadas (inclui o que ainda não foi guardado). */
+        fun clock(ms: Long): String = java.time.Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
+            .toLocalTime().format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
+
+        /** A missão mais antiga por fazer que já devia tapar o ecrã (ou null). */
+        fun overdueNow(p: Prefs): Occ? {
+            val delay = p.coverDelay
+            if (delay < 0 || p.paused || p.focusActive) return null
+            val dt = java.time.LocalDateTime.now()
+            val today = dt.toLocalDate()
+            val nowMin = dt.hour * 60 + dt.minute
+            val bed = Night.bedMinute(p)
+            if (!Overdue.allowedNow(nowMin, bed, p.morningSent == today.toString())) return null
+            val ms = System.currentTimeMillis()
+            return p.occurrencesOn(today).filter { o ->
+                Overdue.due(o.minute, nowMin, bed, delay) && !p.isDone(o, today) &&
+                    !(p.doKey == o.key && p.doUntil > ms) // a fazer com o temporizador
+            }.minByOrNull { it.minute }
+        }
+
+        /** Esquece a missão guardada (ex.: acabou de ser marcada como feita). */
+        fun refreshOverdue() { instance?.overdueAt = 0L }
+
         fun usedToday(ctx: Context): Long =
             (Prefs(ctx).dayLog("used")[java.time.LocalDate.now()] ?: 0L) + (instance?.pendingUsed ?: 0L)
 

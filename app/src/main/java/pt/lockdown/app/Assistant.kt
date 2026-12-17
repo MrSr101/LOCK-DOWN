@@ -1,20 +1,29 @@
 package pt.lockdown.app
 
+import android.Manifest
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
 import android.text.InputType
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.inputmethod.EditorInfo
-import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +36,7 @@ import org.json.JSONObject
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
+import java.util.Locale
 
 /**
  * Assistente dentro da app (Gemini, com a chave do David): responde a dúvidas sobre o LOCK Down e marca
@@ -45,29 +55,41 @@ Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Miss
 - Bloqueio: as apps escolhidas estão fechadas o dia todo; das 11:00 às 22:00 abrem enquanto houver minutos (e o Duolingo do dia
   feito); das 22:00 às 11:00 sempre fechadas. Tirar uma app da lista só conta 24 h depois. Pausa consciente de 10 s.
   Com a hora do telemóvel em manual, as apps ficam fechadas.
+  Máximo seguido (Bloquear): no máximo 30 min seguidos nas apps (ajustável); depois fecham e há uma pausa obrigatória
+  (15 min por defeito), mesmo com minutos. Avisa 5 e 1 min antes. Só recomeça a conta depois de estar a pausa toda fora.
 - Alarme: agachamentos (acelerómetro) + desafios (contas, memória, frase, números por ordem) + foto opcional de um objeto.
   Só o botão "Silenciar" (muda de sítio) cala o alarme; volta a tocar após 10 s sem mexer. Luz ao acordar 10 min antes.
   Frase para amanhã no Despertar. Confirmação de acordado X min depois.
 - Missões: cada missão tem horas e dias, passos pequenos e o botão ▶ "Estou a fazer" (tempo à escolha, círculo a encolher,
   lembretes em voz alta de 5 em 5 min). Avisos antes, à hora, depois de 30 em 30 min e de 5 em 5 min.
+  Ecrã inteiro (Definições › Missões): uma missão por fazer tapa o telemóvel 30 min depois da hora (ajustável) até
+  carregar em "Já fiz" (mantido) ou "Estou a fazer". Nunca tapa chamadas, mapas, SOS nem o LOCK Down; nunca de noite.
 - Final do dia: hora de deitar, pôr o telemóvel a carregar longe da cama, "Não incomodar", resumo semanal ao domingo.
 - Loja: trocar pontos por recompensas dele ou por tempo numa app. Progresso: nível, medalhas, como acorda, gráfico.
 - Emergência: a pessoa de confiança tem um código no autenticador dela; com o código, tudo pausa 1 hora.
 - Definições: Permissões, Emergência, Treino (exercícios, Duolingo, profundidade dos agachamentos), Missões (avisos),
   Atualizações (a app atualiza-se sozinha do GitHub), Ligações, Limpeza (apps que não usa), Assistente (chave Gemini).
+- Mudar regras: apertar conta já; aliviar ou desligar só conta no dia seguinte.
+- Este assistente: botão redondo em baixo; marca coisas só depois de ele carregar em "Confirmar"; guarda uma pequena
+  memória de preferências que ele vê e apaga em "Memória"; o microfone só ouve enquanto o botão está carregado.
 """
 
-    private fun rules() = """
+    private fun rules(memory: List<String>) = """
 És o assistente do LOCK Down. Falas português de Portugal, tratas o David por tu, com frases curtas e simples
 (ele tem PHDA): no máximo 4 frases ou uma lista curta, um passo de cada vez. Sê motivador sem exagerar.
 Usa as funções para marcar coisas quando ele pedir (missões, despertadores, tarefas com tempo, frase para amanhã,
 recompensas) e "ver_estado" para saber pontos, minutos, missões e alarmes. Se faltar um dado importante (ex.: a hora),
-pergunta só isso. Depois de marcar, diz em poucas palavras o que ficou feito.
+pergunta só isso. As funções que mudam coisas só correm depois de o David carregar em "Confirmar" no ecrã: se ele
+cancelar, não insistas. Depois de marcar, diz em poucas palavras o que ficou feito.
+Quando ele disser uma preferência que vale para sempre (ex.: "não gosto de avisos antes das 9h"), guarda-a com "lembrar";
+se pedir para esqueceres, usa "esquecer". Segue sempre o que está na memória.
 NUNCA dás pontos ou minutos, não desbloqueias apps, não tiras apps do bloqueio, não pausas o alarme nem o bloqueio e
 não mudas as regras: se ele pedir, explica com simpatia que isso não existe de propósito e sugere como ganhar pontos.
 Não inventes funções que a app não tem; se não souberes, diz.
 Hoje é ${LocalDate.now().dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale("pt", "PT"))},
 ${LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}. Dias da semana nas funções: 1 = segunda … 7 = domingo.
+Memória (preferências do David):
+${if (memory.isEmpty()) "(vazia)" else memory.joinToString("\n") { "- $it" }}
 Guia da app:
 $GUIDE
 """
@@ -102,6 +124,10 @@ $GUIDE
         .put(fn("adicionar_recompensa", "Junta uma recompensa à loja (coisa dele, ex.: ver um filme).", JSONObject()
             .put("nome", str("Recompensa, pode começar com um emoji")).put("custo", int("Pontos (100 a 20000)")),
             listOf("nome", "custo")))
+        .put(fn("lembrar", "Guarda uma preferência do David para as próximas conversas (curta, na 3.ª pessoa).",
+            JSONObject().put("texto", str("Ex.: Não gosta de avisos antes das 9h")), listOf("texto")))
+        .put(fn("esquecer", "Apaga da memória as preferências que contêm este texto.",
+            JSONObject().put("texto", str("Parte do que esquecer")), listOf("texto")))
         .put(fn("abrir", "Abre um ecrã da app para ele ver ou mexer.", JSONObject()
             .put("ecra", JSONObject().put("type", "string").put("enum", JSONArray(listOf("despertar", "desafios", "final_do_dia",
                 "bloquear", "missoes", "pontos", "loja", "progresso", "leitura", "definicoes")))), listOf("ecra")))
@@ -194,6 +220,20 @@ $GUIDE
                         .putExtra(MainActivity.EXTRA_SECTION, section).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP))
                     out.put("ok", true)
                 }
+                "lembrar" -> {
+                    val t = args.optString("texto").trim().take(ChatStore.MEMORY_LEN)
+                    if (t.isEmpty()) return out.put("erro", "falta o texto")
+                    val store = ChatStore(act)
+                    store.memory = (store.memory.filterNot { it.equals(t, ignoreCase = true) } + t).takeLast(ChatStore.MEMORY_MAX)
+                    out.put("ok", true)
+                }
+                "esquecer" -> {
+                    val t = args.optString("texto").trim()
+                    val store = ChatStore(act)
+                    val before = store.memory
+                    store.memory = before.filterNot { t.isNotEmpty() && it.contains(t, ignoreCase = true) }
+                    out.put("ok", true).put("apagadas", before.size - store.memory.size)
+                }
                 else -> out.put("erro", "função desconhecida")
             }
         } catch (e: Exception) {
@@ -202,92 +242,284 @@ $GUIDE
         return out
     }
 
+    /** Funções que mudam coisas: só correm depois de o David carregar em "Confirmar". */
+    val NEED_OK = setOf("guardar_missao", "criar_despertador", "comecar_tarefa", "frase_para_amanha", "adicionar_recompensa")
+
+    private val DAYS = listOf("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
+
+    private fun daysText(d: Set<Int>) = when {
+        d.isEmpty() -> "só hoje"
+        d.size == 7 -> "todos os dias"
+        d == setOf(1, 2, 3, 4, 5) -> "dias úteis"
+        d == setOf(6, 7) -> "fins de semana"
+        else -> d.sorted().joinToString(", ") { DAYS[it - 1] }
+    }
+
+    /** O que uma função vai fazer, em português simples (para o cartão de confirmação). */
+    fun describe(name: String, a: JSONObject): String = when (name) {
+        "guardar_missao" -> {
+            val steps = strs(a.optJSONArray("passos"))
+            "Missão \"${a.optString("nome")}\" às ${strs(a.optJSONArray("horas")).joinToString(", ")}, " +
+                daysText(ints(a.optJSONArray("dias"))) + if (steps.isNotEmpty()) "\n   Passos: ${steps.joinToString(" → ")}" else ""
+        }
+        "criar_despertador" -> "Despertador às ${a.optString("hora")}, ${daysText(ints(a.optJSONArray("dias")).ifEmpty { (1..7).toSet() })}" +
+            a.optString("nome").takeIf { it.isNotBlank() }?.let { " (\"$it\")" }.orEmpty()
+        "comecar_tarefa" -> "Começar \"${a.optString("nome")}\" com ${a.optInt("minutos", 15).coerceIn(1, 180)} min no relógio"
+        "frase_para_amanha" -> "Frase para amanhã: \"${a.optString("texto")}\""
+        "adicionar_recompensa" -> "Recompensa na loja: ${a.optString("nome")} por ${a.optInt("custo", 0).coerceIn(100, 20_000)} pontos"
+        else -> name
+    }
+
+    /** Pedidos do Gemini à espera do "Confirmar". [done]: respostas das funções que já correram (ex.: ver_estado). */
+    class Pending(val calls: List<JSONObject>, val done: Map<Int, JSONObject>) {
+        val summary get() = calls.withIndex().filter { it.index !in done }
+            .map { describe(it.value.optString("name"), it.value.optJSONObject("args") ?: JSONObject()) }
+    }
+
+    /** Resultado de uma volta: texto final ou um pedido de confirmação. [notes]: o que mudou sem pedir (memória). */
+    class Turn(val text: String?, val pending: Pending?, val notes: List<String>)
+
+    private fun respond(calls: List<JSONObject>, results: (Int) -> JSONObject) = JSONObject().put("role", "user").put("parts",
+        JSONArray().apply {
+            calls.forEachIndexed { i, c ->
+                put(JSONObject().put("functionResponse", JSONObject().put("name", c.optString("name"))
+                    .put("response", JSONObject().put("resultado", results(i)))))
+            }
+        })
+
+    private fun note(name: String, args: JSONObject): String? = when (name) {
+        "lembrar" -> "Guardei na memória: ${args.optString("texto")}"
+        "esquecer" -> "Apaguei da memória: ${args.optString("texto")}"
+        else -> null
+    }
+
     /**
-     * Uma volta de conversa: manda a conversa, executa as funções que o Gemini pedir (na linha principal) e
-     * devolve o texto final. [history] fica com as mensagens novas.
+     * Uma volta de conversa: manda a conversa ao Gemini e corre as funções que só leem (ou a memória).
+     * Se pedir funções que mudam coisas, pára e devolve-as para o David confirmar. [history] fica com as mensagens novas.
      */
-    suspend fun ask(act: Activity, history: JSONArray): String {
+    suspend fun ask(act: Activity, history: JSONArray, notes: MutableList<String> = mutableListOf()): Turn {
         repeat(5) {
             val body = JSONObject()
-                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", rules()))))
+                .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", rules(ChatStore(act).memory)))))
                 .put("contents", history)
                 .put("tools", TOOLS)
                 .put("generationConfig", JSONObject().put("temperature", 0.4))
             val reply = withContext(Dispatchers.IO) { Gemini.call(act, body) }
-            val content = reply.content ?: return reply.error ?: "Algo falhou."
+            val content = reply.content ?: return Turn(reply.error ?: "Algo falhou.", null, notes)
             if (!content.has("role")) content.put("role", "model")
             history.put(content)
             val parts = content.optJSONArray("parts") ?: JSONArray()
             val calls = (0 until parts.length()).mapNotNull { parts.optJSONObject(it)?.optJSONObject("functionCall") }
-            if (calls.isEmpty()) return Gemini.text(content).ifBlank { "…" }
-            val responses = JSONArray()
-            for (c in calls) {
+            if (calls.isEmpty()) return Turn(Gemini.text(content).ifBlank { "…" }, null, notes)
+            // As que só leem (e a memória) correm já; as outras esperam pelo "Confirmar".
+            val done = mutableMapOf<Int, JSONObject>()
+            calls.forEachIndexed { i, c ->
                 val name = c.optString("name")
-                val result = run(act, name, c.optJSONObject("args") ?: JSONObject())
-                responses.put(JSONObject().put("functionResponse", JSONObject().put("name", name)
-                    .put("response", JSONObject().put("resultado", result))))
+                if (name !in NEED_OK) {
+                    val args = c.optJSONObject("args") ?: JSONObject()
+                    done[i] = run(act, name, args)
+                    note(name, args)?.let { notes += it }
+                }
             }
-            history.put(JSONObject().put("role", "user").put("parts", responses))
+            if (done.size < calls.size) return Turn(null, Pending(calls, done), notes)
+            history.put(respond(calls) { done.getValue(it) })
         }
-        return "Não consegui acabar. Tenta pedir de outra maneira."
+        return Turn("Não consegui acabar. Tenta pedir de outra maneira.", null, notes)
+    }
+
+    /** O David respondeu ao cartão: corre (ou não) as funções e continua a conversa. */
+    suspend fun resolve(act: Activity, history: JSONArray, p: Pending, ok: Boolean): Turn {
+        val results = p.calls.indices.map { i ->
+            p.done[i] ?: if (ok) run(act, p.calls[i].optString("name"), p.calls[i].optJSONObject("args") ?: JSONObject())
+            else JSONObject().put("cancelado", "o David carregou em Cancelar; nada mudou")
+        }
+        history.put(respond(p.calls) { results[it] })
+        if (!ok) {
+            // Sem gastar um pedido à Google: a resposta é sempre a mesma.
+            val text = "Ok, não mudei nada."
+            history.put(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", text))))
+            return Turn(text, null, emptyList())
+        }
+        return ask(act, history)
     }
 }
 
-/** Ecrã do assistente: conversa por escrito (ou por voz). */
-class AssistantActivity : Activity() {
+/**
+ * O que fica guardado do assistente, só neste telemóvel (ficheiro à parte, fácil de apagar):
+ * a conversa (para o Gemini e para o ecrã), a memória de preferências e a opção de ler em voz alta.
+ */
+class ChatStore(ctx: Context) {
+    private val p = ctx.applicationContext.getSharedPreferences("assistente", Context.MODE_PRIVATE)
+
+    /** Conversa no formato do Gemini (só as últimas mensagens). */
+    var history: JSONArray
+        get() = runCatching { JSONArray(p.getString("history", "[]")) }.getOrDefault(JSONArray())
+        set(v) = p.edit().putString("history", trim(v).toString()).apply()
+
+    /** O que aparece no ecrã: {"eu": true/false, "t": texto} ou {"nota": texto}. */
+    var log: JSONArray
+        get() = runCatching { JSONArray(p.getString("log", "[]")) }.getOrDefault(JSONArray())
+        set(v) {
+            while (v.length() > LOG_MAX) v.remove(0)
+            p.edit().putString("log", v.toString()).apply()
+        }
+
+    var memory: List<String>
+        get() = runCatching { JSONArray(p.getString("memory", "[]")).let { a -> (0 until a.length()).map { a.getString(it) } } }
+            .getOrDefault(emptyList())
+        set(v) = p.edit().putString("memory", JSONArray(v.take(MEMORY_MAX)).toString()).apply()
+
+    var voice: Boolean
+        get() = p.getBoolean("voice", false)
+        set(v) = p.edit().putBoolean("voice", v).apply()
+
+    fun clearChat() = p.edit().remove("history").remove("log").apply()
+
+    companion object {
+        const val MEMORY_MAX = 20
+        const val MEMORY_LEN = 150
+        private const val LOG_MAX = 80
+        private const val HISTORY_MAX = 30
+
+        private fun isUserText(o: JSONObject?): Boolean {
+            if (o?.optString("role") != "user") return false
+            val parts = o.optJSONArray("parts") ?: return false
+            return (0 until parts.length()).any { parts.optJSONObject(it)?.has("text") == true }
+        }
+
+        private fun hasCall(o: JSONObject?): Boolean {
+            val parts = o?.optJSONArray("parts") ?: return false
+            return (0 until parts.length()).any { parts.optJSONObject(it)?.has("functionCall") == true }
+        }
+
+        /**
+         * Só as últimas mensagens vão para a Google (chega para a conversa e gasta menos). Começa sempre numa mensagem
+         * escrita pelo David e não acaba num pedido de função sem resposta (o Gemini recusava).
+         */
+        fun trim(h: JSONArray): JSONArray {
+            val list = (0 until h.length()).mapNotNull { h.optJSONObject(it) }.toMutableList()
+            while (list.size > HISTORY_MAX) list.removeAt(0)
+            while (list.isNotEmpty() && !isUserText(list.first())) list.removeAt(0)
+            while (list.isNotEmpty() && (hasCall(list.last()) || list.last().optString("role") == "user")) list.removeAt(list.size - 1)
+            return JSONArray(list)
+        }
+    }
+}
+
+/**
+ * Ecrã do assistente: conversa por escrito ou por voz (o microfone só ouve enquanto o botão está carregado).
+ * Mudanças pedidas aparecem num cartão com "Confirmar" / "Cancelar".
+ */
+class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
     private val scope = MainScope()
+    private lateinit var store: ChatStore
     private lateinit var list: LinearLayout
     private lateinit var scroll: ScrollView
-    private lateinit var input: TextInputEditText
-    private val history = JSONArray()
+    private var input: TextInputEditText? = null
+    private var mic: TextView? = null
+    private var history = JSONArray()
     private var busy = false
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private var recognizer: SpeechRecognizer? = null
+    private val heard = StringBuilder()
+    private var holding = false
+    private var waitingFinal = false
+    private val handler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        store = ChatStore(this)
+        history = store.history
         show()
     }
 
     override fun onDestroy() {
         scope.cancel()
+        handler.removeCallbacksAndMessages(null)
+        try { recognizer?.destroy() } catch (_: Exception) {}
+        tts?.shutdown()
         super.onDestroy()
+    }
+
+    override fun onPause() {
+        tts?.stop()
+        if (holding) endHold()
+        super.onPause()
     }
 
     private fun show() {
         val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(Ui.BG) }
         Ui.applyInsets(root, Ui.dp(this, 12))
-        root.addView(Ui.text(this, "💬 Assistente", 24f, bold = true).apply {
-            setPadding(Ui.dp(context, 8), 0, 0, Ui.dp(context, 8))
-        })
+        val top = Ui.row(this, 8).apply { gravity = Gravity.CENTER_VERTICAL }
+        top.addView(Ui.text(this, "Assistente", 24f, bold = true).apply {
+            setPadding(Ui.dp(context, 8), 0, 0, 0)
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        root.addView(top, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = Ui.dp(this@AssistantActivity, 8) })
         list = Ui.column(this, 10).apply { setPadding(Ui.dp(context, 4), 0, Ui.dp(context, 4), Ui.dp(context, 8)) }
         scroll = ScrollView(this).apply { addView(list); isFillViewport = true }
         root.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
         setContentView(root)
 
         if (!Gemini.ready(this)) { setupKey(); return }
-        bubble("Olá! Posso marcar missões, despertadores e tarefas com tempo, ou explicar como a app funciona. O que precisas?", false)
-        list.addView(ChipGroup(this).apply {
-            for (s in listOf("Como ganho mais pontos?", "Põe um despertador às 7:30 nos dias úteis",
-                "Cria a missão estudar às 18:00", "Vou arrumar o quarto em 20 minutos")) addView(Chip(context).apply {
-                text = s; setOnClickListener { send(s) }
-            })
+        top.addView(Chip(this).apply {
+            text = "Ler em voz alta"; isCheckable = true; isChecked = store.voice
+            setOnCheckedChangeListener { _, on ->
+                store.voice = on
+                if (on) startTts() else tts?.stop()
+            }
         })
-        val row = Ui.row(this, 8)
+        top.addView(Chip(this).apply { text = "Memória"; setOnClickListener { memoryDialog() } })
+        if (store.voice) startTts()
+
+        val log = store.log
+        if (log.length() == 0) {
+            bubble("Olá! Posso marcar missões, despertadores e tarefas com tempo, ou explicar como a app funciona. " +
+                "Antes de mudar alguma coisa mostro-te o que vou fazer e só faço se carregares em Confirmar.", false)
+            list.addView(ChipGroup(this).apply {
+                for (s in listOf("Como ganho mais pontos?", "Põe um despertador às 7:30 nos dias úteis",
+                    "Cria a missão estudar às 18:00", "Vou arrumar o quarto em 20 minutos")) addView(Chip(context).apply {
+                    text = s; setOnClickListener { send(s) }
+                })
+            })
+        } else for (i in 0 until log.length()) {
+            val e = log.optJSONObject(i) ?: continue
+            if (e.has("nota")) note(e.optString("nota")) else bubble(e.optString("t"), e.optBoolean("eu"))
+        }
+
+        val row = Ui.row(this, 4).apply { gravity = Gravity.CENTER_VERTICAL }
         val til = TextInputLayout(this).apply { hint = "Escreve aqui…" }
-        input = TextInputEditText(til.context).apply {
+        val field = TextInputEditText(til.context).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES or InputType.TYPE_TEXT_FLAG_MULTI_LINE
             maxLines = 4
             imeOptions = EditorInfo.IME_ACTION_SEND
         }
-        til.addView(input)
+        input = field
+        til.addView(field)
         row.addView(til, LinearLayout.LayoutParams(0, -2, 1f))
-        row.addView(icon("🎤") { listen() })
-        row.addView(icon("➤") { input.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { send(it) } })
+        val m = icon("🎤") {}
+        mic = m
+        m.contentDescription = "Microfone: mantém carregado enquanto falas"
+        m.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                MotionEvent.ACTION_DOWN -> startHold()
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    endHold()
+                    if (ev.actionMasked == MotionEvent.ACTION_UP) v.performClick()
+                }
+            }
+            true
+        }
+        row.addView(m)
+        row.addView(icon("➤") { field.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let { send(it) } })
         root.addView(row, LinearLayout.LayoutParams(-1, -2))
+        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
     }
 
     private fun icon(s: String, onClick: () -> Unit) = Ui.text(this, s, 24f, Ui.ACCENT).apply {
         gravity = Gravity.CENTER
         val p = Ui.dp(context, 10); setPadding(p, p, p, p)
+        background = Ui.round(0x00000000, Ui.dp(context, 100).toFloat())
         setOnClickListener { onClick() }
     }
 
@@ -317,8 +549,10 @@ class AssistantActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, -2))
     }
 
+    private fun clean(s: String) = s.replace("**", "").replace(Regex("(?m)^#+\\s*"), "")
+
     private fun bubble(text: String, mine: Boolean): TextView {
-        val t = Ui.text(this, text, 16f, if (mine) 0xFFFFFFFF.toInt() else Ui.TEXT).apply {
+        val t = Ui.text(this, clean(text), 16f, if (mine) 0xFFFFFFFF.toInt() else Ui.TEXT).apply {
             background = Ui.round(if (mine) Ui.ACCENT else Ui.CARD, Ui.dp(context, 18).toFloat())
             val p = Ui.dp(context, 12); setPadding(p + 2, p, p + 2, p)
             setTextIsSelectable(true)
@@ -331,31 +565,213 @@ class AssistantActivity : Activity() {
         return t
     }
 
+    /** Linha pequena ao centro: o que mudou (memória, confirmado, cancelado). */
+    private fun note(text: String) {
+        list.addView(Ui.text(this, text, 13f, Ui.MUTED).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(-1, -2))
+        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+    }
+
+    private fun logAdd(e: JSONObject) {
+        val l = store.log
+        l.put(e)
+        store.log = l
+    }
+
     private fun send(text: String) {
         if (busy) return
         busy = true
-        input.setText("")
+        input?.setText("")
+        tts?.stop()
         bubble(text, true)
+        logAdd(JSONObject().put("eu", true).put("t", text))
         val wait = bubble("…", false)
-        // Só as últimas mensagens vão para a Google (chega para a conversa e gasta menos).
-        while (history.length() > 24) history.remove(0)
-        while (history.length() > 0 && history.optJSONObject(0)?.optString("role") != "user") history.remove(0)
+        history = ChatStore.trim(history)
         history.put(Gemini.userText(text))
         scope.launch {
-            val answer = try { Assistant.ask(this@AssistantActivity, history) } catch (_: Exception) { "Algo falhou. Tenta outra vez." }
-            wait.text = answer
-            busy = false
-            scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+            val turn = try { Assistant.ask(this@AssistantActivity, history) } catch (_: Exception) {
+                Assistant.Turn("Algo falhou. Tenta outra vez.", null, emptyList())
+            }
+            list.removeView(wait)
+            handle(turn)
         }
     }
 
+    /** Mostra o resultado de uma volta: notas, texto e, se houver, o cartão de confirmação. */
+    private fun handle(turn: Assistant.Turn) {
+        for (n in turn.notes) { note(n); logAdd(JSONObject().put("nota", n)) }
+        turn.text?.let {
+            bubble(it, false)
+            logAdd(JSONObject().put("eu", false).put("t", it))
+            speak(it)
+        }
+        val p = turn.pending
+        if (p != null) confirmCard(p) else {
+            busy = false
+            store.history = history
+        }
+    }
+
+    /** "Queres que eu faça isto?" com Confirmar e Cancelar. Nada muda sem o Confirmar. */
+    private fun confirmCard(p: Assistant.Pending) {
+        val card = Ui.card(this)
+        card.addView(Ui.text(this, "Queres que eu faça isto?", 17f, bold = true))
+        card.addView(Ui.text(this, p.summary.joinToString("\n") { "• $it" }, 16f, Ui.TEXT))
+        val buttons = Ui.row(this, 8)
+        fun answer(ok: Boolean) {
+            card.removeView(buttons)
+            val n = if (ok) "✓ Confirmado" else "Cancelado"
+            card.addView(Ui.text(this, n, 14f, Ui.MUTED))
+            logAdd(JSONObject().put("nota", p.summary.joinToString("\n") + "\n" + n))
+            val wait = bubble("…", false)
+            scope.launch {
+                val turn = try { Assistant.resolve(this@AssistantActivity, history, p, ok) } catch (_: Exception) {
+                    Assistant.Turn(if (ok) "Fiz o que pediste, mas a resposta falhou." else "Ok, não mudei nada.", null, emptyList())
+                }
+                list.removeView(wait)
+                handle(turn)
+            }
+        }
+        buttons.addView(Ui.button(this, "Confirmar") { answer(true) }, LinearLayout.LayoutParams(0, -2, 1f))
+        buttons.addView(Ui.button(this, "Cancelar", primary = false) { answer(false) }, LinearLayout.LayoutParams(0, -2, 1f))
+        card.addView(buttons, LinearLayout.LayoutParams(-1, -2))
+        list.addView(card, LinearLayout.LayoutParams(-1, -2))
+        scroll.post { scroll.fullScroll(ScrollView.FOCUS_DOWN) }
+        speak(p.summary.joinToString(". ") + ". Confirmas?")
+    }
+
+    /** O que o assistente sabe de ti, com botões para apagar (uma coisa, a memória toda ou a conversa). */
+    private fun memoryDialog() {
+        val col = Ui.column(this, 8).apply { val p = Ui.dp(context, 20); setPadding(p, Ui.dp(context, 8), p, 0) }
+        fun fill() {
+            col.removeAllViews()
+            val mem = store.memory
+            if (mem.isEmpty()) col.addView(Ui.text(this, "Ainda nada. Diz-me por exemplo: \"lembra-te que não gosto de " +
+                "avisos antes das 9h\".", 15f, Ui.MUTED))
+            for (m in mem) col.addView(Ui.row(this, 8).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(Ui.text(context, m, 15f, Ui.TEXT), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(Ui.text(context, "✕", 18f, Ui.MUTED).apply {
+                    val p = Ui.dp(context, 8); setPadding(p, p, p, p)
+                    contentDescription = "Apagar"
+                    setOnClickListener { store.memory = store.memory - m; fill() }
+                })
+            })
+            col.addView(Ui.text(this, "Fica só neste telemóvel. A memória vai junto com cada pergunta para a Google.",
+                13f, Ui.MUTED))
+        }
+        fill()
+        MaterialAlertDialogBuilder(this)
+            .setTitle("O que sei de ti")
+            .setView(ScrollView(this).apply { addView(col) })
+            .setPositiveButton("Fechar", null)
+            .setNeutralButton("Apagar a conversa") { _, _ ->
+                store.clearChat()
+                history = JSONArray()
+                busy = false
+                show()
+            }
+            .setNegativeButton("Apagar a memória") { _, _ -> store.memory = emptyList() }
+            .show()
+    }
+
+    // ---------- Voz: ouvir enquanto carregas, ler as respostas ----------
+
+    private fun startHold() {
+        if (busy) return
+        tts?.stop()
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), REQ_MIC)
+            return
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) { dictate(); return }
+        holding = true
+        waitingFinal = false
+        heard.setLength(0)
+        mic?.background = Ui.round(Ui.CARD2, Ui.dp(this, 100).toFloat())
+        input?.setText("")
+        input?.hint = "A ouvir… larga para enviar"
+        listen()
+    }
+
     private fun listen() {
+        val r = recognizer ?: SpeechRecognizer.createSpeechRecognizer(this).also {
+            it.setRecognitionListener(listener)
+            recognizer = it
+        }
         try {
+            r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-PT")
+                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10_000L)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 10_000L))
+        } catch (_: Exception) { holding = false; finishVoice() }
+    }
+
+    /** Largaste o botão: pára de ouvir e envia o que ouviu. */
+    private fun endHold() {
+        if (!holding) return
+        holding = false
+        waitingFinal = true
+        try { recognizer?.stopListening() } catch (_: Exception) {}
+        // Se o reconhecedor não responder, envia o que já tem.
+        handler.postDelayed({ if (waitingFinal) finishVoice() }, 3_000L)
+    }
+
+    private fun finishVoice() {
+        waitingFinal = false
+        mic?.background = Ui.round(0x00000000, Ui.dp(this, 100).toFloat())
+        input?.hint = "Escreve aqui…"
+        val text = heard.toString().trim()
+        heard.setLength(0)
+        input?.setText("")
+        if (text.isNotEmpty()) send(text)
+    }
+
+    private val listener = object : RecognitionListener {
+        override fun onReadyForSpeech(params: Bundle?) {}
+        override fun onBeginningOfSpeech() {}
+        override fun onRmsChanged(rmsdB: Float) {}
+        override fun onBufferReceived(buffer: ByteArray?) {}
+        override fun onEndOfSpeech() {}
+        override fun onEvent(eventType: Int, params: Bundle?) {}
+
+        override fun onPartialResults(b: Bundle?) {
+            val part = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
+            input?.setText((heard.toString() + part).trim())
+        }
+
+        override fun onResults(b: Bundle?) {
+            b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { heard.append(it).append(' ') }
+            input?.setText(heard.toString().trim())
+            // Ainda a carregar (fizeste uma pausa a falar): continua a ouvir.
+            if (holding) listen() else if (waitingFinal) finishVoice()
+        }
+
+        override fun onError(error: Int) {
+            when {
+                holding && (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) -> listen()
+                holding -> {
+                    holding = false
+                    finishVoice()
+                    if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || error == SpeechRecognizer.ERROR_CLIENT)
+                        Toast.makeText(this@AssistantActivity, "O microfone não respondeu. Tenta outra vez.", Toast.LENGTH_SHORT).show()
+                }
+                waitingFinal -> finishVoice()
+            }
+        }
+    }
+
+    /** Telemóvel sem reconhecedor próprio: usa o ditado do sistema (abre, ouve, fecha). */
+    private fun dictate() {
+        try {
+            @Suppress("DEPRECATION")
             startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-PT"), REQ_VOICE)
         } catch (_: Exception) {
-            android.widget.Toast.makeText(this, "Este telemóvel não tem ditado por voz.", android.widget.Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Este telemóvel não tem ditado por voz.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -367,7 +783,35 @@ class AssistantActivity : Activity() {
         data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.let { send(it) }
     }
 
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != REQ_MIC) return
+        val ok = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+        Toast.makeText(this, if (ok) "Pronto. Mantém o 🎤 carregado enquanto falas." else
+            "Sem o microfone, escreve a mensagem.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun startTts() {
+        if (tts == null) tts = TextToSpeech(this, this)
+    }
+
+    override fun onInit(status: Int) {
+        val t = tts ?: return
+        if (status != TextToSpeech.SUCCESS) return
+        val pt = t.setLanguage(Locale("pt", "PT"))
+        if (pt == TextToSpeech.LANG_MISSING_DATA || pt == TextToSpeech.LANG_NOT_SUPPORTED) t.setLanguage(Locale("pt", "BR"))
+        ttsReady = true
+    }
+
+    /** Lê a resposta em voz alta (se ligaste), sem emojis nem símbolos. */
+    private fun speak(text: String) {
+        if (!store.voice || !ttsReady) return
+        val plain = clean(text).replace(Regex("[\\p{So}\\p{Sk}\\x{FE0F}\\x{200D}•*_#>]"), " ").replace(Regex("\\s+"), " ").trim()
+        if (plain.isNotEmpty()) tts?.speak(plain, TextToSpeech.QUEUE_FLUSH, null, "resposta")
+    }
+
     companion object {
         private const val REQ_VOICE = 1
+        private const val REQ_MIC = 2
     }
 }

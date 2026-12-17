@@ -32,6 +32,7 @@ import com.google.android.material.chip.Chip
 import com.google.android.material.chip.ChipGroup
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.floatingactionbutton.ExtendedFloatingActionButton
+import com.google.android.material.floatingactionbutton.FloatingActionButton
 import com.google.android.material.materialswitch.MaterialSwitch
 import com.google.android.material.navigation.NavigationBarView
 import com.google.android.material.textfield.TextInputEditText
@@ -84,19 +85,8 @@ class MainActivity : AppCompatActivity() {
                 tab = item.itemId; render(); true
             }
         }
-        // Em cima: o título do separador e o botão do assistente.
-        val top = Ui.row(this, 0).apply {
-            addView(header, LinearLayout.LayoutParams(0, -2, 1f))
-            addView(ImageView(context).apply {
-                setImageResource(R.drawable.ic_chat)
-                setColorFilter(Ui.TEXT)
-                contentDescription = "Assistente"
-                val p = Ui.dp(context, 10); setPadding(p, p, p, p)
-                setOnClickListener { startActivity(Intent(context, AssistantActivity::class.java)) }
-            }, LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 48), Ui.dp(this@MainActivity, 48)).apply {
-                marginEnd = Ui.dp(this@MainActivity, 12)
-            })
-        }
+        // Em cima: o título do separador (o assistente é o botão redondo em baixo, em todos os separadores).
+        val top = Ui.row(this, 0).apply { addView(header, LinearLayout.LayoutParams(0, -2, 1f)) }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Ui.BG)
@@ -191,13 +181,24 @@ class MainActivity : AppCompatActivity() {
             tab == TAB_TREINO && trainingSection == 1 -> "Nova recompensa" to { editReward(null) }
             else -> null
         }
+        // Assistente: botão redondo sempre no mesmo sítio (canto de baixo), só com a chave Gemini guardada.
+        val chat = Gemini.ready(this)
+        if (chat) container.addView(FloatingActionButton(this).apply {
+            setImageResource(R.drawable.ic_chat)
+            contentDescription = "Assistente"
+            setOnClickListener { startActivity(Intent(context, AssistantActivity::class.java)) }
+        }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
+            val m = Ui.dp(this@MainActivity, 16); setMargins(m, m, m, m)
+        })
         if (fab != null) {
             container.addView(ExtendedFloatingActionButton(this).apply {
                 text = fab.first
                 setIconResource(R.drawable.ic_add)
                 setOnClickListener { fab.second() }
             }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
-                val m = Ui.dp(this@MainActivity, 16); setMargins(m, m, m, m)
+                val m = Ui.dp(this@MainActivity, 16)
+                // ao lado do botão do assistente, sem o tapar
+                setMargins(m, m, if (chat) m + Ui.dp(this@MainActivity, 68) else m, m)
             })
         }
     }
@@ -1394,6 +1395,43 @@ class MainActivity : AppCompatActivity() {
     private var appsCache: List<AppInfo>? = null
     private var filter = ""
 
+    /** Chips de escolha única (usados nos limites). */
+    private fun choices(options: List<Int>, selected: Int, label: (Int) -> String, pick: (Int) -> Unit) =
+        ChipGroup(this).apply {
+            isSingleSelection = true
+            for (v in options) addView(Chip(context).apply {
+                text = label(v); isCheckable = true; isChecked = v == selected
+                setOnClickListener { pick(v); render() }
+            })
+        }
+
+    /** Texto de uma mudança mais solta à espera de amanhã. */
+    private fun tomorrowNote(key: String, label: (Int) -> String): String? =
+        prefs.pending(key)?.let { "Amanhã passa a: ${label(it)}" }
+
+    /** Máximo de minutos seguidos nas apps marcadas, com pausa obrigatória. */
+    private fun sessionCard(): View = W.card(this) {
+        val limit = prefs.sessionLimit
+        val brk = prefs.sessionBreak
+        val st = prefs.session
+        val now = System.currentTimeMillis()
+        addView(W.title(context, "Máximo seguido", HELP_SESSION))
+        addView(W.body(context, when {
+            limit <= 0 -> "Sem limite seguido."
+            Session.onBreak(st, now) -> "Em pausa até às ${BlockService.clock(st.breakUntil)}."
+            else -> "Agora: ${Session.current(st, now, brk) / 60_000L} de $limit min seguidos. Depois, pausa de $brk min."
+        }, muted = true))
+        val lim = { v: Int -> if (v <= 0) "Sem limite" else "$v min" }
+        addView(choices(Session.LIMITS, limit, lim) { prefs.sessionLimit = it })
+        tomorrowNote("sesLimit", lim)?.let { addView(W.body(context, it, muted = true).apply { textSize = 13f }) }
+        if (limit > 0) {
+            addView(W.label(context, "Pausa"))
+            val b = { v: Int -> "$v min" }
+            addView(choices(Session.BREAKS, brk, b) { prefs.sessionBreak = it })
+            tomorrowNote("sesBreak", b)?.let { addView(W.body(context, it, muted = true).apply { textSize = 13f }) }
+        }
+    }
+
     private fun blockTab(): View {
         val page = W.page(this)
         page.addView(focusCard())
@@ -1421,6 +1459,7 @@ class MainActivity : AppCompatActivity() {
             })
             if (prefs.resisted > 0) addView(W.body(context, "🛡️ Já resististe ${prefs.resisted} vezes", muted = true))
         })
+        page.addView(sessionCard())
         page.addView(W.label(this, "Apps bloqueadas", "Escolhe as apps a bloquear. Juntar uma app é imediato.\n\n" +
             "Tirar uma app da lista só conta passadas 24 horas, para não dar para desbloquear por impulso.\n\n" +
             "Das 11:00 às 22:00 abrem enquanto tiveres minutos (e o Duolingo feito). Das 22:00 às 11:00 ficam sempre fechadas."))
@@ -1723,6 +1762,16 @@ class MainActivity : AppCompatActivity() {
                     addView(W.body(context, "Depois da hora: de 30 em 30 min durante 2 h, depois de 5 em 5 min até " +
                         "carregares em Feito (ou até à hora de deitar).", muted = true).apply { textSize = 13f })
                 })
+                page.addView(W.card(this) {
+                    addView(W.title(context, "Ecrã inteiro se não fizeres", HELP_COVER))
+                    addView(W.body(context, if (prefs.coverDelay < 0) "Desligado." else
+                        "Uma missão por fazer tapa o telemóvel ${Overdue.delayText(prefs.coverDelay).lowercase()} " +
+                            "da hora dela, até a marcares como feita.", muted = true))
+                    addView(choices(Overdue.DELAYS, prefs.coverDelay, Overdue::delayText) { prefs.coverDelay = it })
+                    tomorrowNote("coverDelay", Overdue::delayText)?.let {
+                        addView(W.body(context, it, muted = true).apply { textSize = 13f })
+                    }
+                })
             }
             0 -> {
                 page.addView(permissionsCard())
@@ -1930,7 +1979,19 @@ class MainActivity : AppCompatActivity() {
         private const val HELP_MOOD = "Depois de desligares o alarme, escolhes como acordaste (humor e energia). " +
             "Com o sono da Fitbit e os teus hábitos (treino, Duolingo, telemóvel longe da cama, missões), " +
             "a app mostra o que te faz acordar com mais energia no dia seguinte."
-        private const val HELP_MINDFUL = "Antes de abrir uma app bloqueada com os teus minutos, esperas 10 segundos, vês " +
+        private const val HELP_SESSION = "Mesmo com minutos no banco, não dá para ficar mais do que este tempo seguido nas apps " +
+            "bloqueadas. Ao chegar ao limite fecham e há uma pausa obrigatória.\n\n" +
+            "Avisa 5 min e 1 min antes. A conta só recomeça depois de estares o tempo da pausa fora das apps " +
+            "(sair 1 minuto e voltar não conta).\n\n" +
+            "Apertar (menos minutos, pausa maior) conta já. Aliviar ou tirar o limite só conta amanhã."
+        const val HELP_COVER = "Extra dos lembretes: se uma missão ficar por fazer, um ecrã inteiro tapa o telemóvel " +
+            "até carregares em \"Já fiz\" (mantém carregado) ou em Feito na app.\n\n" +
+            "\"Estou a fazer\" tira o ecrã enquanto o tempo que escolheste corre; se acabar e não estiver feita, volta.\n\n" +
+            "Nunca tapa: chamadas, contactos, SOS, Google Maps, Waze, Rota Curva e o LOCK Down. " +
+            "Não aparece de noite (depois da hora de deitar e antes de desligares o alarme), " +
+            "no modo foco nem na pausa de emergência.\n\n" +
+            "Mais cedo conta já. Mais tarde ou desligar só conta amanhã."
+        const val HELP_MINDFUL = "Antes de abrir uma app bloqueada com os teus minutos, esperas 10 segundos, vês " +
             "quanto já gastaste hoje e uma frase para pensares duas vezes. Se desistires, conta para a medalha Resistente. " +
             "Depois de entrares, só volta a aparecer se saíres da app mais de 3 minutos."
         private const val HELP_MISSIONS = "As tuas tarefas. Cada missão pode ter várias horas, cada uma nos seus dias.\n\n" +

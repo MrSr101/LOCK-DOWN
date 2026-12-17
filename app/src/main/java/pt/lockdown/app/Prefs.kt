@@ -420,6 +420,38 @@ class Prefs(ctx: Context) {
         set(v) = change("duoMin", 10, v.coerceIn(0, 60))
     val duolingoOn get() = duolingoMinutes > 0
 
+    /** Mudança à espera de amanhã (uma definição que fica mais solta), se houver. */
+    fun pending(key: String): Int? =
+        p.getInt("${key}Next", Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE && str("${key}Day") != null }
+
+    /** Como [change], mas com a regra de "mais apertado" de cada definição. */
+    private fun changeIf(key: String, default: Int, v: Int, stricter: (Int, Int) -> Boolean) {
+        val old = effective(key, default)
+        if (v == old || stricter(v, old)) p.edit().putInt(key, v).remove("${key}Next").remove("${key}Day").apply()
+        else p.edit().putInt("${key}Next", v).putString("${key}Day", LocalDate.now().toString()).apply()
+    }
+
+    // ---------- Máximo seguido nas apps marcadas ----------
+
+    /** Minutos seguidos nas apps marcadas antes da pausa obrigatória (0 = sem limite). */
+    var sessionLimit: Int
+        get() = effective("sesLimit", Session.LIMIT_DEFAULT)
+        set(v) = changeIf("sesLimit", Session.LIMIT_DEFAULT, v.coerceIn(0, 120), Session::limitStricter)
+    /** Minutos da pausa obrigatória. */
+    var sessionBreak: Int
+        get() = effective("sesBreak", Session.BREAK_DEFAULT)
+        set(v) = changeIf("sesBreak", Session.BREAK_DEFAULT, v.coerceIn(1, 60), Session::breakStricter)
+    var session: Session.State
+        get() = Session.State(long("sesUsed"), long("sesLast"), long("sesBreakUntil"))
+        set(v) = p.edit().putLong("sesUsed", v.used).putLong("sesLast", v.last).putLong("sesBreakUntil", v.breakUntil).apply()
+
+    // ---------- Ecrã inteiro das missões em atraso ----------
+
+    /** Minutos depois da hora de uma missão por fazer até o ecrã tapar o telemóvel (-1 = desligado). */
+    var coverDelay: Int
+        get() = effective("coverDelay", Overdue.DELAY_DEFAULT)
+        set(v) = changeIf("coverDelay", Overdue.DELAY_DEFAULT, v.coerceIn(-1, 240), Overdue::stricter)
+
     var lastUpdateCheck: Long
         get() = long("lastUpdateCheck")
         set(v) = put("lastUpdateCheck", v)

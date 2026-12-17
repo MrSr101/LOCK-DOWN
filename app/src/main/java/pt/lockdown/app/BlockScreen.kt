@@ -101,6 +101,25 @@ object BlockScreen {
                     listOf("Os teus minutos" to minutes(p.bankMs)),
                     "Desistir", "Abrir $name")
             }
+            BlockRules.Verdict.BREAK -> {
+                val until = p.session.breakUntil
+                Content("Pausa obrigatória", "Pausa de ${p.sessionBreak} min",
+                    "Estiveste ${p.sessionLimit} min seguidos nas apps. Levanta-te, bebe água, mexe-te um bocado.",
+                    listOf("Volta a abrir às" to BlockService.clock(until),
+                        "Falta" to "${((until - System.currentTimeMillis()) / 60_000L + 1).coerceAtLeast(1)} min",
+                        "Os teus minutos" to minutes(p.bankMs)),
+                    "Ver as missões", "Fechar")
+            }
+            BlockRules.Verdict.MISSION -> {
+                val o = BlockService.overdueNow(p)
+                val today = java.time.LocalDate.now()
+                val next = o?.mission?.steps?.withIndex()?.firstOrNull { !p.isStepDone(o.key, it.index, today) }?.value
+                Content("Missão por fazer", o?.mission?.name ?: "Missão por fazer",
+                    if (o != null) "Era às ${o.time}. O telemóvel fica assim até a fazeres." else "Já está feita.",
+                    listOfNotNull(next?.let { "Próximo passo" to it },
+                        "Ao acabar ganhas" to "+${Tasks.MISSION_POINTS} pontos"),
+                    "Estou a fazer", "Já fiz (mantém carregado)")
+            }
             else -> Content(
                 "Sem minutos", "Sem minutos para $name",
                 "Treina para ganhar minutos. 10 pontos dão 1 minuto.",
@@ -142,12 +161,17 @@ object BlockScreen {
         root.addView(Space(ctx), LinearLayout.LayoutParams(1, 0, 1f))
 
         // Ícone da app a cinzento, como o Bem-estar digital faz com as apps em pausa.
+        // Missão em atraso: o ícone das missões (pode estar a tapar o ecrã inicial, não uma app).
         body.addView(ImageView(ctx).apply {
-            try { setImageDrawable(ctx.packageManager.getApplicationIcon(pkg).mutate()) } catch (_: Exception) {
-                setImageResource(R.drawable.ic_lock); imageTintList = ColorStateList.valueOf(pal.muted)
+            if (verdict == BlockRules.Verdict.MISSION) {
+                setImageResource(R.drawable.ic_task_alt); imageTintList = ColorStateList.valueOf(pal.accent)
+            } else {
+                try { setImageDrawable(ctx.packageManager.getApplicationIcon(pkg).mutate()) } catch (_: Exception) {
+                    setImageResource(R.drawable.ic_lock); imageTintList = ColorStateList.valueOf(pal.muted)
+                }
+                colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
+                imageAlpha = 170
             }
-            colorFilter = ColorMatrixColorFilter(ColorMatrix().apply { setSaturation(0f) })
-            imageAlpha = 170
         }, LinearLayout.LayoutParams(dp(84), dp(84)).apply { bottomMargin = dp(24) })
         body.addView(text(ctx, c.title, 28f, pal.text, medium = true).apply { gravity = Gravity.CENTER },
             LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
@@ -184,6 +208,8 @@ object BlockScreen {
             }
         }
         buttons.addView(second, LinearLayout.LayoutParams(-1, dp(56)))
+        // Missão: "Já fiz" só conta carregando 1,5 s (um toque por engano não a dá como feita).
+        if (verdict == BlockRules.Verdict.MISSION) holdToConfirm(second, c.secondary) { finishMission(ctx, host) }
         buttons.addView(text(ctx, "Emergência", 14f, pal.muted).apply {
             gravity = Gravity.CENTER
             setPadding(0, dp(16), 0, dp(4))
@@ -233,6 +259,12 @@ object BlockScreen {
                 Toast.makeText(ctx, "Boa! Já resististe ${p.resisted} vezes.", Toast.LENGTH_SHORT).show()
             }
             BlockRules.Verdict.NEED_DUOLINGO -> Duolingo.open(ctx)
+            BlockRules.Verdict.BREAK -> ctx.startActivity(Intent(ctx, MainActivity::class.java)
+                .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MISSOES).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            BlockRules.Verdict.MISSION -> {
+                val o = BlockService.overdueNow(p)
+                if (o != null) ctx.startActivity(DoActivity.intent(ctx, o.mission.name, o.key, java.time.LocalDate.now()))
+            }
             BlockRules.Verdict.FOCUS -> ctx.startActivity(Intent(ctx, MainActivity::class.java)
                 .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_BLOQUEAR).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             BlockRules.Verdict.CLOCK -> try {
@@ -240,6 +272,43 @@ object BlockScreen {
             } catch (_: Exception) {}
             else -> ctx.startActivity(Intent(ctx, WorkoutActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
+        host.dismiss()
+    }
+
+    private fun holdToConfirm(btn: TextView, label: String, done: () -> Unit) {
+        var pending: Runnable? = null
+        btn.setOnClickListener(null)
+        btn.setOnTouchListener { v, ev ->
+            when (ev.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    btn.text = "Continua a carregar…"
+                    v.isPressed = true
+                    pending = Runnable { pending = null; done() }.also { v.postDelayed(it, Overdue.HOLD_MS) }
+                }
+                android.view.MotionEvent.ACTION_UP, android.view.MotionEvent.ACTION_CANCEL -> {
+                    pending?.let { v.removeCallbacks(it) }
+                    pending = null
+                    btn.text = label
+                    v.isPressed = false
+                    if (ev.actionMasked == android.view.MotionEvent.ACTION_UP) v.performClick()
+                }
+            }
+            true
+        }
+    }
+
+    /** "Já fiz": marca a missão (com os pontos) e tira o ecrã. */
+    private fun finishMission(ctx: Context, host: Host) {
+        val p = Prefs(ctx)
+        val o = BlockService.overdueNow(p)
+        if (o != null) {
+            val today = java.time.LocalDate.now()
+            val msg = if (p.doRunning && p.doKey == o.key) DoService.complete(ctx)
+                else Tasks.setMissionDone(ctx, o.key, today, true).text()
+            Toast.makeText(ctx, "Boa! ${o.mission.name} feita. ${msg.orEmpty()}".trim(), Toast.LENGTH_LONG).show()
+        }
+        BlockService.refreshOverdue()
+        BlockService.suppress(1_500L)
         host.dismiss()
     }
 
