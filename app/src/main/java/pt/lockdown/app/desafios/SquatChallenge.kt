@@ -101,7 +101,7 @@ class SquatChallenge(
             SquatDetector.Feedback.ROTATING -> "Segura o telemóvel firme, sem o rodar"
         }
         // Só um agachamento que conta mantém o silêncio (se carregaste em "Silenciar"); abanar não cala o alarme.
-        if (fb == SquatDetector.Feedback.REP) AlarmState.lastInteraction = System.currentTimeMillis() else onMistake()
+        if (fb == SquatDetector.Feedback.REP) AlarmState.lastInteraction = maxOf(AlarmState.lastInteraction, System.currentTimeMillis()) else onMistake()
         count.text = "${detector.reps} / $target"
         if (detector.reps >= target && !finished) {
             finished = true

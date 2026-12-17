@@ -183,7 +183,7 @@ object Gym {
 
     const val ACTION_ON = "pt.lockdown.app.GINASIO_ON"
     private const val ARRIVED_ID = 63
-    private const val CHANNEL = "ginasio"
+    private const val CHANNEL = "ginasio_v2"
 
     /** Ao chegar ao sítio do ginásio: pergunta se queres começar (não conta sozinho). */
     fun askArrived(ctx: Context) {
@@ -192,7 +192,7 @@ object Gym {
         if (p.gymEnter > 0 || now - p.gymAskedAt < 2 * 3600_000L) return
         p.gymAskedAt = now
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Ginásio", NotificationManager.IMPORTANCE_DEFAULT))
+        Channels.make(nm, NotificationChannel(CHANNEL, "Ginásio", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(ctx, 64, Intent(ctx, MainActivity::class.java)
             .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TREINO), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val on = PendingIntent.getBroadcast(ctx, 65, Intent(ctx, GymReceiver::class.java).setAction(ACTION_ON),
@@ -210,7 +210,7 @@ object Gym {
     /** Aviso do resultado quando se liga pela notificação. */
     fun notifyResult(ctx: Context, where: Where, d: Float) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Ginásio", NotificationManager.IMPORTANCE_DEFAULT))
+        Channels.make(nm, NotificationChannel(CHANNEL, "Ginásio", NotificationManager.IMPORTANCE_DEFAULT))
         val (title, text) = resultText(where, d)
         nm.notify(ARRIVED_ID, Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(android.R.drawable.star_on)
@@ -266,11 +266,11 @@ class GymReceiver : BroadcastReceiver() {
 }
 
 object Notify {
-    private const val CHANNEL = "pontos"
+    private const val CHANNEL = "pontos_v2"
 
     fun points(ctx: Context, title: String, text: String) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Pontos ganhos", NotificationManager.IMPORTANCE_DEFAULT))
+        Channels.make(nm, NotificationChannel(CHANNEL, "Pontos ganhos", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(android.R.drawable.star_on)

@@ -82,13 +82,14 @@ object Tasks {
         } else 0
     }
 
-    /** Acabaste a missão dentro do tempo que escolheste. */
-    fun onTime(ctx: Context, key: String, day: LocalDate): Int {
+    /** Pontos do temporizador da missão (dentro do tempo e mais depressa, ver DoPoints). Uma vez por missão e dia. */
+    fun timed(ctx: Context, key: String, day: LocalDate, points: Int): Int {
+        if (points <= 0) return 0
         val p = Prefs(ctx)
         val id = onTimeId(key, day)
         if (p.givenFor(id) != null) return 0
-        p.setGiven(id, ON_TIME_POINTS)
-        p.addPoints(ON_TIME_POINTS)
-        return ON_TIME_POINTS
+        p.setGiven(id, points)
+        p.addPoints(points)
+        return points
     }
 }

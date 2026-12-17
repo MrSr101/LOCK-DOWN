@@ -29,8 +29,8 @@ import java.time.ZoneId
  * e os pontos. Tudo pequeno e com poucas opções, a pedido do David.
  */
 object Habits {
-    private const val CH_WATER = "agua"
-    private const val CH_HABITS = "habitos"
+    private const val CH_WATER = "agua_v2"
+    private const val CH_HABITS = "habitos_v2"
     private const val ID_WATER = 60
     private const val ID_PLAN = 61
     private const val ID_CRAVING = 62
@@ -39,8 +39,8 @@ object Habits {
 
     private fun channels(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_WATER, "Água", NotificationManager.IMPORTANCE_DEFAULT))
-        nm.createNotificationChannel(NotificationChannel(CH_HABITS, "Planear e comer", NotificationManager.IMPORTANCE_HIGH))
+        Channels.make(nm, NotificationChannel(CH_WATER, "Água", NotificationManager.IMPORTANCE_DEFAULT))
+        Channels.make(nm, NotificationChannel(CH_HABITS, "Planear e comer", NotificationManager.IMPORTANCE_HIGH))
     }
 
     /** Acordado e longe da hora de deitar (água só até 1 h antes de deitar). */

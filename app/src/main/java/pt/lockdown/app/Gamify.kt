@@ -14,7 +14,7 @@ import java.time.LocalDate
 
 /** Medalhas, modo foco e loja (a parte que mexe no Android). */
 object Gamify {
-    private const val CH_FOCUS = "foco"
+    private const val CH_FOCUS = "foco_v2"
     private const val ID_FOCUS = 70
 
     fun stats(ctx: Context): Stats {
@@ -131,7 +131,7 @@ object Gamify {
 
     fun focusNotification(ctx: Context) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CH_FOCUS, "Modo foco", NotificationManager.IMPORTANCE_LOW))
+        Channels.make(nm, NotificationChannel(CH_FOCUS, "Modo foco", NotificationManager.IMPORTANCE_LOW))
         val p = Prefs(ctx)
         val open = PendingIntent.getActivity(ctx, 71, Intent(ctx, MainActivity::class.java)
             .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_BLOQUEAR), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

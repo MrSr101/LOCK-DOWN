@@ -19,10 +19,10 @@ import java.time.ZoneId
  * Corre de 30 em 30 s no serviço e também com um alarme exato para a próxima hora marcada.
  */
 object Reminders {
-    private const val CH_MISSIONS = "missoes"
-    private const val CH_BED = "deitar"
-    private const val CH_SUMMARY = "resumo"
-    private const val CH_QUIET = "boanoite"
+    private const val CH_MISSIONS = "missoes_v2"
+    private const val CH_BED = "deitar_v2"
+    private const val CH_SUMMARY = "resumo_v2"
+    private const val CH_QUIET = "boanoite_v2"
     private const val ID_BED = 60
     private const val ID_MORNING = 61
     private const val ID_SUMMARY = 62
@@ -32,10 +32,10 @@ object Reminders {
     private fun channels(ctx: Context) {
         val nm = nm(ctx)
         if (nm.getNotificationChannel(CH_QUIET) != null) return
-        nm.createNotificationChannel(NotificationChannel(CH_MISSIONS, "Missões", NotificationManager.IMPORTANCE_HIGH))
-        nm.createNotificationChannel(NotificationChannel(CH_BED, "Hora de deitar", NotificationManager.IMPORTANCE_HIGH))
-        nm.createNotificationChannel(NotificationChannel(CH_SUMMARY, "Resumo da semana", NotificationManager.IMPORTANCE_DEFAULT))
-        nm.createNotificationChannel(NotificationChannel(CH_QUIET, "Boa noite (sem som)", NotificationManager.IMPORTANCE_LOW))
+        Channels.make(nm, NotificationChannel(CH_MISSIONS, "Missões", NotificationManager.IMPORTANCE_HIGH))
+        Channels.make(nm, NotificationChannel(CH_BED, "Hora de deitar", NotificationManager.IMPORTANCE_HIGH))
+        Channels.make(nm, NotificationChannel(CH_SUMMARY, "Resumo da semana", NotificationManager.IMPORTANCE_DEFAULT))
+        Channels.make(nm, NotificationChannel(CH_QUIET, "Boa noite (sem som)", NotificationManager.IMPORTANCE_LOW))
     }
 
     @Synchronized

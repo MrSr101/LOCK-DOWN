@@ -989,6 +989,14 @@ class Prefs(ctx: Context) {
         get() = int("doMinutes", 15)
         set(v) = put("doMinutes", v.coerceIn(1, 180))
     val doRunning get() = doStart > 0L
+    /** Pediste "+5 min" nesta tarefa (perde o "dentro do tempo"). */
+    var doExtended: Boolean
+        get() = p.getBoolean("doExtended", false)
+        set(v) = put("doExtended", v)
+    /** Minutos que demoraste nas últimas vezes desta missão (para o "costume"). */
+    fun doHistory(key: String): List<Int> = (str("doHist:$key") ?: "").split(',').mapNotNull { it.toIntOrNull() }
+    fun addDoHistory(key: String, minutes: Int) =
+        put("doHist:$key", (doHistory(key) + minutes).takeLast(DoPoints.HISTORY).joinToString(","))
 
     // ---------- Manhã ----------
 

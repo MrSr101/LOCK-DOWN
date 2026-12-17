@@ -44,7 +44,7 @@ class BlockService : Service() {
     override fun onCreate() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(
+        Channels.make(nm, 
             NotificationChannel(CHANNEL, "Sequências e bloqueio", NotificationManager.IMPORTANCE_LOW).apply {
                 setShowBadge(false)
             }
@@ -198,6 +198,18 @@ class BlockService : Service() {
             focus = prefs.focusActive, focusAllowed = prefs.focusAllowed, passMs = fg?.let { prefs.passMs(it) } ?: 0L,
             clockOk = autoClock(now))
         var target = fg
+        // "Estou a fazer" a correr: o telemóvel todo fica tapado pelo temporizador, menos as apps permitidas.
+        if (prefs.doRunning && foreground != null && foreground != packageName && !DoLock.allowed(this, foreground) && !inCall()) {
+            if (now - lastDoPull > 1_500L) {
+                lastDoPull = now
+                try {
+                    startActivity(Intent(this, DoActivity::class.java)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+                } catch (_: Exception) {}
+            }
+            hideOverlay()
+            return
+        }
         // Missão em atraso: tapa tudo (também o ecrã inicial) até estar feita, menos chamadas, mapas e o LOCK Down.
         if (foreground != null && foreground !in Overdue.SAFE && overdue(prefs, now) != null && !inCall()) {
             verdict = BlockRules.Verdict.MISSION
@@ -295,6 +307,7 @@ class BlockService : Service() {
     } catch (_: Exception) { false }
 
     private var overlayPkg: String? = null
+    private var lastDoPull = 0L
     private var lastLaunch = 0L
     private var lastLaunchKey = ""
 
@@ -452,7 +465,7 @@ class BlockService : Service() {
     }
 
     companion object {
-        const val CHANNEL = "estado"
+        const val CHANNEL = "estado_v2"
         const val NOTIF_ID = 2
 
         @Volatile private var instance: BlockService? = null

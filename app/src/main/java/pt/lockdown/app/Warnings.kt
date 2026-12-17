@@ -10,7 +10,7 @@ import android.content.Intent
 /** Avisos antes de as apps fecharem: 1 h, 30, 10, 5 e 1 minuto antes. */
 object Warnings {
     val THRESHOLDS_MIN = listOf(60, 30, 10, 5, 1)
-    private const val CHANNEL = "avisos"
+    private const val CHANNEL = "avisos_v2"
 
     /** Minutos que faltam para as 22:00, se for um dos momentos de aviso. */
     fun nightWarning(hour: Int, minute: Int): Int? {
@@ -26,7 +26,7 @@ object Warnings {
 
     fun notify(ctx: Context, title: String, body: String) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Avisos antes de fechar", NotificationManager.IMPORTANCE_HIGH))
+        Channels.make(nm, NotificationChannel(CHANNEL, "Avisos antes de fechar", NotificationManager.IMPORTANCE_HIGH))
         val open = PendingIntent.getActivity(ctx, 0, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         nm.notify(50, Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.ic_timer)

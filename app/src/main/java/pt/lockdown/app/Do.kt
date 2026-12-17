@@ -133,8 +133,8 @@ class DoService : Service(), TextToSpeech.OnInitListener {
     }
 
     companion object {
-        private const val CH = "fazer"
-        private const val CH_END = "fazer-fim"
+        private const val CH = "fazer_v2"
+        private const val CH_END = "fazer-fim_v2"
         const val NOTIF_ID = 41
         private const val NOTIF_END = 42
         private const val ACTION_DONE = "feito"
@@ -150,8 +150,8 @@ class DoService : Service(), TextToSpeech.OnInitListener {
 
         private fun channels(ctx: Context) {
             val nm = ctx.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(NotificationChannel(CH, "Estou a fazer", NotificationManager.IMPORTANCE_LOW))
-            nm.createNotificationChannel(NotificationChannel(CH_END, "Tempo da tarefa acabou", NotificationManager.IMPORTANCE_HIGH))
+            Channels.make(nm, NotificationChannel(CH, "Estou a fazer", NotificationManager.IMPORTANCE_LOW))
+            Channels.make(nm, NotificationChannel(CH_END, "Tempo da tarefa acabou", NotificationManager.IMPORTANCE_HIGH))
         }
 
         /** Começa o tempo de uma tarefa (de uma missão, se [key] não for vazio). */
@@ -166,6 +166,7 @@ class DoService : Service(), TextToSpeech.OnInitListener {
             p.doEnded = 0L
             p.doVoice = voice
             p.doMinutes = minutes
+            p.doExtended = false
             ctx.startForegroundService(Intent(ctx, DoService::class.java).putExtra(EXTRA_FRESH, true))
         }
 
@@ -174,6 +175,9 @@ class DoService : Service(), TextToSpeech.OnInitListener {
             if (!p.doRunning) return
             p.doUntil = maxOf(p.doUntil, System.currentTimeMillis()) + 5 * 60_000L
             p.doEnded = 0L
+            // Pedir mais tempo custa (pedido do David).
+            p.doExtended = true
+            p.losePoints(DoPoints.MORE_PENALTY)
             ctx.getSystemService(NotificationManager::class.java).cancel(NOTIF_END)
             try { ctx.getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(ctx)) } catch (_: Exception) {}
         }
@@ -186,12 +190,15 @@ class DoService : Service(), TextToSpeech.OnInitListener {
             val key = p.doKey
             val day = runCatching { LocalDate.parse(p.doDay) }.getOrDefault(LocalDate.now())
             val onTime = now <= p.doUntil
+            val actual = ((now - p.doStart + 30_000L) / 60_000L).toInt().coerceAtLeast(1)
             var text: String? = null
             if (key.isNotBlank()) {
                 val r = Tasks.setMissionDone(ctx, key, day, true)
-                val extra = if (onTime) Tasks.onTime(ctx, key, day) else 0
-                text = listOfNotNull(r.text(), if (extra > 0) "⏱️ Dentro do tempo: +$extra" else null)
-                    .joinToString("\n").ifBlank { null }
+                val res = DoPoints.of(p.doMinutes, actual, p.doExtended, DoPoints.typical(p.doHistory(key)))
+                val got = Tasks.timed(ctx, key, day, res.total)
+                p.addDoHistory(key, actual)
+                text = listOfNotNull(r.text(), if (got > 0) "⏱️ ${if (res.speed > 0) "Mais depressa do que o costume"
+                    else "Dentro do tempo"}: +$got" else null).joinToString("\n").ifBlank { null }
             } else if (onTime) text = "⏱️ Acabaste dentro do tempo. Boa!"
             clear(ctx)
             try { BlockService.start(ctx) } catch (_: Exception) {}
@@ -222,7 +229,7 @@ class DoService : Service(), TextToSpeech.OnInitListener {
         private fun Notification.Builder.actions(ctx: Context) = this
             .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), "Feito",
                 action(ctx, ACTION_DONE, 44)).build())
-            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_add), "+5 min",
+            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_add), "+5 min (−${DoPoints.MORE_PENALTY})",
                 action(ctx, ACTION_MORE, 45)).build())
 
         fun notification(ctx: Context): Notification {
@@ -325,7 +332,7 @@ class DoActivity : Activity() {
                 text = "Lembrar em voz alta de 5 em 5 min"; isChecked = prefs.doVoice; textSize = 16f
             }
             addView(voice, LinearLayout.LayoutParams(-1, -2))
-            if (key.isNotBlank()) addView(Ui.text(context, "Acabar dentro do tempo dá +${Tasks.ON_TIME_POINTS} pontos.",
+            if (key.isNotBlank()) addView(Ui.text(context, DoPoints.hint(DoPoints.typical(prefs.doHistory(key))),
                 14f, Ui.MUTED).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
             addView(Ui.button(context, "Começar") {
                 val n = if (key.isBlank()) name.text?.toString()?.trim().orEmpty() else name0
@@ -362,6 +369,13 @@ class DoActivity : Activity() {
                     })
                 }
             }, LinearLayout.LayoutParams(-1, -2))
+            // Enquanto o tempo corre, o resto do telemóvel fica tapado: só estas apps abrem (pedido do David).
+            val cuts = DoLock.shortcuts(context)
+            if (cuts.isNotEmpty()) addView(Ui.row(context, 8).apply {
+                for ((label, open) in cuts) addView(Ui.button(context, label, primary = false) {
+                    try { startActivity(open) } catch (_: Exception) {}
+                }.apply { textSize = 13f }, LinearLayout.LayoutParams(0, Ui.dp(context, 48), 1f))
+            }, LinearLayout.LayoutParams(-1, -2))
             addView(Ui.button(context, "Feito ✓") {
                 val msg = DoService.complete(this@DoActivity)
                 handler.removeCallbacks(tick)
@@ -374,9 +388,16 @@ class DoActivity : Activity() {
                 handler.postDelayed({ finish() }, 2_500L)
             }, LinearLayout.LayoutParams(-1, Ui.dp(context, 56)))
             addView(Ui.row(context, 10).apply {
-                addView(Ui.button(context, "+5 min", primary = false) { DoService.more(this@DoActivity); show() },
+                addView(Ui.button(context, "+5 min (−${DoPoints.MORE_PENALTY})", primary = false) { DoService.more(this@DoActivity); show() },
                     LinearLayout.LayoutParams(0, Ui.dp(context, 52), 1f))
-                addView(Ui.button(context, "Parar", primary = false) { DoService.stop(this@DoActivity); finish() },
+                addView(Ui.button(context, "Parar", primary = false) {
+                    com.google.android.material.dialog.MaterialAlertDialogBuilder(this@DoActivity)
+                        .setTitle("Parar sem acabar?")
+                        .setMessage("Não ganhas pontos por esta tarefa.")
+                        .setPositiveButton("Parar") { _, _ -> DoService.stop(this@DoActivity); finish() }
+                        .setNegativeButton("Continuar", null)
+                        .show()
+                },
                     LinearLayout.LayoutParams(0, Ui.dp(context, 52), 1f))
             }, LinearLayout.LayoutParams(-1, -2))
         }
@@ -442,5 +463,37 @@ class TimerDisk(ctx: Context) : View(ctx) {
             canvas.drawLine(x1, y1, x2, y2, ticks)
         }
         canvas.drawCircle(cx, cy, r * 0.06f, ticks)
+    }
+}
+
+/**
+ * Enquanto o "Estou a fazer" corre, o telemóvel fica tapado como num bloqueio total (pedido do David, 17 dez).
+ * Só abrem: Spotify, mensagens, contactos, WhatsApp, chamadas, emergência, navegação e o LOCK Down.
+ */
+object DoLock {
+    val ALLOWED = Overdue.SAFE - "com.android.settings" + setOf(
+        "com.spotify.music",
+        "com.whatsapp", "com.whatsapp.w4b",
+        "com.samsung.android.messaging", "com.google.android.apps.messaging", "com.android.mms",
+        "com.android.contacts", "com.android.server.telecom",
+        "com.google.android.permissioncontroller", "com.android.permissioncontroller",
+    )
+
+    fun allowed(ctx: Context, pkg: String): Boolean = pkg in ALLOWED ||
+        pkg == runCatching { android.provider.Telephony.Sms.getDefaultSmsPackage(ctx) }.getOrNull() ||
+        pkg == runCatching { ctx.getSystemService(android.telecom.TelecomManager::class.java).defaultDialerPackage }.getOrNull()
+
+    /** Atalhos do ecrã do temporizador: só os que existem neste telemóvel. */
+    fun shortcuts(ctx: Context): List<Pair<String, Intent>> {
+        val pm = ctx.packageManager
+        fun app(pkg: String) = pm.getLaunchIntentForPackage(pkg)
+        fun kind(category: String) = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category)
+            .takeIf { it.resolveActivity(pm) != null }
+        return listOfNotNull(
+            app("com.spotify.music")?.let { "Spotify" to it },
+            kind(Intent.CATEGORY_APP_MESSAGING)?.let { "Mensagens" to it },
+            kind(Intent.CATEGORY_APP_CONTACTS)?.let { "Contactos" to it },
+            (app("com.whatsapp") ?: app("com.whatsapp.w4b"))?.let { "WhatsApp" to it },
+        ).map { (l, i) -> l to i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
     }
 }

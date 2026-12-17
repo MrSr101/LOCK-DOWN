@@ -18,6 +18,8 @@ class LockApp : Application() {
             try { Crash.save(this, t, e) } catch (_: Throwable) {}
             previous?.uncaughtException(t, e)
         }
+        // Sem número no ícone: apaga os canais antigos (os novos são criados sem número).
+        try { Channels.cleanup(getSystemService(android.app.NotificationManager::class.java)) } catch (_: Exception) {}
     }
 }
 

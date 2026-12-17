@@ -19,7 +19,7 @@ import android.os.Bundle
  */
 object LinkHub {
     private const val FILE = "ligacoes"
-    private const val CHANNEL = "ligacoes"
+    private const val CHANNEL = "ligacoes_v2"
     private const val NOTIF_NEW = 80
     private val lock = Any()
 
@@ -174,7 +174,7 @@ object LinkHub {
 
     private fun notifyNew(ctx: Context, a: LinkApp) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        nm.createNotificationChannel(NotificationChannel(CHANNEL, "Ligações a outras apps", NotificationManager.IMPORTANCE_DEFAULT))
+        Channels.make(nm, NotificationChannel(CHANNEL, "Ligações a outras apps", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(ctx, 90,
             Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_DEFINICOES)
                 .putExtra(MainActivity.EXTRA_SECTION, MainActivity.SETTINGS_LINKS)

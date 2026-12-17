@@ -297,7 +297,7 @@ class AlarmService : Service() {
         const val MODE_TEST = "test"
         const val EXTRA_MODE = "mode"
         const val ACTION_STOP = "pt.lockdown.app.PARAR_ALARME"
-        const val CHANNEL_ALARM = "alarme"
+        const val CHANNEL_ALARM = "alarme_v2"
         const val NOTIF_ID = 1
         const val CHECKIN_SECONDS = 60
         const val SILENCE_MS = 10_000L
@@ -329,7 +329,7 @@ class AlarmService : Service() {
                 setBypassDnd(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
-            nm.createNotificationChannel(ch)
+            Channels.make(nm, ch)
         }
     }
 }

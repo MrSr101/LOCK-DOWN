@@ -177,7 +177,12 @@ class AlarmActivity : Activity() {
             PHOTO -> photoObject()?.let { PhotoChallenge(this, d, it) } ?: MathChallenge(this, d)
             else -> MathChallenge(this, d)
         }
-        c.onDone = { AlarmState.done++; showNext() }
+        c.onDone = {
+            AlarmState.done++
+            // Acabaste um desafio (ex.: 20 agachamentos): mais 20 s de folga antes de poder voltar a tocar.
+            AlarmState.lastInteraction = System.currentTimeMillis() + 20_000L
+            showNext()
+        }
         c.onMistake = { body.performHapticFeedback(HapticFeedbackConstants.REJECT) }
         current = c
         header.text = when {
@@ -186,7 +191,22 @@ class AlarmActivity : Activity() {
             else -> "Desafio ${AlarmState.done + 1} de ${q.size} · ${c.title}"
         }
         body.removeAllViews()
-        body.addView(c.createView())
+        body.addView(c.createView().also { watchTyping(it) })
+    }
+
+    /**
+     * Escrever no teclado também conta como mexer no ecrã: o teclado é outra janela e os toques nele não
+     * passam pelo dispatchTouchEvent, por isso o alarme voltava a tocar a meio da frase.
+     */
+    private fun watchTyping(v: View) {
+        if (v is android.widget.EditText) v.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+            override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {
+                AlarmState.lastInteraction = maxOf(AlarmState.lastInteraction, System.currentTimeMillis())
+            }
+            override fun afterTextChanged(s: android.text.Editable?) {}
+        })
+        if (v is android.view.ViewGroup) for (i in 0 until v.childCount) watchTyping(v.getChildAt(i))
     }
 
     /** O mesmo objeto até acabares (mesmo que o ecrã seja recriado). */
@@ -327,12 +347,12 @@ class AlarmActivity : Activity() {
     }
 
     override fun dispatchTouchEvent(ev: MotionEvent?): Boolean {
-        AlarmState.lastInteraction = System.currentTimeMillis()
+        AlarmState.lastInteraction = maxOf(AlarmState.lastInteraction, System.currentTimeMillis())
         return super.dispatchTouchEvent(ev)
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        AlarmState.lastInteraction = System.currentTimeMillis()
+        AlarmState.lastInteraction = maxOf(AlarmState.lastInteraction, System.currentTimeMillis())
         // Os botões de volume não baixam o alarme.
         if (!practice && (event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || event.keyCode == KeyEvent.KEYCODE_VOLUME_UP ||
                 event.keyCode == KeyEvent.KEYCODE_VOLUME_MUTE)) return true
