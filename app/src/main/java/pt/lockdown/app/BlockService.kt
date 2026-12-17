@@ -106,12 +106,14 @@ class BlockService : Service() {
         if (!force && data == lastStatus) return
         lastStatus = data
         getSystemService(NotificationManager::class.java).notify(NOTIF_ID, statusNotification(data))
+        try { LockWidget.update(this, data) } catch (_: Exception) {}
     }
 
     private val loop = object : Runnable {
         override fun run() {
             val on = getSystemService(PowerManager::class.java).isInteractive
             if (on) try { check() } catch (_: Exception) {}
+            Prefs(this@BlockService).let { if (it.focusStart > 0 && !it.focusActive) Gamify.finishFocus(this@BlockService) }
             try { checkNightWarning(LocalTime.now(), Prefs(this@BlockService)) } catch (_: Exception) {}
             val now = System.currentTimeMillis()
             if (now - lastWatchdog > 30_000) {
@@ -120,6 +122,7 @@ class BlockService : Service() {
                 if (duolingoDoneCached(now)) Prefs(this@BlockService).markDuolingo()
                 flushUsed()
                 try { Reminders.tick(this@BlockService) } catch (_: Exception) {}
+                try { Gamify.checkMedals(this@BlockService) } catch (_: Exception) {}
                 refreshStatus()
             }
             if (now - lastHealth > 15 * 60_000L) {
@@ -149,7 +152,20 @@ class BlockService : Service() {
         val prefs = Prefs(this)
         val blocked = prefs.effectiveBlocked(now)
         val duoDone = if (foreground in blocked) duolingoDoneCached(now) else true
-        val verdict = BlockRules.decide(foreground, blocked, t.hour, t.minute, prefs.bankMs, prefs.paused, duoDone)
+        val fg = foreground
+        var verdict = BlockRules.decide(fg, blocked, t.hour, t.minute, prefs.bankMs, prefs.paused, duoDone,
+            focus = prefs.focusActive, focusAllowed = prefs.focusAllowed, passMs = fg?.let { prefs.passMs(it) } ?: 0L)
+        // Pausa consciente: antes de gastar minutos, 10 segundos para pensar.
+        if (verdict == BlockRules.Verdict.SPENDING && fg != null && prefs.mindfulOn) {
+            val last = mindfulOk[fg]
+            if (last == null || now - last > Mindful.GRACE_MS) verdict = BlockRules.Verdict.MINDFUL else mindfulOk[fg] = now
+        }
+        if (verdict == BlockRules.Verdict.PASS && fg != null) {
+            // Tempo comprado na loja para esta app: gasta-se dele, não do saldo.
+            val spent = (now - lastSpend).coerceIn(0L, 2_000L)
+            prefs.usePass(fg, spent)
+            pendingUsed += spent
+        }
         if (verdict == BlockRules.Verdict.SPENDING) {
             // Estás a gastar minutos ganhos: desconta o tempo desde a última verificação.
             val spent = (now - lastSpend).coerceIn(0L, 2_000L)
@@ -165,10 +181,82 @@ class BlockService : Service() {
         lastSpend = now
         if (now < suppressUntil) return
         when (verdict) {
-            BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO ->
-                showOverlay(foreground!!, verdict)
+            BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO,
+            BlockRules.Verdict.FOCUS -> showOverlay(fg!!, verdict)
+            BlockRules.Verdict.MINDFUL -> showPause(fg!!)
             else -> hideOverlay()
         }
+    }
+
+    /** Apps em que já passaste a pausa consciente (e quando as usaste pela última vez). */
+    private val mindfulOk = mutableMapOf<String, Long>()
+    private var overlayPkg: String? = null
+
+    /** Ecrã da pausa consciente: 10 s, quanto já gastaste hoje e uma frase para pensares. */
+    private fun showPause(pkg: String) {
+        if (overlay != null && overlayVerdict == BlockRules.Verdict.MINDFUL && overlayPkg == pkg) return
+        hideOverlay()
+        if (!Settings.canDrawOverlays(this)) return
+        val ctx = this
+        val p = Prefs(this)
+        val name = try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (_: Exception) { "esta app" }
+        val today = java.time.LocalDate.now()
+        val usedToday = (p.dayLog("used")[today] ?: 0L) + pendingUsed
+        val occ = p.occurrencesOn(today)
+        val duoLeft = if (p.duolingoOn) (p.duolingoMinutes - Duolingo.minutesToday(this)).coerceAtLeast(0) else 0
+        val phrase = Mindful.phrases(p.trainedToday, occ.count { !p.isDone(it, today) }, duoLeft).first()
+        lateinit var open: android.widget.Button
+        val col = Ui.column(this, 20).apply {
+            gravity = Gravity.CENTER
+            setBackgroundColor(Ui.BG)
+            val pad = Ui.dp(ctx, 32); setPadding(pad, pad, pad, pad)
+            addView(Ui.text(ctx, "🤔", 64f).apply { gravity = Gravity.CENTER })
+            addView(Ui.text(ctx, phrase, 26f, bold = true).apply { gravity = Gravity.CENTER })
+            addView(Ui.text(ctx, "Hoje já gastaste ${Summary.duration(usedToday)} nas apps bloqueadas. " +
+                "Tens ${p.bankMs / 60_000L} min.", 17f, Ui.MUTED).apply { gravity = Gravity.CENTER })
+            addView(Ui.button(ctx, "Desistir 💪") {
+                p.resisted = p.resisted + 1
+                hideOverlay()
+                goHome()
+                android.widget.Toast.makeText(ctx, "Boa! Já resististe ${p.resisted} vezes.", android.widget.Toast.LENGTH_SHORT).show()
+            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            open = Ui.button(ctx, "Abrir $name (${Mindful.SECONDS})", primary = false) {
+                mindfulOk[pkg] = System.currentTimeMillis()
+                lastSpend = System.currentTimeMillis()
+                hideOverlay()
+            }.apply { isEnabled = false; alpha = 0.5f }
+            addView(open, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+        if (!addOverlay(col, BlockRules.Verdict.MINDFUL)) return
+        overlayPkg = pkg
+        var left = Mindful.SECONDS
+        val tick = object : Runnable {
+            override fun run() {
+                if (overlay !== col) return
+                left--
+                if (left > 0) { open.text = "Abrir $name ($left)"; handler.postDelayed(this, 1000) }
+                else { open.text = "Abrir $name mesmo assim"; open.isEnabled = true; open.alpha = 1f }
+            }
+        }
+        handler.postDelayed(tick, 1000)
+    }
+
+    private fun addOverlay(view: View, verdict: BlockRules.Verdict): Boolean {
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.OPAQUE
+        )
+        return try {
+            getSystemService(WindowManager::class.java).addView(view, lp)
+            overlay = view
+            overlayVerdict = verdict
+            true
+        } catch (_: Exception) { goHome(); false }
     }
 
     private var pendingUsed = 0L
@@ -222,7 +310,7 @@ class BlockService : Service() {
     }
 
     private fun showOverlay(pkg: String, verdict: BlockRules.Verdict) {
-        if (overlay != null && overlayVerdict == verdict) return
+        if (overlay != null && overlayVerdict == verdict && overlayPkg == pkg) return
         hideOverlay()
         if (!Settings.canDrawOverlays(this)) { goHome(); return }
         val name = try {
@@ -235,7 +323,18 @@ class BlockService : Service() {
             setBackgroundColor(Ui.BG)
             val pad = Ui.dp(ctx, 32); setPadding(pad, pad, pad, pad)
             addView(Ui.text(ctx, "🔒", 64f).apply { gravity = Gravity.CENTER })
-            if (verdict == BlockRules.Verdict.NIGHT) {
+            if (verdict == BlockRules.Verdict.FOCUS) {
+                val left = ((p.focusUntil - System.currentTimeMillis()) / 60_000L) + 1
+                addView(Ui.text(ctx, "🎯 Modo foco", 26f, bold = true).apply { gravity = Gravity.CENTER })
+                addView(Ui.text(ctx, "Faltam $left min. No fim ganhas ${Focus.points(p.focusMinutes)} pontos. " +
+                    "Volta ao que estavas a fazer!", 18f, Ui.TEXT).apply { gravity = Gravity.CENTER })
+                addView(Ui.button(ctx, "Voltar ao LOCK Down") {
+                    hideOverlay()
+                    suppressUntil = System.currentTimeMillis() + 2_000L
+                    startActivity(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TREINO)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            } else if (verdict == BlockRules.Verdict.NIGHT) {
                 addView(Ui.text(ctx, "$name está fechado", 26f, bold = true).apply { gravity = Gravity.CENTER })
                 addView(Ui.text(ctx, "Das 22:00 às 11:00 não abre, nem com minutos. Vai descansar 🙂", 17f, Ui.MUTED)
                     .apply { gravity = Gravity.CENTER })
@@ -270,18 +369,7 @@ class BlockService : Service() {
                 }
             }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         }
-        val lp = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.MATCH_PARENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-            PixelFormat.OPAQUE
-        )
-        try {
-            getSystemService(WindowManager::class.java).addView(col, lp)
-            overlay = col
-            overlayVerdict = verdict
-        } catch (_: Exception) { goHome() }
+        if (addOverlay(col, verdict)) overlayPkg = pkg
         // À noite manda logo para o ecrã inicial; de dia deixa-te escolher treinar.
         if (verdict == BlockRules.Verdict.NIGHT) handler.postDelayed({ goHome() }, 1500)
     }
@@ -292,6 +380,7 @@ class BlockService : Service() {
         }
         overlay = null
         overlayVerdict = null
+        overlayPkg = null
     }
 
     override fun onDestroy() {

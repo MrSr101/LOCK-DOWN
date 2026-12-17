@@ -28,10 +28,13 @@ data class StatusData(
     val duoNeed: Int,
     val bankMin: Long,
     val paused: Boolean,
+    val level: Int = 1,
+    val focusLeftMin: Long = 0,
 ) {
     /** Frase de incentivo para hoje. */
     val nudge: String get() = when {
         paused -> "Pausa de emergência ativa"
+        focusLeftMin > 0 -> "🎯 Modo foco: faltam $focusLeftMin min"
         trainedToday && workoutStreak in Streaks.MILESTONES -> "Meta de $workoutStreak dias batida! 🏅"
         trainedToday -> "Faltam ${nextMilestone - workoutStreak} dias para a meta de $nextMilestone 🏅"
         workoutStreak > 0 -> "Treina hoje para não perder os $workoutStreak dias!"
@@ -60,6 +63,8 @@ data class StatusData(
                 duoNeed = p.duolingoMinutes,
                 bankMin = p.bankMs / 60_000L,
                 paused = p.paused,
+                level = Levels.of(p.totalPoints).level,
+                focusLeftMin = if (p.focusActive) (p.focusUntil - System.currentTimeMillis() + 59_999L) / 60_000L else 0L,
             )
         }
     }
@@ -185,6 +190,9 @@ object StatusArt {
         val tx = tile.left + 12 * d
         val tw = tile.width() - 24 * d
         c.drawText("HOJE", tx, tile.top + 18 * d, pen.text(11f, MUTED, bold = true))
+        val lv = "⭐ Nível ${s.level}"
+        val lvp = pen.text(11f, SUN, bold = true)
+        c.drawText(lv, tile.right - 12 * d - lvp.measureText(lv), tile.top + 18 * d, lvp)
         drawFit(c, if (ok) "✓ Treino feito" else "Ainda não treinaste", tx, tile.top + 40 * d, tw,
             pen.text(16f, if (ok) GREEN else RED, bold = true))
         drawFit(c, s.nudge, tx, tile.top + 58 * d, tw, pen.text(12f, WHITE))

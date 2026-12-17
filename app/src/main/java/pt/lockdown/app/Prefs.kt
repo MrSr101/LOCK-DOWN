@@ -92,6 +92,29 @@ data class Occ(val mission: Mission, val minute: Int) {
     val time get() = "%02d:%02d".format(minute / 60, minute % 60)
 }
 
+/**
+ * Uma recompensa da loja, definida por ti. Se tiver [pkg], dá [minutes] minutos nessa app
+ * (ex.: um jogo) sem gastar o saldo normal.
+ */
+data class Reward(val id: Int, val name: String, val cost: Int, val pkg: String? = null, val minutes: Int = 0) {
+    fun encode() = listOf(id, name.replace("|", " ").replace(";", " "), cost, pkg ?: "", minutes).joinToString("|")
+
+    companion object {
+        fun decode(s: String): Reward? {
+            val f = s.split('|')
+            if (f.size < 5) return null
+            return Reward(f[0].toIntOrNull() ?: return null, f[1], f[2].toIntOrNull() ?: return null,
+                f[3].ifBlank { null }, f[4].toIntOrNull() ?: 0)
+        }
+
+        val DEFAULTS = listOf(
+            Reward(1, "📺 Um episódio de série", 300),
+            Reward(2, "🎮 Noite de jogos", 1000),
+            Reward(3, "🍕 Comer fora", 1500),
+        )
+    }
+}
+
 /** Um período que já deu pontos (ginásio, treino caseiro, treino do relógio). */
 data class Credit(val start: Long, val end: Long, val points: Int)
 
@@ -441,6 +464,114 @@ class Prefs(ctx: Context) {
     var baselineWeekMs: Long
         get() = long("baselineWeekMs", -1L)
         set(v) = put("baselineWeekMs", v)
+
+    /** Valor de um dia (substitui, não soma): humor, energia, sono. */
+    fun setDay(key: String, day: LocalDate, v: Long) {
+        val m = dayLog(key).toMutableMap()
+        m[day] = v
+        val cut = LocalDate.now().minusDays(70)
+        put("log:$key", m.filterKeys { it >= cut }.entries.joinToString(",") { "${it.key}=${it.value}" })
+    }
+
+    // ---------- Pontos como moeda (loja) ----------
+
+    /** Pontos que tens para gastar: é o mesmo saldo dos minutos (10 pontos = 1 min). */
+    val pointsBalance: Long get() = bankMs / 6_000L
+
+    /** Gasta pontos do saldo. Devolve false se não chegarem. */
+    fun spendPoints(points: Int): Boolean {
+        val ms = points * 6_000L
+        if (bankMs < ms) return false
+        bankMs -= ms
+        return true
+    }
+
+    var rewards: List<Reward>
+        get() {
+            val raw = str("rewards") ?: return Reward.DEFAULTS
+            return if (raw.isBlank()) emptyList() else raw.split(';').mapNotNull { Reward.decode(it) }
+        }
+        set(v) = put("rewards", v.joinToString(";") { it.encode() })
+
+    fun saveReward(r: Reward) {
+        val list = rewards.toMutableList()
+        val i = list.indexOfFirst { it.id == r.id }
+        if (i >= 0) list[i] = r else list.add(r)
+        rewards = list
+    }
+
+    fun deleteReward(id: Int) { rewards = rewards.filter { it.id != id } }
+    fun newRewardId() = (rewards.maxOfOrNull { it.id } ?: 0) + 1
+
+    /** Tempo comprado na loja para apps específicas (pacote → ms). */
+    var passes: Map<String, Long>
+        get() = (str("passes") ?: "").split(',').mapNotNull {
+            val f = it.split('='); if (f.size == 2) f[0] to (f[1].toLongOrNull() ?: 0L) else null
+        }.toMap().filterValues { it > 0 }
+        set(v) = put("passes", v.filterValues { it > 0 }.entries.joinToString(",") { "${it.key}=${it.value}" })
+
+    fun passMs(pkg: String) = passes[pkg] ?: 0L
+    fun addPass(pkg: String, ms: Long) { passes = passes + (pkg to passMs(pkg) + ms) }
+    fun usePass(pkg: String, ms: Long) { passes = passes + (pkg to (passMs(pkg) - ms).coerceAtLeast(0L)) }
+
+    /** Últimas trocas na loja ("aaaa-mm-dd|nome"), mais recente primeiro. */
+    var redeemed: List<String>
+        get() = (str("redeemed") ?: "").split(';').filter { it.isNotBlank() }
+        set(v) = put("redeemed", v.take(20).joinToString(";") { it.replace(";", " ") })
+
+    // ---------- Modo foco ----------
+
+    var focusMinutes: Int
+        get() = int("focusMinutes", 25)
+        set(v) = put("focusMinutes", v.coerceIn(10, 180))
+    var focusStart: Long
+        get() = long("focusStart")
+        set(v) = put("focusStart", v)
+    var focusUntil: Long
+        get() = long("focusUntil")
+        set(v) = put("focusUntil", v)
+    val focusActive get() = focusStart > 0 && System.currentTimeMillis() < focusUntil
+
+    /** Apps que podes usar durante o foco (ex.: para estudar). */
+    var focusAllowed: Set<String>
+        get() = p.getStringSet("focusAllowed", emptySet()) ?: emptySet()
+        set(v) = p.edit().putStringSet("focusAllowed", v).apply()
+    var focusSessions: Int
+        get() = int("focusSessions", 0)
+        set(v) = put("focusSessions", v)
+    var focusTotalMin: Int
+        get() = int("focusTotalMin", 0)
+        set(v) = put("focusTotalMin", v)
+
+    // ---------- Pausa consciente ----------
+
+    var mindfulOn: Boolean
+        get() = bool("mindfulOn", true)
+        set(v) = put("mindfulOn", v)
+    /** Quantas vezes desististe de abrir uma app na pausa consciente. */
+    var resisted: Int
+        get() = int("resisted", 0)
+        set(v) = put("resisted", v)
+
+    // ---------- Conquistas ----------
+
+    /** Medalhas ganhas: id → data. */
+    var medals: Map<String, String>
+        get() = (str("medals") ?: "").split(',').mapNotNull {
+            val f = it.split('='); if (f.size == 2) f[0] to f[1] else null
+        }.toMap()
+        set(v) = put("medals", v.entries.joinToString(",") { "${it.key}=${it.value}" })
+
+    /** Dias com todas as missões feitas. */
+    val bonusDays: Set<LocalDate> get() = dates("bonusDays")
+    fun markBonusDay(d: LocalDate) = addDate("bonusDays", d)
+
+    // ---------- Humor e energia ----------
+
+    /** Dia em que já se perguntou como acordaste. */
+    var moodAsked: String?
+        get() = str("moodAsked")
+        set(v) = put("moodAsked", v)
 
     // ---------- Missões ----------
 

@@ -1,6 +1,8 @@
 package pt.lockdown.app
 
 import android.app.Activity
+import android.view.View
+import kotlinx.coroutines.launch
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -177,8 +179,57 @@ class AlarmActivity : Activity() {
                 "Bom dia! Daqui a ${prefs.checkInMinutes} minutos pergunto se continuas acordado.$streakText"
             else -> "Bom dia!$streakText"
         }
+        val today = java.time.LocalDate.now().toString()
+        if (mode == AlarmService.MODE_ALARM && prefs.moodAsked != today) { askMood(msg); return }
         body.addView(Ui.text(this, msg, 24f, bold = true).apply { gravity = Gravity.CENTER })
         body.postDelayed({ finish() }, 2500)
+    }
+
+    /** Como acordaste? Humor e energia (1 a 5), para ver que hábitos te deixam melhor. */
+    private fun askMood(msg: String) {
+        val today = java.time.LocalDate.now()
+        prefs.moodAsked = today.toString()
+        val col = Ui.column(this, 16)
+        col.addView(Ui.text(this, msg, 20f, bold = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+        col.addView(Ui.text(this, "Como acordaste?", 24f, bold = true).apply { gravity = Gravity.CENTER },
+            LinearLayout.LayoutParams(-1, -2))
+        var mood = 0
+        var energy = 0
+        val done = Ui.text(this, "", 18f, Ui.OK, bold = true).apply { gravity = Gravity.CENTER }
+        fun check() {
+            if (mood == 0 || energy == 0) return
+            prefs.setDay("mood", today, mood.toLong())
+            prefs.setDay("energy", today, energy.toLong())
+            kotlinx.coroutines.MainScope().launch { try { HealthSync.storeSleep(applicationContext) } catch (_: Exception) {} }
+            done.text = "Guardado ✓ Bom dia!"
+            done.postDelayed({ finish() }, 1500)
+        }
+        fun scale(label: String, emojis: List<String>, set: (Int) -> Unit): View = Ui.column(this, 8).apply {
+            addView(Ui.text(context, label, 16f, Ui.MUTED))
+            val row = Ui.row(context, 6)
+            val buttons = mutableListOf<android.widget.Button>()
+            emojis.forEachIndexed { i, e ->
+                val b = Ui.button(context, e, primary = false) {}
+                b.textSize = 26f
+                b.setOnClickListener {
+                    set(i + 1)
+                    buttons.forEachIndexed { j, o -> o.background = Ui.round(if (j == i) Ui.ACCENT else Ui.CARD2, Ui.dp(context, 12).toFloat()) }
+                    check()
+                }
+                buttons += b
+                row.addView(b, LinearLayout.LayoutParams(0, Ui.dp(context, 60), 1f))
+            }
+            addView(row, LinearLayout.LayoutParams(-1, -2))
+        }
+        col.addView(scale("Humor", listOf("😫", "😕", "😐", "🙂", "😄")) { mood = it }, LinearLayout.LayoutParams(-1, -2))
+        col.addView(scale("Energia", listOf("🪫", "😴", "😐", "⚡", "🚀")) { energy = it }, LinearLayout.LayoutParams(-1, -2))
+        col.addView(done, LinearLayout.LayoutParams(-1, -2))
+        col.addView(Ui.text(this, "Agora não", 15f, Ui.MUTED).apply {
+            gravity = Gravity.CENTER
+            setPadding(0, Ui.dp(context, 12), 0, Ui.dp(context, 12))
+            setOnClickListener { finish() }
+        }, LinearLayout.LayoutParams(-1, -2))
+        body.addView(col)
     }
 
     override fun onNewIntent(intent: android.content.Intent) {

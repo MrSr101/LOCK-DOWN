@@ -171,6 +171,7 @@ class MainActivity : AppCompatActivity() {
         val fab: Pair<String, () -> Unit>? = when {
             tab == TAB_DESPERTAR && alarmSection == 0 -> "Novo despertador" to { editAlarm(null) }
             tab == TAB_MISSOES -> "Nova missão" to { editMission(null) }
+            tab == TAB_TREINO && trainingSection == 1 -> "Nova recompensa" to { editReward(null) }
             else -> null
         }
         if (fab != null) {
@@ -193,8 +194,21 @@ class MainActivity : AppCompatActivity() {
     // Treino (separador principal: saldo, sequências e formas de ganhar minutos)
     // =====================================================================
 
+    private var trainingSection = 0 // 0 = pontos, 1 = loja, 2 = progresso
+
     private fun trainingTab(): View {
         val page = W.page(this)
+        page.addView(subTabs(listOf("Pontos", "Loja", "Progresso"), trainingSection) { trainingSection = it },
+            LinearLayout.LayoutParams(-1, -2))
+        when (trainingSection) {
+            0 -> pointsSection(page)
+            1 -> shopSection(page)
+            else -> progressSection(page)
+        }
+        return page
+    }
+
+    private fun pointsSection(page: LinearLayout) {
         val t = LocalTime.now()
         val night = BlockRules.isBlockedTime(t.hour, t.minute)
 
@@ -213,6 +227,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         page.addView(streaksCard())
+        page.addView(focusCard())
 
         if (prefs.duolingoOn) page.addView(W.card(this) {
             val mins = Duolingo.minutesToday(context)
@@ -295,7 +310,6 @@ class MainActivity : AppCompatActivity() {
             })
         })
 
-        return page
     }
 
     // ---------- Sequências ----------
@@ -375,6 +389,8 @@ class MainActivity : AppCompatActivity() {
         if (!HealthSync.available(this)) return
         scope.launch {
             val ok = try { HealthSync.hasPermissions(this@MainActivity) } catch (_: Exception) { false }
+            val sleepOk = try { HealthSync.hasSleep(this@MainActivity) } catch (_: Exception) { false }
+            if (sleepOk != sleepConnected) { sleepConnected = sleepOk; render() }
             if (ok && prefs.healthSince == 0L) prefs.healthSince = System.currentTimeMillis()
             if (ok != healthConnected) { healthConnected = ok; render() }
             if (ok) syncHealth(showResult = false)
@@ -383,7 +399,10 @@ class MainActivity : AppCompatActivity() {
 
     private fun requestHealth() {
         val contract = PermissionController.createRequestPermissionResultContract()
-        tryStart { startActivityForResult(contract.createIntent(this, HealthSync.PERMISSIONS + HealthSync.BACKGROUND), REQ_HEALTH) }
+        tryStart {
+            startActivityForResult(contract.createIntent(this,
+                HealthSync.PERMISSIONS + HealthSync.BACKGROUND + HealthSync.SLEEP), REQ_HEALTH)
+        }
     }
 
     private fun syncHealth(showResult: Boolean) {
@@ -591,6 +610,295 @@ class MainActivity : AppCompatActivity() {
             Reminders.scheduleNext(this); render()
         }
         picker.show(supportFragmentManager, "deitar")
+    }
+
+    // ---------- Modo foco ----------
+
+    private fun focusCard(): View = W.card(this) {
+        addView(W.title(context, "🎯 Modo foco", HELP_FOCUS))
+        if (prefs.focusActive) {
+            addView(android.widget.Chronometer(context).apply {
+                isCountDown = true
+                base = android.os.SystemClock.elapsedRealtime() + (prefs.focusUntil - System.currentTimeMillis())
+                textSize = 48f; setTextColor(Ui.OK); typeface = android.graphics.Typeface.DEFAULT_BOLD
+                setOnChronometerTickListener {
+                    if (android.os.SystemClock.elapsedRealtime() >= base) { stop(); post { Gamify.finishFocus(context); render() } }
+                }
+                start()
+            })
+            addView(W.body(context, "No fim: +${Focus.points(prefs.focusMinutes)} pontos. Só as apps permitidas abrem.",
+                muted = true))
+            addView(W.button(context, "Desistir (sem pontos)", outlined = true) {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle("Desistir do foco?")
+                    .setMessage("Perdes os ${Focus.points(prefs.focusMinutes)} pontos desta sessão.")
+                    .setPositiveButton("Desistir") { _, _ -> Gamify.giveUpFocus(this@MainActivity); render() }
+                    .setNegativeButton("Continuar a focar", null)
+                    .show()
+            })
+        } else {
+            addView(ChipGroup(context).apply {
+                isSingleSelection = true
+                for (m in Focus.PRESETS) addView(Chip(context).apply {
+                    text = "$m min"; isCheckable = true; isChecked = m == prefs.focusMinutes
+                    setOnClickListener { prefs.focusMinutes = m; render() }
+                })
+            })
+            addView(W.stepper(context, "Minutos", "${prefs.focusMinutes}",
+                { prefs.focusMinutes -= 5; render() }, { prefs.focusMinutes += 5; render() }))
+            val pts = Focus.points(prefs.focusMinutes)
+            addView(W.body(context, "No fim: +$pts pontos = +${pts / 10} min de apps", muted = true))
+            addView(W.button(context, "Apps permitidas (${prefs.focusAllowed.size})", R.drawable.ic_apps, outlined = true) {
+                chooseFocusApps()
+            })
+            addView(W.button(context, "Começar foco", R.drawable.ic_timer) {
+                Gamify.startFocus(this@MainActivity, prefs.focusMinutes); render()
+            })
+        }
+    }
+
+    /** Carrega a lista de apps (uma vez) e chama [then]. */
+    private fun withApps(then: (List<AppInfo>) -> Unit) {
+        appsCache?.let { then(it); return }
+        toast("A carregar apps…")
+        scope.launch {
+            val apps = withContext(Dispatchers.Default) { loadApps() }.sortedBy { it.name.lowercase() }
+            appsCache = apps
+            then(apps)
+        }
+    }
+
+    private fun chooseFocusApps() = withApps { apps ->
+        val sorted = apps.sortedBy { it.name.lowercase() }
+        val chosen = prefs.focusAllowed.toMutableSet()
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Apps que podes usar no foco")
+            .setMultiChoiceItems(sorted.map { it.name }.toTypedArray(), sorted.map { it.pkg in chosen }.toBooleanArray()) { _, i, v ->
+                if (v) chosen += sorted[i].pkg else chosen -= sorted[i].pkg
+            }
+            .setPositiveButton("Guardar") { _, _ -> prefs.focusAllowed = chosen; render() }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    // ---------- Loja ----------
+
+    private fun appName(pkg: String) = try {
+        packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+    } catch (_: Exception) { pkg }
+
+    private fun shopSection(page: LinearLayout) {
+        val balance = prefs.pointsBalance
+        page.addView(W.card(this, highlight = true) {
+            addView(W.label(context, "Pontos para gastar", HELP_SHOP))
+            addView(W.big(context, "$balance", if (balance > 0) Ui.OK else Ui.TEXT))
+            addView(W.body(context, "= ${prefs.bankMs / 60_000L} min de apps", muted = true))
+        })
+        val passes = prefs.passes
+        if (passes.isNotEmpty()) page.addView(W.card(this) {
+            addView(W.title(context, "🎟️ Tempo comprado"))
+            for ((pkg, ms) in passes) addView(W.body(context, "${appName(pkg)}: ${Summary.duration(ms)}"))
+        })
+        page.addView(W.label(this, "Recompensas"))
+        val list = prefs.rewards
+        if (list.isEmpty()) page.addView(W.body(this, "Ainda não tens recompensas. Carrega em \"Nova recompensa\".", muted = true))
+        for (r in list) page.addView(W.card(this) {
+            addView(Ui.row(context, 12).apply {
+                val texts = Ui.column(context, 2)
+                texts.addView(Ui.text(context, r.name, 18f, bold = true))
+                texts.addView(Ui.text(context, "${r.cost} pontos" +
+                    (if (r.pkg != null) " · ${r.minutes} min em ${appName(r.pkg)}" else ""), 14f, Ui.MUTED))
+                addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+                addView(MaterialButton(context).apply {
+                    text = "Trocar"; isAllCaps = false; isEnabled = balance >= r.cost
+                    setOnClickListener { buyReward(r) }
+                })
+            })
+        }.apply { setOnClickListener { editReward(r) } })
+        val history = prefs.redeemed
+        if (history.isNotEmpty()) {
+            page.addView(W.label(this, "Últimas trocas"))
+            page.addView(W.card(this) {
+                for (h in history.take(8)) {
+                    val (d, n) = h.split('|', limit = 2).let { it[0] to it.getOrElse(1) { "" } }
+                    val date = runCatching { java.time.LocalDate.parse(d).format(DateTimeFormatter.ofPattern("d MMM", pt)) }
+                        .getOrDefault(d)
+                    addView(W.body(context, "$date · $n"))
+                }
+            })
+        }
+    }
+
+    private fun buyReward(r: Reward) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Trocar ${r.cost} pontos?")
+            .setMessage(r.name + if (r.pkg != null) "\n\n${r.minutes} min em ${appName(r.pkg)}, sem gastar o saldo normal." else "")
+            .setPositiveButton("Trocar") { _, _ ->
+                if (Gamify.buy(this, r)) toast("🎉 Aproveita: ${r.name}")
+                else toast("Faltam ${r.cost - prefs.pointsBalance} pontos.")
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
+    private fun editReward(existing: Reward?) {
+        var pkg = existing?.pkg
+        val view = Ui.column(this, 14).apply {
+            val pad = Ui.dp(context, 24); setPadding(pad, Ui.dp(context, 8), pad, Ui.dp(context, 8))
+        }
+        fun field(hint: String, value: String, type: Int): TextInputEditText {
+            val til = TextInputLayout(this).apply { this.hint = hint }
+            val f = TextInputEditText(til.context).apply { setText(value); inputType = type }
+            til.addView(f)
+            view.addView(til, LinearLayout.LayoutParams(-1, -2))
+            return f
+        }
+        val name = field("Recompensa (ex.: 📺 Um episódio)", existing?.name.orEmpty(),
+            InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
+        val cost = field("Custa (pontos)", "${existing?.cost ?: 300}", InputType.TYPE_CLASS_NUMBER)
+        val appBox = Ui.column(this, 10)
+        val appButton = W.button(this, "", R.drawable.ic_apps, outlined = true) {}
+        val minutes = TextInputEditText(this).apply {
+            setText("${existing?.minutes?.takeIf { it > 0 } ?: 30}"); inputType = InputType.TYPE_CLASS_NUMBER
+        }
+        val minutesBox = TextInputLayout(this).apply { hint = "Minutos nessa app" }
+        (minutes.parent as? android.view.ViewGroup)?.removeView(minutes)
+        minutesBox.addView(minutes)
+        fun showApp() { appButton.text = pkg?.let { "App: ${appName(it)}" } ?: "Escolher app (ex.: um jogo)" }
+        showApp()
+        appButton.setOnClickListener {
+            withApps { apps ->
+                val sorted = apps.sortedBy { it.name.lowercase() }
+                MaterialAlertDialogBuilder(this).setTitle("Que app?")
+                    .setItems(sorted.map { it.name }.toTypedArray()) { _, i -> pkg = sorted[i].pkg; showApp() }
+                    .show()
+            }
+        }
+        appBox.addView(appButton)
+        appBox.addView(minutesBox, LinearLayout.LayoutParams(-1, -2))
+        appBox.addView(Ui.text(this, "A app passa a estar bloqueada: só abre com minutos ou com esta recompensa.", 13f, Ui.MUTED))
+        view.addView(MaterialButtonToggleGroup(this).apply {
+            isSingleSelection = true; isSelectionRequired = true
+            listOf("Coisa minha", "Tempo numa app").forEachIndexed { i, t ->
+                addView(MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    id = 800 + i; text = t; isAllCaps = false
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            check(if (existing?.pkg != null) 801 else 800)
+            appBox.visibility = if (existing?.pkg != null) View.VISIBLE else View.GONE
+            addOnButtonCheckedListener { _, id, checked ->
+                if (checked) appBox.visibility = if (id == 801) View.VISIBLE else View.GONE
+            }
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+        })
+        view.addView(appBox, LinearLayout.LayoutParams(-1, -2))
+
+        val b = MaterialAlertDialogBuilder(this)
+            .setTitle(if (existing == null) "Nova recompensa" else "Recompensa")
+            .setView(ScrollView(this).apply { addView(view) })
+            .setPositiveButton("Guardar") { _, _ ->
+                val n = name.text?.toString()?.trim().orEmpty()
+                val c = cost.text?.toString()?.toIntOrNull() ?: 0
+                if (n.isEmpty() || c <= 0) { toast("Escreve o nome e quantos pontos custa."); return@setPositiveButton }
+                val isApp = appBox.visibility == View.VISIBLE && pkg != null
+                val mins = (minutes.text?.toString()?.toIntOrNull() ?: 0).coerceIn(1, 600)
+                prefs.saveReward(Reward(existing?.id ?: prefs.newRewardId(), n, c, if (isApp) pkg else null,
+                    if (isApp) mins else 0))
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+        if (existing != null) b.setNeutralButton("Apagar") { _, _ -> prefs.deleteReward(existing.id); render() }
+        b.show()
+    }
+
+    // ---------- Progresso: nível, medalhas, como acordas ----------
+
+    private var sleepConnected = false
+
+    private fun progressSection(page: LinearLayout) {
+        val lv = Levels.of(prefs.totalPoints)
+        page.addView(W.card(this, highlight = true) {
+            addView(W.label(context, "Nível", HELP_LEVEL))
+            addView(W.big(context, "${lv.level} · ${lv.name}", Ui.TEXT, 34f))
+            addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
+                max = lv.needed; progress = lv.into; trackCornerRadius = Ui.dp(context, 4)
+                trackThickness = Ui.dp(context, 10)
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+            })
+            addView(W.body(context, "Faltam ${lv.left} pontos para o nível ${lv.level + 1}", muted = true))
+        })
+
+        val have = prefs.medals
+        page.addView(W.card(this) {
+            addView(W.title(context, "🏅 Medalhas (${have.size} de ${Medals.ALL.size})"))
+            val grid = android.widget.GridLayout(context).apply { columnCount = 3 }
+            for (m in Medals.ALL) {
+                val won = m.id in have
+                grid.addView(Ui.column(context, 2).apply {
+                    gravity = Gravity.CENTER_HORIZONTAL
+                    setPadding(Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10))
+                    addView(Ui.text(context, if (won) m.emoji else "🔒", 34f).apply {
+                        gravity = Gravity.CENTER; alpha = if (won) 1f else 0.35f
+                    }, LinearLayout.LayoutParams(-1, -2))
+                    addView(Ui.text(context, m.name, 12f, if (won) Ui.TEXT else Ui.MUTED).apply { gravity = Gravity.CENTER },
+                        LinearLayout.LayoutParams(-1, -2))
+                    setOnClickListener {
+                        MaterialAlertDialogBuilder(this@MainActivity)
+                            .setTitle("${m.emoji} ${m.name}")
+                            .setMessage(m.how + (have[m.id]?.let { d ->
+                                "\n\nGanha a " + runCatching { java.time.LocalDate.parse(d)
+                                    .format(DateTimeFormatter.ofPattern("d 'de' MMMM", pt)) }.getOrDefault(d)
+                            } ?: "\n\nAinda por ganhar."))
+                            .setPositiveButton("OK", null).show()
+                    }
+                }, android.widget.GridLayout.LayoutParams(android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED),
+                    android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f)).apply { width = 0 })
+            }
+            addView(grid, LinearLayout.LayoutParams(-1, -2))
+        })
+
+        page.addView(W.card(this) {
+            addView(W.title(context, "☀️ Como acordas", HELP_MOOD))
+            val energy = prefs.dayLog("energy")
+            val mood = prefs.dayLog("mood")
+            val sleep = prefs.dayLog("sleep")
+            val today = java.time.LocalDate.now()
+            val moods = listOf("😫", "😕", "😐", "🙂", "😄")
+            val shown = (0L..6L).map { today.minusDays(it) }.filter { it in energy || it in sleep }
+            if (shown.isEmpty()) addView(W.body(context, "Ainda sem manhãs registadas. Depois do alarme, escolhe como acordaste.",
+                muted = true))
+            for (d in shown) {
+                val parts = listOfNotNull(
+                    mood[d]?.let { moods.getOrElse(it.toInt() - 1) { "" } },
+                    energy[d]?.let { "energia ${it}/5" },
+                    sleep[d]?.let { "😴 ${it / 60} h ${it % 60}" },
+                )
+                addView(W.body(context, d.dayOfWeek.getDisplayName(TextStyle.SHORT, pt).replaceFirstChar { it.uppercase() } +
+                    " ${d.dayOfMonth} · " + parts.joinToString(" · ")))
+            }
+            val findings = Insights.findings(energy, mapOf(
+                "Depois de treinar" to prefs.workoutDays,
+                "Telemóvel a carregar longe da cama" to prefs.chargedNights,
+                "Depois de fazeres o Duolingo" to prefs.duolingoDays,
+                "Depois de um dia com as missões todas" to prefs.bonusDays,
+            )) + listOfNotNull(Insights.sleepFinding(energy, sleep))
+            addView(View(context), LinearLayout.LayoutParams(-1, Ui.dp(context, 4)))
+            if (findings.isEmpty()) {
+                addView(W.body(context, "Com umas ${Insights.MIN_EACH * 2} manhãs registadas mostro o que te faz acordar melhor.",
+                    muted = true))
+            } else {
+                addView(W.body(context, "O que te dá mais energia:"))
+                for (f in findings.sortedByDescending { it.diff }.take(4)) {
+                    val up = f.diff >= 0
+                    addView(W.body(context, (if (up) "⬆️ " else "⬇️ ") + "${f.label}: energia ${Insights.fmt(f.with)} " +
+                        "(sem: ${Insights.fmt(f.without)})"))
+                }
+            }
+            if (HealthSync.available(context) && !sleepConnected) {
+                addView(W.button(context, "Ler o sono da Fitbit", outlined = true) { requestHealth() })
+            }
+        })
     }
 
     // =====================================================================
@@ -872,6 +1180,12 @@ class MainActivity : AppCompatActivity() {
                 night -> "Até às 11:00 as apps escolhidas não abrem, nem com minutos."
                 else -> "As apps escolhidas só abrem enquanto tiveres minutos (tens ${minutesText(prefs.bankMs)})."
             }, muted = true))
+        })
+        page.addView(W.card(this) {
+            addView(W.switchRow(context, "Pausa consciente (10 s)", prefs.mindfulOn, help = HELP_MINDFUL) {
+                prefs.mindfulOn = it; render()
+            })
+            if (prefs.resisted > 0) addView(W.body(context, "🛡️ Já resististe ${prefs.resisted} vezes", muted = true))
         })
         page.addView(W.label(this, "Apps bloqueadas", "Escolhe as apps a bloquear. Juntar uma app é imediato.\n\n" +
             "Tirar uma app da lista só conta passadas 24 horas, para não dar para desbloquear por impulso.\n\n" +
@@ -1203,6 +1517,20 @@ class MainActivity : AppCompatActivity() {
             "Se aparecer \"Definição restrita\": Definições › Aplicações › LOCK Down › ⋮ › Permitir definições restritas.\n\n" +
             "Samsung: Definições › Bateria › Limites de utilização em segundo plano › Apps que nunca entram em " +
             "suspensão › adiciona o LOCK Down."
+        private const val HELP_FOCUS = "Escolhes quanto tempo vais estudar ou trabalhar e carregas em Começar. " +
+            "Até acabar, todas as apps ficam bloqueadas, menos as que escolheres em \"Apps permitidas\" (e o telefone).\n\n" +
+            "No fim ganhas 3 pontos por minuto (1 hora = 180 pontos = 18 min de apps). Se desistires, não ganhas nada."
+        private const val HELP_SHOP = "Os pontos que tens para gastar são o teu saldo de minutos (10 pontos = 1 min).\n\n" +
+            "Crias as tuas recompensas: uma coisa tua (ex.: um episódio, uma noite de jogos) ou tempo numa app " +
+            "(ex.: 30 min num jogo do telemóvel). Gastar pontos não te faz descer de nível."
+        private const val HELP_LEVEL = "Sobes de nível com todos os pontos que ganhas (treinos, ginásio, foco, missões). " +
+            "Gastar na loja não te faz descer. Cada nível pede um pouco mais do que o anterior."
+        private const val HELP_MOOD = "Depois de desligares o alarme, escolhes como acordaste (humor e energia). " +
+            "Com o sono da Fitbit e os teus hábitos (treino, Duolingo, telemóvel longe da cama, missões), " +
+            "a app mostra o que te faz acordar com mais energia no dia seguinte."
+        private const val HELP_MINDFUL = "Antes de abrir uma app bloqueada com os teus minutos, esperas 10 segundos, vês " +
+            "quanto já gastaste hoje e uma frase para pensares duas vezes. Se desistires, conta para a medalha Resistente. " +
+            "Depois de entrares, só volta a aparecer se saíres da app mais de 3 minutos."
         private const val HELP_MISSIONS = "As tuas tarefas. Cada missão pode ter várias horas, cada uma nos seus dias.\n\n" +
             "Avisos: de hora a hora antes (3 h antes, muda em Definições › Missões), à hora certa com o botão Feito, " +
             "de 30 em 30 min durante 2 h e depois de 5 em 5 min até fazeres (ou até à hora de deitar).\n\n" +

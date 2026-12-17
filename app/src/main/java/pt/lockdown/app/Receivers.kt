@@ -17,6 +17,7 @@ class AlarmReceiver : BroadcastReceiver() {
                 Scheduler.scheduleWatchdog(ctx)
             }
             MODE_REMINDERS -> Reminders.tick(ctx)
+            MODE_FOCUS_END -> Gamify.finishFocus(ctx)
         }
     }
 
@@ -25,6 +26,7 @@ class AlarmReceiver : BroadcastReceiver() {
         const val EXTRA_ALARM_ID = "alarmId"
         const val MODE_WATCHDOG = "watchdog"
         const val MODE_REMINDERS = "avisos"
+        const val MODE_FOCUS_END = "foco"
     }
 }
 
@@ -37,6 +39,7 @@ class BootReceiver : BroadcastReceiver() {
         BlockService.start(ctx)
         Gym.register(ctx)
         Reminders.scheduleNext(ctx)
+        if (p.focusActive) Scheduler.scheduleFocusEnd(ctx, p.focusUntil) else Gamify.finishFocus(ctx)
         // Desligar o telemóvel não desliga o alarme: se estava a tocar, volta a tocar.
         if (p.ringing) Scheduler.scheduleRetry(ctx, 5_000L)
     }

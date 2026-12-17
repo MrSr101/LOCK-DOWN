@@ -1,0 +1,140 @@
+package pt.lockdown.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.widget.RemoteViews
+import java.time.LocalDate
+
+/** Medalhas, modo foco e loja (a parte que mexe no Android). */
+object Gamify {
+    private const val CH_FOCUS = "foco"
+    private const val ID_FOCUS = 70
+
+    fun stats(ctx: Context): Stats {
+        val p = Prefs(ctx)
+        return Stats(
+            totalPoints = p.totalPoints,
+            workouts = p.workoutDays.size,
+            bestWorkout = p.bestWorkoutStreak,
+            bestWake = p.bestWakeStreak,
+            bestNight = p.bestNightStreak,
+            duoDays = p.duolingoDays.size,
+            bonusDays = p.bonusDays.size,
+            focusSessions = p.focusSessions,
+            focusMinutes = p.focusTotalMin,
+            squats = p.totalSquats,
+            resisted = p.resisted,
+        )
+    }
+
+    /** Vê se ganhaste medalhas novas e avisa. */
+    fun checkMedals(ctx: Context) {
+        val p = Prefs(ctx)
+        val have = p.medals
+        val won = Medals.newlyWon(stats(ctx), have.keys)
+        if (won.isEmpty()) return
+        val today = LocalDate.now().toString()
+        p.medals = have + won.associate { it.id to today }
+        for (m in won) Notify.points(ctx, "🏅 Nova medalha: ${m.emoji} ${m.name}", m.how)
+    }
+
+    // ---------- Modo foco ----------
+
+    fun startFocus(ctx: Context, minutes: Int) {
+        val p = Prefs(ctx)
+        val now = System.currentTimeMillis()
+        p.focusMinutes = minutes
+        p.focusStart = now
+        p.focusUntil = now + minutes * 60_000L
+        Scheduler.scheduleFocusEnd(ctx, p.focusUntil)
+        focusNotification(ctx)
+        try { BlockService.start(ctx) } catch (_: Exception) {}
+    }
+
+    /** Acabou o tempo: dá os pontos (só uma vez). */
+    fun finishFocus(ctx: Context) {
+        val p = Prefs(ctx)
+        if (p.focusStart == 0L || System.currentTimeMillis() < p.focusUntil) return
+        val minutes = ((p.focusUntil - p.focusStart) / 60_000L).toInt()
+        p.focusStart = 0L
+        p.focusUntil = 0L
+        val pts = Focus.points(minutes)
+        p.addPoints(pts)
+        p.focusSessions = p.focusSessions + 1
+        p.focusTotalMin = p.focusTotalMin + minutes
+        ctx.getSystemService(NotificationManager::class.java).cancel(ID_FOCUS)
+        Notify.points(ctx, "🎯 Foco terminado: $minutes min", "+$pts pontos = +${pts / 10} min de apps. Muito bem! 🧠")
+        checkMedals(ctx)
+    }
+
+    /** Desistir: acaba já, sem pontos. */
+    fun giveUpFocus(ctx: Context) {
+        val p = Prefs(ctx)
+        p.focusStart = 0L
+        p.focusUntil = 0L
+        ctx.getSystemService(NotificationManager::class.java).cancel(ID_FOCUS)
+    }
+
+    private fun focusNotification(ctx: Context) {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CH_FOCUS, "Modo foco", NotificationManager.IMPORTANCE_LOW))
+        val p = Prefs(ctx)
+        val open = PendingIntent.getActivity(ctx, 71, Intent(ctx, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TREINO), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val n = Notification.Builder(ctx, CH_FOCUS)
+            .setSmallIcon(R.drawable.ic_timer)
+            .setContentTitle("🎯 Modo foco · +${Focus.points(p.focusMinutes)} pontos no fim")
+            .setContentText("Só as apps permitidas abrem até acabar.")
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setWhen(p.focusUntil)
+            .setShowWhen(true)
+            .setOngoing(true)
+            .setContentIntent(open)
+            .build()
+        try { nm.notify(ID_FOCUS, n) } catch (_: SecurityException) {}
+    }
+
+    // ---------- Loja ----------
+
+    /** Troca pontos por uma recompensa. Devolve false se não chegarem os pontos. */
+    fun buy(ctx: Context, r: Reward): Boolean {
+        val p = Prefs(ctx)
+        if (!p.spendPoints(r.cost)) return false
+        if (r.pkg != null && r.minutes > 0) {
+            p.addPass(r.pkg, r.minutes * 60_000L)
+            if (r.pkg !in p.blockedApps) p.setBlocked(r.pkg, true) // fora da loja, a app fica bloqueada
+        }
+        p.redeemed = listOf("${LocalDate.now()}|${r.name}") + p.redeemed
+        return true
+    }
+}
+
+/** Widget do ecrã inicial: o mesmo painel da notificação (sequência, treino de hoje, minutos). */
+class LockWidget : AppWidgetProvider() {
+    override fun onUpdate(ctx: Context, manager: AppWidgetManager, ids: IntArray) = update(ctx)
+
+    companion object {
+        fun update(ctx: Context, data: StatusData? = null) {
+            val manager = AppWidgetManager.getInstance(ctx)
+            val ids = manager.getAppWidgetIds(ComponentName(ctx, LockWidget::class.java))
+            if (ids.isEmpty()) return
+            val d = data ?: StatusData.from(ctx, Prefs(ctx), Duolingo.done(ctx))
+            val w = (ctx.resources.displayMetrics.widthPixels - 32 * ctx.resources.displayMetrics.density).toInt()
+            val open = PendingIntent.getActivity(ctx, 72, Intent(ctx, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+            val rv = RemoteViews(ctx.packageName, R.layout.widget_art).apply {
+                setImageViewBitmap(R.id.art, StatusArt.big(ctx, d, w))
+                setContentDescription(R.id.art, "${d.workoutStreak} dias a treinar. ${d.nudge}. ${d.bankMin} minutos de apps.")
+                setOnClickPendingIntent(R.id.root, open)
+            }
+            try { manager.updateAppWidget(ids, rv) } catch (_: Exception) {}
+        }
+    }
+}

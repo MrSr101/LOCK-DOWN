@@ -5,6 +5,7 @@ import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.metadata.Metadata
 import androidx.health.connect.client.request.AggregateRequest
@@ -25,6 +26,45 @@ object HealthSync {
         HealthPermission.getReadPermission(TotalCaloriesBurnedRecord::class),
     )
     const val BACKGROUND = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
+    /** Sono (Fitbit / Samsung Health), para o "como acordaste". Pedido à parte: os treinos funcionam sem ele. */
+    val SLEEP = HealthPermission.getReadPermission(SleepSessionRecord::class)
+
+    suspend fun hasSleep(ctx: Context): Boolean {
+        if (!available(ctx)) return false
+        return SLEEP in HealthConnectClient.getOrCreate(ctx).permissionController.getGrantedPermissions()
+    }
+
+    /**
+     * Minutos de sono da noite que acabou em [day] (das 18:00 da véspera às 14:00).
+     * Se duas apps registarem a mesma noite (ex.: Fitbit e Samsung Health), não conta a dobrar.
+     */
+    suspend fun sleepMinutes(ctx: Context, day: java.time.LocalDate = java.time.LocalDate.now()): Int? {
+        if (!hasSleep(ctx)) return null
+        val zone = java.time.ZoneId.systemDefault()
+        val from = day.minusDays(1).atTime(18, 0).atZone(zone).toInstant()
+        val to = day.atTime(14, 0).atZone(zone).toInstant()
+        val recs = HealthConnectClient.getOrCreate(ctx).readRecords(
+            ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(from, to))
+        ).records
+        if (recs.isEmpty()) return null
+        val spans = recs.map { it.startTime.toEpochMilli() to it.endTime.toEpochMilli() }.sortedBy { it.first }
+        var total = 0L
+        var curStart = spans[0].first
+        var curEnd = spans[0].second
+        for ((a, b) in spans.drop(1)) {
+            if (a > curEnd) { total += curEnd - curStart; curStart = a; curEnd = b } else curEnd = maxOf(curEnd, b)
+        }
+        total += curEnd - curStart
+        return (total / 60_000L).toInt()
+    }
+
+    /** Guarda o sono de hoje (vai atualizando até às 14:00, porque a Fitbit sincroniza tarde). */
+    suspend fun storeSleep(ctx: Context) {
+        val h = java.time.LocalTime.now().hour
+        if (h < 5 || h >= 15) return
+        val m = sleepMinutes(ctx) ?: return
+        Prefs(ctx).setDay("sleep", java.time.LocalDate.now(), m.toLong())
+    }
 
     /** Gasto em repouso aproximado, para quando só há calorias totais. */
     private const val REST_KCAL_PER_MIN = 1.2
@@ -77,6 +117,7 @@ object HealthSync {
         prefs.healthProcessed = done
         result += verifyPending(ctx, client)
         prefs.lastHealthSync = System.currentTimeMillis()
+        try { storeSleep(ctx) } catch (_: Exception) {}
         return result
     }
 

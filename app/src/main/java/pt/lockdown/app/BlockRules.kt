@@ -33,6 +33,12 @@ object BlockRules {
         "com.samsung.android.incallui",
         "com.android.phone",
         "com.sec.android.app.launcher",
+        // ecrãs do sistema para instalar a atualização e dar permissões (também no modo foco)
+        "com.google.android.packageinstaller",
+        "com.android.packageinstaller",
+        "com.google.android.permissioncontroller",
+        "com.android.permissioncontroller",
+        "com.google.android.apps.healthdata",
     )
 
     fun isBlockedTime(hour: Int, minute: Int): Boolean {
@@ -40,7 +46,11 @@ object BlockRules {
         return m >= START_MINUTE || m < END_MINUTE
     }
 
-    enum class Verdict { ALLOWED, NIGHT, NO_TIME, NEED_DUOLINGO, SPENDING }
+    /**
+     * PASS = a usar tempo comprado na loja para esta app; FOCUS = modo foco (só apps permitidas).
+     * MINDFUL não sai de [decide]: é o serviço a mostrar a pausa consciente antes de SPENDING.
+     */
+    enum class Verdict { ALLOWED, NIGHT, NO_TIME, NEED_DUOLINGO, SPENDING, PASS, FOCUS, MINDFUL }
 
     fun decide(
         pkg: String?,
@@ -50,10 +60,17 @@ object BlockRules {
         bankMs: Long,
         paused: Boolean = false,
         duolingoDone: Boolean = true,
+        focus: Boolean = false,
+        focusAllowed: Set<String> = emptySet(),
+        passMs: Long = 0L,
     ): Verdict = when {
-        pkg == null || pkg !in blocked || pkg in NEVER_BLOCK || paused -> Verdict.ALLOWED
+        pkg == null || pkg in NEVER_BLOCK || paused -> Verdict.ALLOWED
+        // no foco, uma app permitida continua a seguir as regras normais (o Instagram não abre à noite)
+        focus && pkg !in focusAllowed -> Verdict.FOCUS
+        pkg !in blocked -> Verdict.ALLOWED
         isBlockedTime(hour, minute) -> Verdict.NIGHT
         !duolingoDone -> Verdict.NEED_DUOLINGO
+        passMs > 0L -> Verdict.PASS
         bankMs <= 0L -> Verdict.NO_TIME
         else -> Verdict.SPENDING
     }

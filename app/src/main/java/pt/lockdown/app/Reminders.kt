@@ -165,6 +165,7 @@ object Reminders {
         val all = p.occurrencesOn(today)
         if (all.isEmpty() || !all.all { p.isDone(it, today) }) return false
         p.missionBonusDay = today.toString()
+        p.markBonusDay(today)
         p.addPoints(BONUS_POINTS)
         Notify.points(ctx, "🎉 Missões de hoje todas feitas!",
             "+$BONUS_POINTS pontos = +${BONUS_POINTS / 10} min de apps. Grande dia! 💪")
