@@ -72,5 +72,7 @@ dependencies {
     implementation("com.google.android.gms:play-services-tflite-java:16.5.0")
     // QR do autenticador da pessoa de confiança (emergência)
     implementation("com.google.zxing:core:3.5.3")
+    // Idiomas: tradução no telemóvel (o modelo de cada língua é transferido quando a escolhes)
+    implementation("com.google.mlkit:translate:17.0.3")
     testImplementation("junit:junit:4.13.2")
 }

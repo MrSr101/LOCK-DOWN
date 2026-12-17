@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Tradução da interface (Lang.kt) -->
+    <item name="lang_out" type="id" />
+    <item name="lang_hint" type="id" />
+    <item name="lang_keep" type="id" />
+    <item name="lang_watch" type="id" />
+</resources>

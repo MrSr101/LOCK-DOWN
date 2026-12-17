@@ -28,9 +28,16 @@ object Reading {
         "deles", "delas", "este", "esta", "estes", "estas", "esse", "essa", "esses", "essas", "isto", "isso", "aquilo",
         "aquele", "aquela", "num", "numa", "outro", "outra", "todo", "toda", "todos", "todas", "cada", "mesmo", "mesma",
         "me", "te", "nos", "meu", "minha", "teu", "tua",
+    ) + setOf( // as outras línguas da app (resumos noutra língua também contam)
+        "the", "of", "and", "to", "in", "is", "was", "he", "she", "it", "they", "his", "her", "that", "with", "for",
+        "on", "at", "by", "from", "but", "not", "had", "has", "have", "were", "are", "be", "this", "an", "him", "them",
+        "el", "la", "los", "las", "un", "una", "del", "al", "y", "en", "con", "por", "que", "es", "su", "sus", "lo", "pero",
+        "le", "les", "des", "du", "et", "est", "il", "elle", "ils", "dans", "pour", "pas", "qui", "sur", "avec", "au", "aux",
+        "der", "die", "das", "und", "ist", "ein", "eine", "nicht", "mit", "sich", "auf", "den", "dem", "zu", "von", "er", "sie", "es",
+        "и", "в", "не", "на", "что", "он", "она", "они", "с", "как", "по", "но", "его", "её", "к", "из", "за", "то", "это", "был", "была",
     )
 
-    private val VOWELS = "aeiouáàâãéêíóôõúü"
+    private val VOWELS = "aeiouyáàâãéèêëíìîïóòôõöúùûüœæаеёиоуыэюя"
 
     fun words(text: String): List<String> =
         text.lowercase().split(Regex("[^\\p{L}]+")).filter { it.isNotEmpty() }

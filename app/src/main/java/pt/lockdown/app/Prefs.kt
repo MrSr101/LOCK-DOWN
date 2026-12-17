@@ -991,6 +991,13 @@ class Prefs(ctx: Context) {
     val nightStreak get() = Streaks.current(chargedNights, skip = streakSkip)
     val bestNightStreak get() = maxOf(Streaks.best(chargedNights), int("bestNightStreak", 0))
 
+    // ---------- Idioma ----------
+
+    /** Língua da app: pt (original), en, es, fr, de ou ru. */
+    var language: String
+        get() = str("idioma") ?: "pt"
+        set(v) = put("idioma", v)
+
     // ---------- Gemini (assistente e leitura) ----------
 
     /** Chave grátis do Google AI Studio, só neste telemóvel. */

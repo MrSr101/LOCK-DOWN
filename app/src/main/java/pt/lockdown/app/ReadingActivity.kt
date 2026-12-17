@@ -196,7 +196,7 @@ class ReadingActivity : Activity() {
         return f
     }
 
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    private fun toast(s: String) = Lang.toast(this, s, Toast.LENGTH_LONG).show()
 
     private fun show() {
         val list = store.books
@@ -261,7 +261,7 @@ class ReadingActivity : Activity() {
         val f = TextInputEditText(til.context).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText("0") }
         til.addView(f)
         val box = Ui.column(this, 0).apply { val p = Ui.dp(context, 24); setPadding(p, Ui.dp(context, 8), p, 0); addView(til) }
-        com.google.android.material.dialog.MaterialAlertDialogBuilder(this)
+        TDialog(this)
             .setTitle(bk.title)
             .setMessage("As páginas que já leste antes não dão pontos.")
             .setView(box)
@@ -300,7 +300,7 @@ class ReadingActivity : Activity() {
             addView(Ui.text(context, "Acabei / tirar da lista", 14f, Ui.ACCENT).apply {
                 setPadding(0, Ui.dp(context, 6), 0, 0)
                 setOnClickListener {
-                    com.google.android.material.dialog.MaterialAlertDialogBuilder(this@ReadingActivity)
+                    TDialog(this@ReadingActivity)
                         .setTitle("Tirar \"${b.title}\"?")
                         .setMessage("Os pontos e os resumos ficam. Podes voltar a juntá-lo depois.")
                         .setPositiveButton("Tirar") { _, _ -> store.remove(b.id); show() }

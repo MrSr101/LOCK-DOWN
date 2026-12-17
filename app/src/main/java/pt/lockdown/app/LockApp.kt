@@ -20,6 +20,18 @@ class LockApp : Application() {
         }
         // Sem número no ícone: apaga os canais antigos (os novos são criados sem número).
         try { Channels.cleanup(getSystemService(android.app.NotificationManager::class.java)) } catch (_: Exception) {}
+        // Idioma: traduz cada ecrã que abre.
+        try { Lang.init(this) } catch (_: Throwable) {}
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityPostCreated(a: android.app.Activity, b: android.os.Bundle?) = Lang.watch(a.window?.decorView)
+            override fun onActivityCreated(a: android.app.Activity, b: android.os.Bundle?) {}
+            override fun onActivityStarted(a: android.app.Activity) {}
+            override fun onActivityResumed(a: android.app.Activity) = Lang.watch(a.window?.decorView)
+            override fun onActivityPaused(a: android.app.Activity) {}
+            override fun onActivityStopped(a: android.app.Activity) {}
+            override fun onActivitySaveInstanceState(a: android.app.Activity, b: android.os.Bundle) {}
+            override fun onActivityDestroyed(a: android.app.Activity) {}
+        })
     }
 }
 

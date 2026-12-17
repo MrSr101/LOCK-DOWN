@@ -161,6 +161,7 @@ class PhraseChallenge(ctx: Context, difficulty: Int) : Challenge(ctx, difficulty
             background = Ui.round(Ui.CARD2, Ui.dp(ctx, 12).toFloat())
             val p = Ui.dp(ctx, 12); setPadding(p, p, p, p)
             setTextIsSelectable(false)
+            pt.lockdown.app.Lang.keep(this) // a frase fica em português (é a que se compara)
         })
         // Sem sugestões do teclado: assim não dá para completar palavras de uma vez.
         val field = input(ctx, InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or

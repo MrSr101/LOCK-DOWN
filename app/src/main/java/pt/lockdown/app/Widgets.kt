@@ -123,7 +123,7 @@ object W {
     }
 
     fun showHelp(ctx: Context, title: String, text: String) {
-        MaterialAlertDialogBuilder(ctx)
+        TDialog(ctx)
             .setTitle(title)
             .setMessage(text)
             .setPositiveButton("Percebi", null)

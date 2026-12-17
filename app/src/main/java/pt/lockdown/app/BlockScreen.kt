@@ -101,6 +101,11 @@ object BlockScreen {
                     listOf("Os teus minutos" to minutes(p.bankMs)),
                     "Desistir", "Abrir $name")
             }
+            BlockRules.Verdict.HOLIDAY -> Content(
+                "Férias", "$name à noite",
+                "Estás de férias, por isso abre. Mas à noite gasta os teus minutos como num dia normal (10 pontos = 1 minuto).",
+                listOf("Os teus minutos" to minutes(p.bankMs)),
+                "Não abrir", "Abrir e gastar minutos")
             BlockRules.Verdict.WEB -> {
                 val dns = WebBlock.privateDnsName(ctx)
                 if (WebBlockVpn.running && dns != null) Content("Sites", "Muda o DNS privado",
@@ -213,6 +218,10 @@ object BlockScreen {
                 BlockService.mindfulOk[pkg] = System.currentTimeMillis()
                 BlockService.pauseStart.remove(pkg)
                 host.reveal(pkg)
+            } else if (verdict == BlockRules.Verdict.HOLIDAY) {
+                BlockService.holidayOk[pkg] = System.currentTimeMillis()
+                BlockService.mindfulOk[pkg] = System.currentTimeMillis()
+                host.reveal(pkg)
             } else {
                 goHome(ctx); host.dismiss()
             }
@@ -266,9 +275,10 @@ object BlockScreen {
                 p.resisted = p.resisted + 1
                 BlockService.pauseStart.remove(pkg)
                 goHome(ctx)
-                Toast.makeText(ctx, "Boa! Já resististe ${p.resisted} vezes.", Toast.LENGTH_SHORT).show()
+                Lang.toast(ctx, "Boa! Já resististe ${p.resisted} vezes.", Toast.LENGTH_SHORT).show()
             }
             BlockRules.Verdict.NEED_DUOLINGO -> Duolingo.open(ctx)
+            BlockRules.Verdict.HOLIDAY -> goHome(ctx)
             BlockRules.Verdict.WEB -> try {
                 if (WebBlockVpn.running) ctx.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 else ctx.startActivity(Intent(ctx, WebBlockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -319,7 +329,7 @@ object BlockScreen {
             val today = java.time.LocalDate.now()
             val msg = if (p.doRunning && p.doKey == o.key) DoService.complete(ctx)
                 else Tasks.setMissionDone(ctx, o.key, today, true).text()
-            Toast.makeText(ctx, "Boa! ${o.mission.name} feita. ${msg.orEmpty()}".trim(), Toast.LENGTH_LONG).show()
+            Lang.toast(ctx, "Boa! ${o.mission.name} feita. ${msg.orEmpty()}".trim(), Toast.LENGTH_LONG).show()
         }
         BlockService.refreshOverdue()
         BlockService.suppress(1_500L)

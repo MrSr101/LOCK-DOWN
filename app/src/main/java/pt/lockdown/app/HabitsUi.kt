@@ -111,9 +111,9 @@ object Habits {
     private fun notify(ctx: Context, id: Int, title: String, text: String, open: PendingIntent) {
         val n = Notification.Builder(ctx, CH_HABITS)
             .setSmallIcon(R.drawable.ic_check)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentTitle(Lang.t(title))
+            .setContentText(Lang.t(text))
+            .setStyle(Notification.BigTextStyle().bigText(Lang.t(text)))
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
@@ -127,10 +127,10 @@ object Habits {
             .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MISSOES), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(ctx, CH_WATER)
             .setSmallIcon(R.drawable.ic_check)
-            .setContentTitle("💧 Bebe um copo de água")
-            .setContentText("Hoje: ${p.waterToday} de ${Water.GOAL} copos. Cada copo dá +${Water.POINTS} pontos.")
+            .setContentTitle(Lang.t("💧 Bebe um copo de água"))
+            .setContentText(Lang.t("Hoje: ${p.waterToday} de ${Water.GOAL} copos. Cada copo dá +${Water.POINTS} pontos."))
             .setContentIntent(open)
-            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), "Bebi", drank).build())
+            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), Lang.t("Bebi"), drank).build())
             .setAutoCancel(true)
             .setTimeoutAfter(Water.EVERY_MIN * 60_000L)
             .build()
@@ -189,13 +189,13 @@ class WaterReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val pts = Prefs(ctx).addWater()
         Habits.cancelWater(ctx)
-        if (pts > 0) Toast.makeText(ctx, "💧 +$pts pontos", Toast.LENGTH_SHORT).show()
+        if (pts > 0) Lang.toast(ctx, "💧 +$pts pontos", Toast.LENGTH_SHORT).show()
     }
 }
 
 /** "Apetece-me comer": copo de água → 10 minutos → "é fome ou é tédio?". Não proíbe nada. */
 class CravingActivity : Activity() {
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var p: Prefs
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -210,12 +210,12 @@ class CravingActivity : Activity() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacksAndMessages(null)
+        mainHandler.removeCallbacksAndMessages(null)
         super.onDestroy()
     }
 
     private fun page(build: LinearLayout.() -> Unit) {
-        handler.removeCallbacksAndMessages(null)
+        mainHandler.removeCallbacksAndMessages(null)
         val col = Ui.column(this, 18).apply { setBackgroundColor(Ui.BG); gravity = Gravity.CENTER_HORIZONTAL; build() }
         Ui.applyInsets(col, Ui.dp(this, 24))
         setContentView(ScrollView(this).apply { isFillViewport = true; setBackgroundColor(Ui.BG); addView(col) })
@@ -259,7 +259,7 @@ class CravingActivity : Activity() {
                 if (ms <= 0) { show(); return }
                 disk.fraction = (ms.toFloat() / total).coerceIn(0f, 1f)
                 left.text = "%d:%02d".format(ms / 60_000L, (ms / 1000L) % 60)
-                handler.postDelayed(this, 500)
+                mainHandler.postDelayed(this, 500)
             }
         }
         tick.run()
@@ -330,7 +330,7 @@ class NightPlanActivity : Activity() {
             }
             p.plan3 = items
             p.tomorrowNote = note.text?.toString()?.trim().orEmpty()
-            Toast.makeText(this, if (items.isEmpty()) "Guardado." else "Amanhã, quando o alarme tocar, mostro-te isto. Boa noite 🌙",
+            Lang.toast(this, if (items.isEmpty()) "Guardado." else "Amanhã, quando o alarme tocar, mostro-te isto. Boa noite 🌙",
                 Toast.LENGTH_LONG).show()
             finish()
         }, LinearLayout.LayoutParams(-1, Ui.dp(this, 56)))

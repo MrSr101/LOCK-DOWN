@@ -84,7 +84,7 @@ class PhotoObjectsActivity : AppCompatActivity() {
             addView(Ui.row(context, 10).apply {
                 addView(W.button(context, "Testar", outlined = true) { showTest(o) }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(W.button(context, "Apagar", R.drawable.ic_delete, outlined = true) {
-                    MaterialAlertDialogBuilder(this@PhotoObjectsActivity)
+                    TDialog(this@PhotoObjectsActivity)
                         .setTitle("Apagar ${o.name}?")
                         .setPositiveButton("Apagar") { _, _ -> store.delete(o.id); showList() }
                         .setNegativeButton("Cancelar", null)
@@ -105,7 +105,7 @@ class PhotoObjectsActivity : AppCompatActivity() {
             val pad = Ui.dp(context, 24); setPadding(pad, Ui.dp(context, 8), pad, 0)
             addView(til)
         }
-        MaterialAlertDialogBuilder(this)
+        TDialog(this)
             .setTitle("Novo objeto")
             .setView(box)
             .setPositiveButton("Continuar") { _, _ ->
@@ -162,7 +162,7 @@ class PhotoObjectsActivity : AppCompatActivity() {
         page.addView(W.button(this, "Voltar", outlined = true) { showList() })
     }
 
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    private fun toast(s: String) = Lang.toast(this, s, Toast.LENGTH_LONG).show()
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)

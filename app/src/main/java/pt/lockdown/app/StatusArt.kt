@@ -46,7 +46,7 @@ data class StatusData(
             val today = LocalDate.now()
             val days = p.workoutDays
             val week = (6 downTo 0).map { today.minusDays(it.toLong()) }
-            val pt = java.util.Locale.forLanguageTag("pt-PT")
+            val pt = Lang.locale()
             val occ = p.occurrencesOn(today)
             val duo = if (p.duolingoOn) (if (duoDone) p.duolingoGoal else Duolingo.minutesToday(ctx)) else null
             return StatusData(
@@ -118,7 +118,7 @@ object StatusArt {
         val c = Canvas(bmp)
         val pen = Pen(d)
         background(c, widthPx.toFloat(), h.toFloat(), d, Color.parseColor("#55FF8A4C"))
-        data class Pill(val text: String, val fg: Int, val bg: Int)
+        data class Pill(val raw: String, val fg: Int, val bg: Int) { val text = Lang.t(raw) }
         val pills = listOfNotNull(
             Pill("🔥 ${s.workoutStreak}", FLAME, TILE),
             if (s.trainedToday) Pill("✓ Treino", Color.parseColor("#0F2A1C"), GREEN)
@@ -189,8 +189,8 @@ object StatusArt {
         c.drawRoundRect(tile, 16 * d, 16 * d, pen.stroke(if (ok) GREEN else RED, 1.5f))
         val tx = tile.left + 12 * d
         val tw = tile.width() - 24 * d
-        c.drawText("HOJE", tx, tile.top + 18 * d, pen.text(11f, MUTED, bold = true))
-        val lv = "⭐ Nível ${s.level}"
+        c.drawText(Lang.t("HOJE"), tx, tile.top + 18 * d, pen.text(11f, MUTED, bold = true))
+        val lv = Lang.t("⭐ Nível ${s.level}")
         val lvp = pen.text(11f, SUN, bold = true)
         c.drawText(lv, tile.right - 12 * d - lvp.measureText(lv), tile.top + 18 * d, lvp)
         drawFit(c, if (ok) "✓ Treino feito" else "Ainda não treinaste", tx, tile.top + 40 * d, tw,
@@ -231,7 +231,8 @@ object StatusArt {
     }
 
     /** Escreve o texto, encolhendo-o se não couber em [maxW]. */
-    private fun drawFit(c: Canvas, s: String, x: Float, y: Float, maxW: Float, p: Paint) {
+    private fun drawFit(c: Canvas, raw: String, x: Float, y: Float, maxW: Float, p: Paint) {
+        val s = Lang.t(raw)
         var size = p.textSize
         while (p.measureText(s) > maxW && size > 8f) { size -= 1f; p.textSize = size }
         c.drawText(s, x, y, p)

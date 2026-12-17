@@ -172,11 +172,11 @@ object Reminders {
         }
         val n = Notification.Builder(ctx, CH_MISSIONS)
             .setSmallIcon(R.drawable.ic_check)
-            .setContentTitle(title)
-            .setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentTitle(Lang.t(title))
+            .setContentText(Lang.t(text))
+            .setStyle(Notification.BigTextStyle().bigText(Lang.t(text)))
             .setContentIntent(open(ctx, MainActivity.TAB_MISSOES, 0))
-            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), "Feito", done).build())
+            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), Lang.t("Feito"), done).build())
             .setAutoCancel(phase == Plan.Phase.BEFORE || ahead)
         // Na hora (ou depois): "Estou a fazer" abre o temporizador com tempo à escolha, e o aviso não se tira
         // (deslizar faz com que volte 5 s depois); sai com Feito. Tarefas antes do prazo: aviso normal.
@@ -185,7 +185,7 @@ object Reminders {
         if (phase != Plan.Phase.BEFORE || ahead) {
             val doing = PendingIntent.getActivity(ctx, missionNotifId(o) + 500_000,
                 DoActivity.intent(ctx, o.mission.name, o.key, day), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
-            n.addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_timer), "Estou a fazer", doing).build())
+            n.addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_timer), Lang.t("Estou a fazer"), doing).build())
         }
         try { nm(ctx).notify(missionNotifId(o), n.build()) } catch (_: SecurityException) {}
     }
@@ -238,9 +238,9 @@ object Reminders {
                        silent: Boolean = false, timeoutMs: Long = 0L) {
         val b = Notification.Builder(ctx, if (silent) CH_QUIET else channel)
             .setSmallIcon(R.drawable.ic_alarm)
-            .setContentTitle(title)
-            .setContentText(text.lineSequence().first())
-            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentTitle(Lang.t(title))
+            .setContentText(Lang.t(text.lineSequence().first()))
+            .setStyle(Notification.BigTextStyle().bigText(Lang.t(text)))
             .setContentIntent(open)
             .setAutoCancel(true)
         if (timeoutMs > 0) b.setTimeoutAfter(timeoutMs)

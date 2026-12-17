@@ -49,7 +49,7 @@ object AlarmState {
  * se saíres dele. Só pára quando o AlarmActivity diz que os desafios foram feitos.
  */
 class AlarmService : Service() {
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var player: MediaPlayer? = null
     private var tone: ToneGenerator? = null
     private var vibrator: Vibrator? = null
@@ -112,8 +112,8 @@ class AlarmService : Service() {
         }
         launchActivity()
         tick = 0
-        handler.removeCallbacks(loop)
-        handler.post(loop)
+        mainHandler.removeCallbacks(loop)
+        mainHandler.post(loop)
         return START_STICKY
     }
 
@@ -127,7 +127,7 @@ class AlarmService : Service() {
             // este alarme de reserva volta a tocar daqui a 1 minuto. Enquanto tudo corre bem, vai sendo adiado.
             if (tick % 40 == 0 && currentMode != MODE_TEST) Scheduler.scheduleRetry(this@AlarmService, 60_000L)
             tick++
-            handler.postDelayed(this, 500)
+            mainHandler.postDelayed(this, 500)
         }
     }
 
@@ -248,7 +248,7 @@ class AlarmService : Service() {
         currentMode = null
         AlarmState.queue = emptyList()
         AlarmState.done = 0
-        handler.removeCallbacks(loop)
+        mainHandler.removeCallbacks(loop)
         player?.run { try { stop() } catch (_: Exception) {}; release() }
         player = null
         tone?.release()
@@ -263,7 +263,7 @@ class AlarmService : Service() {
 
     override fun onDestroy() {
         if (running === this) running = null
-        handler.removeCallbacks(loop)
+        mainHandler.removeCallbacks(loop)
         player?.release()
         tone?.release()
         vibrator?.cancel()
@@ -281,8 +281,8 @@ class AlarmService : Service() {
         else "Faz os desafios para desligar."
         return Notification.Builder(this, CHANNEL_ALARM)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(Lang.t(title))
+            .setContentText(Lang.t(text))
             .setCategory(Notification.CATEGORY_ALARM)
             .setOngoing(true)
             .setDeleteIntent(Sticky.onDelete(this, Sticky.ALARM))

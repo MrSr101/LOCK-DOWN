@@ -223,9 +223,9 @@ class WebBlockActivity : Activity() {
         if (ok) {
             Prefs(this).webBlock = true
             WebBlock.start(this)
-            Toast.makeText(this, "Pronto: no navegador, os sites das apps bloqueadas ficam fechados.", Toast.LENGTH_LONG).show()
+            Lang.toast(this, "Pronto: no navegador, os sites das apps bloqueadas ficam fechados.", Toast.LENGTH_LONG).show()
         } else {
-            Toast.makeText(this, "Sem esta autorização, o bloqueio de sites não liga.", Toast.LENGTH_LONG).show()
+            Lang.toast(this, "Sem esta autorização, o bloqueio de sites não liga.", Toast.LENGTH_LONG).show()
         }
         BlockService.suppress(1_500L)
         finish()

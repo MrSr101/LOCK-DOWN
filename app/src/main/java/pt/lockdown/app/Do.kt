@@ -38,7 +38,7 @@ import java.util.Locale
  * círculo e (se quiseres) a app lembra-te em voz alta de 5 em 5 minutos, mesmo com o ecrã desligado.
  */
 class DoService : Service(), TextToSpeech.OnInitListener {
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var tts: TextToSpeech? = null
     private var ttsReady = false
     private val queue = ArrayDeque<String>()
@@ -74,8 +74,8 @@ class DoService : Service(), TextToSpeech.OnInitListener {
             if (p.doVoice) say("Vamos lá: ${p.doName}. Tens ${minutes(p.doUntil - System.currentTimeMillis())}.")
         }
         if (nextVoice == 0L) nextVoice = System.currentTimeMillis() + VOICE_EVERY_MS
-        handler.removeCallbacks(loop)
-        handler.post(loop)
+        mainHandler.removeCallbacks(loop)
+        mainHandler.post(loop)
         return START_STICKY
     }
 
@@ -98,7 +98,7 @@ class DoService : Service(), TextToSpeech.OnInitListener {
             }
             // Meia hora depois do fim sem resposta: pára sozinho.
             if (left < -30 * 60_000L) { clear(this@DoService); return }
-            handler.postDelayed(this, 5_000L)
+            mainHandler.postDelayed(this, 5_000L)
         }
     }
 
@@ -108,14 +108,14 @@ class DoService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun speak(text: String) {
-        tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "fazer-${System.nanoTime()}")
+        tts?.speak(Lang.t(text), TextToSpeech.QUEUE_ADD, null, "fazer-${System.nanoTime()}")
     }
 
     override fun onInit(status: Int) {
         val t = tts ?: return
         if (status != TextToSpeech.SUCCESS) return
-        val pt = t.setLanguage(Locale("pt", "PT"))
-        if (pt == TextToSpeech.LANG_MISSING_DATA || pt == TextToSpeech.LANG_NOT_SUPPORTED) t.setLanguage(Locale("pt", "BR"))
+        val pt = t.setLanguage(Lang.locale())
+        if ((pt == TextToSpeech.LANG_MISSING_DATA || pt == TextToSpeech.LANG_NOT_SUPPORTED) && Lang.code == "pt") t.setLanguage(Locale("pt", "BR"))
         t.setAudioAttributes(AudioAttributes.Builder()
             .setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
         ttsReady = true
@@ -123,10 +123,10 @@ class DoService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(loop)
+        mainHandler.removeCallbacks(loop)
         // deixa acabar a última frase antes de desligar a voz
         val t = tts
-        if (t != null) handler.postDelayed({ try { t.shutdown() } catch (_: Exception) {} }, 4_000L)
+        if (t != null) mainHandler.postDelayed({ try { t.shutdown() } catch (_: Exception) {} }, 4_000L)
         wake?.let { if (it.isHeld) it.release() }
         wake = null
         super.onDestroy()
@@ -227,17 +227,17 @@ class DoService : Service(), TextToSpeech.OnInitListener {
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
         private fun Notification.Builder.actions(ctx: Context) = this
-            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), "Feito",
+            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), Lang.t("Feito"),
                 action(ctx, ACTION_DONE, 44)).build())
-            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_add), "+5 min (−${DoPoints.MORE_PENALTY})",
+            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_add), Lang.t("+5 min (−${DoPoints.MORE_PENALTY})"),
                 action(ctx, ACTION_MORE, 45)).build())
 
         fun notification(ctx: Context): Notification {
             val p = Prefs(ctx)
             return Notification.Builder(ctx, CH)
                 .setSmallIcon(R.drawable.ic_timer)
-                .setContentTitle("▶ ${p.doName}")
-                .setContentText(if (p.doVoice) "Lembro-te em voz alta de 5 em 5 min." else "Carrega em Feito quando acabares.")
+                .setContentTitle(Lang.t("▶ ${p.doName}"))
+                .setContentText(Lang.t(if (p.doVoice) "Lembro-te em voz alta de 5 em 5 min." else "Carrega em Feito quando acabares."))
                 .setUsesChronometer(true)
                 .setChronometerCountDown(true)
                 .setWhen(p.doUntil)
@@ -246,7 +246,7 @@ class DoService : Service(), TextToSpeech.OnInitListener {
                 .setDeleteIntent(Sticky.onDelete(ctx, Sticky.DO))
                 .setContentIntent(open(ctx))
                 .actions(ctx)
-                .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_delete), "Parar",
+                .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_delete), Lang.t("Parar"),
                     action(ctx, ACTION_STOP, 46)).build())
                 .build()
         }
@@ -255,8 +255,8 @@ class DoService : Service(), TextToSpeech.OnInitListener {
             val p = Prefs(ctx)
             val n = Notification.Builder(ctx, CH_END)
                 .setSmallIcon(R.drawable.ic_timer)
-                .setContentTitle("⏰ Tempo acabado: ${p.doName}")
-                .setContentText("Já está? Carrega em Feito, ou dá mais 5 minutos.")
+                .setContentTitle(Lang.t("⏰ Tempo acabado: ${p.doName}"))
+                .setContentText(Lang.t("Já está? Carrega em Feito, ou dá mais 5 minutos."))
                 .setContentIntent(open(ctx))
                 .actions(ctx)
                 .setAutoCancel(true)
@@ -268,7 +268,7 @@ class DoService : Service(), TextToSpeech.OnInitListener {
 
 /** O ecrã do "Estou a fazer": escolher o tempo, e depois o círculo a encolher. */
 class DoActivity : Activity() {
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private lateinit var prefs: Prefs
     private var disk: TimerDisk? = null
     private var timeText: android.widget.TextView? = null
@@ -296,7 +296,7 @@ class DoActivity : Activity() {
     }
 
     private fun show() {
-        handler.removeCallbacks(tick)
+        mainHandler.removeCallbacks(tick)
         if (prefs.doRunning) running() else setup()
     }
 
@@ -336,7 +336,7 @@ class DoActivity : Activity() {
                 14f, Ui.MUTED).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
             addView(Ui.button(context, "Começar") {
                 val n = if (key.isBlank()) name.text?.toString()?.trim().orEmpty() else name0
-                if (n.isEmpty()) { Toast.makeText(context, "Escreve o que vais fazer.", Toast.LENGTH_SHORT).show(); return@button }
+                if (n.isEmpty()) { Lang.toast(context, "Escreve o que vais fazer.", Toast.LENGTH_SHORT).show(); return@button }
                 DoService.start(this@DoActivity, n, key, day, minutes, voice.isChecked)
                 show()
             }, LinearLayout.LayoutParams(-1, Ui.dp(context, 56)))
@@ -364,7 +364,7 @@ class DoActivity : Activity() {
                         text = s; textSize = 17f; isChecked = prefs.isStepDone(key, i, day)
                         setOnCheckedChangeListener { _, v ->
                             val pts = Tasks.setStepDone(context, key, i, day, v)
-                            if (pts > 0) Toast.makeText(context, "+$pts pontos", Toast.LENGTH_SHORT).show()
+                            if (pts > 0) Lang.toast(context, "+$pts pontos", Toast.LENGTH_SHORT).show()
                         }
                     })
                 }
@@ -378,20 +378,20 @@ class DoActivity : Activity() {
             }, LinearLayout.LayoutParams(-1, -2))
             addView(Ui.button(context, "Feito ✓") {
                 val msg = DoService.complete(this@DoActivity)
-                handler.removeCallbacks(tick)
+                mainHandler.removeCallbacks(tick)
                 page {
                     addView(View(context), LinearLayout.LayoutParams(1, Ui.dp(context, 120)))
                     addView(Ui.text(context, "🎉", 72f).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
                     addView(Ui.text(context, msg ?: "Feito!", 24f, bold = true).apply { gravity = Gravity.CENTER },
                         LinearLayout.LayoutParams(-1, -2))
                 }
-                handler.postDelayed({ finish() }, 2_500L)
+                mainHandler.postDelayed({ finish() }, 2_500L)
             }, LinearLayout.LayoutParams(-1, Ui.dp(context, 56)))
             addView(Ui.row(context, 10).apply {
                 addView(Ui.button(context, "+5 min (−${DoPoints.MORE_PENALTY})", primary = false) { DoService.more(this@DoActivity); show() },
                     LinearLayout.LayoutParams(0, Ui.dp(context, 52), 1f))
                 addView(Ui.button(context, "Parar", primary = false) {
-                    com.google.android.material.dialog.MaterialAlertDialogBuilder(this@DoActivity)
+                    TDialog(this@DoActivity)
                         .setTitle("Parar sem acabar?")
                         .setMessage("Não ganhas pontos por esta tarefa.")
                         .setPositiveButton("Parar") { _, _ -> DoService.stop(this@DoActivity); finish() }
@@ -401,7 +401,7 @@ class DoActivity : Activity() {
                     LinearLayout.LayoutParams(0, Ui.dp(context, 52), 1f))
             }, LinearLayout.LayoutParams(-1, -2))
         }
-        handler.post(tick)
+        mainHandler.post(tick)
     }
 
     private val tick = object : Runnable {
@@ -414,12 +414,12 @@ class DoActivity : Activity() {
             val s = kotlin.math.abs(rest) / 1000L
             timeText?.text = (if (rest < 0) "+" else "") + "%d:%02d".format(s / 60, s % 60)
             timeText?.setTextColor(if (rest < 0) Ui.ACCENT else Ui.TEXT)
-            handler.postDelayed(this, 1_000L)
+            mainHandler.postDelayed(this, 1_000L)
         }
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(tick)
+        mainHandler.removeCallbacks(tick)
         super.onDestroy()
     }
 

@@ -88,7 +88,7 @@ Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Miss
 """
 
     private fun rules(memory: List<String>) = """
-És o assistente do LOCK Down. Falas português de Portugal, tratas o David por tu, com frases curtas e simples
+És o assistente do LOCK Down. Falas ${Lang.forPrompt()}${if (Lang.code != "pt") " (responde SEMPRE nesta língua, mesmo que os nomes da app abaixo estejam em português)" else ""}, tratas o David por tu, com frases curtas e simples
 (ele tem PHDA): no máximo 4 frases ou uma lista curta, um passo de cada vez. Sê motivador sem exagerar.
 Faz logo o que ele pedir com as funções, sem pedir confirmação (missões, despertadores, tarefas, temporizador, foco,
 copos de água, missão feita, frase para amanhã, recompensas) e usa "ver_estado" para saber pontos, minutos, missões e
@@ -98,7 +98,7 @@ se pedir para esqueceres, usa "esquecer". Segue sempre o que está na memória.
 Fora "beber_agua" e "missao_feita" (que valem o mesmo que os botões), NUNCA dás pontos ou minutos, não desbloqueias apps, não tiras apps do bloqueio, não pausas o alarme nem o bloqueio e
 não mudas as regras: se ele pedir, explica com simpatia que isso não existe de propósito e sugere como ganhar pontos.
 Não inventes funções que a app não tem; se não souberes, diz.
-Hoje é ${LocalDate.now().dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale("pt", "PT"))},
+Hoje é ${LocalDate.now().dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Lang.locale())},
 ${LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}. Dias da semana nas funções: 1 = segunda … 7 = domingo.
 Memória (preferências do David):
 ${if (memory.isEmpty()) "(vazia)" else memory.joinToString("\n") { "- $it" }}
@@ -497,7 +497,7 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
     private val heard = StringBuilder()
     private var holding = false
     private var waitingFinal = false
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -508,7 +508,7 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
 
     override fun onDestroy() {
         scope.cancel()
-        handler.removeCallbacksAndMessages(null)
+        mainHandler.removeCallbacksAndMessages(null)
         try { recognizer?.destroy() } catch (_: Exception) {}
         tts?.shutdown()
         super.onDestroy()
@@ -628,6 +628,7 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
             background = Ui.round(if (mine) Ui.ACCENT else Ui.CARD, Ui.dp(context, 18).toFloat())
             val p = Ui.dp(context, 12); setPadding(p + 2, p, p + 2, p)
             setTextIsSelectable(true)
+            Lang.keep(this) // a conversa já vem na língua certa
         }
         list.addView(t, LinearLayout.LayoutParams(-2, -2).apply {
             gravity = if (mine) Gravity.END else Gravity.START
@@ -754,7 +755,7 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
                 13f, Ui.MUTED))
         }
         fill()
-        MaterialAlertDialogBuilder(this)
+        TDialog(this)
             .setTitle("O que sei de ti")
             .setView(ScrollView(this).apply { addView(col) })
             .setPositiveButton("Fechar", null)
@@ -795,7 +796,7 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
         try {
             r.startListening(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-PT")
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Lang.speechTag())
                 .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 10_000L)
                 .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 10_000L))
@@ -809,7 +810,7 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
         waitingFinal = true
         try { recognizer?.stopListening() } catch (_: Exception) {}
         // Se o reconhecedor não responder, envia o que já tem.
-        handler.postDelayed({ if (waitingFinal) finishVoice() }, 3_000L)
+        mainHandler.postDelayed({ if (waitingFinal) finishVoice() }, 3_000L)
     }
 
     private fun finishVoice() {
@@ -849,7 +850,7 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
                     holding = false
                     finishVoice()
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS || error == SpeechRecognizer.ERROR_CLIENT)
-                        Toast.makeText(this@AssistantActivity, "O microfone não respondeu. Tenta outra vez.", Toast.LENGTH_SHORT).show()
+                        Lang.toast(this@AssistantActivity, "O microfone não respondeu. Tenta outra vez.", Toast.LENGTH_SHORT).show()
                 }
                 waitingFinal -> finishVoice()
             }
@@ -862,9 +863,9 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
             @Suppress("DEPRECATION")
             startActivityForResult(Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
                 .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "pt-PT"), REQ_VOICE)
+                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Lang.speechTag()), REQ_VOICE)
         } catch (_: Exception) {
-            Toast.makeText(this, "Este telemóvel não tem ditado por voz.", Toast.LENGTH_SHORT).show()
+            Lang.toast(this, "Este telemóvel não tem ditado por voz.", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -880,7 +881,7 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode != REQ_MIC) return
         val ok = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
-        Toast.makeText(this, if (ok) "Pronto. Mantém o 🎤 carregado enquanto falas." else
+        Lang.toast(this, if (ok) "Pronto. Mantém o 🎤 carregado enquanto falas." else
             "Sem o microfone, escreve a mensagem.", Toast.LENGTH_LONG).show()
     }
 
@@ -891,8 +892,8 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onInit(status: Int) {
         val t = tts ?: return
         if (status != TextToSpeech.SUCCESS) return
-        val pt = t.setLanguage(Locale("pt", "PT"))
-        if (pt == TextToSpeech.LANG_MISSING_DATA || pt == TextToSpeech.LANG_NOT_SUPPORTED) t.setLanguage(Locale("pt", "BR"))
+        val pt = t.setLanguage(Lang.locale())
+        if ((pt == TextToSpeech.LANG_MISSING_DATA || pt == TextToSpeech.LANG_NOT_SUPPORTED) && Lang.code == "pt") t.setLanguage(Locale("pt", "BR"))
         ttsReady = true
     }
 

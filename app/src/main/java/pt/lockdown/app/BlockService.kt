@@ -29,7 +29,7 @@ import java.time.LocalTime
  * ou TikTok entre as 22:00 e as 11:00, tapa-a com um ecrã e manda-te para o ecrã inicial.
  */
 class BlockService : Service() {
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var lastQuery = 0L
     private var foreground: String? = null
     private var overlay: View? = null
@@ -58,7 +58,7 @@ class BlockService : Service() {
         } catch (_: Exception) { null }
         lastQuery = System.currentTimeMillis() - 60_000
         instance = this
-        handler.post(loop)
+        mainHandler.post(loop)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -82,8 +82,8 @@ class BlockService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val b = Notification.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_local_fire_department)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(Lang.t(title))
+            .setContentText(Lang.t(text))
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -91,9 +91,9 @@ class BlockService : Service() {
             .setDeleteIntent(Sticky.onDelete(this, Sticky.STATUS)) // tiraste-a? volta daqui a 5 s
             // Um botão pequeno, sempre à mão: "Apetece-me comer" abre logo o ecrã da pausa.
             .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_timer),
-                "Apetece-me comer", PendingIntent.getActivity(this, 77, Intent(this, CravingActivity::class.java)
+                Lang.t("Apetece-me comer"), PendingIntent.getActivity(this, 77, Intent(this, CravingActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
-        if (!art) return b.setStyle(Notification.BigTextStyle().bigText("$text\n${data.nudge}")).build()
+        if (!art) return b.setStyle(Notification.BigTextStyle().bigText(Lang.t("$text\n${data.nudge}"))).build()
         try {
             // Largura útil de uma notificação: o ecrã menos as margens.
             val w = (resources.displayMetrics.widthPixels - 48 * resources.displayMetrics.density).toInt()
@@ -109,7 +109,7 @@ class BlockService : Service() {
                 .setCustomContentView(small)
                 .setCustomBigContentView(big)
         } catch (_: Exception) {
-            b.setStyle(Notification.BigTextStyle().bigText("$text\n${data.nudge}"))
+            b.setStyle(Notification.BigTextStyle().bigText(Lang.t("$text\n${data.nudge}")))
         }
         return b.build()
     }
@@ -169,7 +169,7 @@ class BlockService : Service() {
                 }
             }
             // 0,3 s com o ecrã ligado: a app fechada quase não chega a aparecer.
-            handler.postDelayed(this, if (on) 300L else 5000L)
+            mainHandler.postDelayed(this, if (on) 300L else 5000L)
         }
     }
 
@@ -198,8 +198,13 @@ class BlockService : Service() {
         var verdict = BlockRules.decide(fg, blocked, t.hour, t.minute, prefs.bankMs, prefs.paused, duoDone,
             focus = prefs.focusActive, focusAllowed = prefs.focusAllowed, passMs = fg?.let { prefs.passMs(it) } ?: 0L,
             clockOk = autoClock(now))
-        // Férias: de dia as apps abrem sem gastar minutos nem pedir o Duolingo; a noite continua fechada.
-        if (prefs.vacationToday && verdict in VACATION_FREE) verdict = BlockRules.Verdict.ALLOWED
+        // Férias: de dia as apps abrem sem gastar minutos nem pedir o Duolingo; à noite abrem, mas gastam
+        // minutos como num dia normal (com um aviso antes, de 30 em 30 min por app).
+        if (prefs.vacationToday && !prefs.paused && fg != null) {
+            val ok = holidayOk[fg]?.let { now - it < HOLIDAY_GRACE_MS } == true
+            verdict = BlockRules.holiday(verdict, prefs.bankMs, prefs.passMs(fg), BlockRules.isBlockedTime(t.hour, t.minute), ok)
+            if (ok && verdict == BlockRules.Verdict.SPENDING) { holidayOk[fg] = now; mindfulOk[fg] = now }
+        }
         var target = fg
         // "Estou a fazer" a correr: o telemóvel todo fica tapado pelo temporizador, menos as apps permitidas.
         val front = foreground
@@ -247,7 +252,7 @@ class BlockService : Service() {
             Warnings.bankWarning(before, prefs.bankMs)?.let { m ->
                 val msg = "Os teus minutos acabam daqui a ${Warnings.text(m)}"
                 Warnings.notify(this, "⏳ $msg", "Depois as apps bloqueadas fecham. Treina para ganhar mais.")
-                android.widget.Toast.makeText(this, "LOCK Down: $msg", android.widget.Toast.LENGTH_LONG).show()
+                Lang.toast(this, "LOCK Down: $msg", android.widget.Toast.LENGTH_LONG).show()
             }
         }
         lastSpend = now
@@ -255,7 +260,8 @@ class BlockService : Service() {
         when (verdict) {
             BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO,
             BlockRules.Verdict.FOCUS, BlockRules.Verdict.CLOCK, BlockRules.Verdict.MINDFUL,
-            BlockRules.Verdict.BREAK, BlockRules.Verdict.MISSION, BlockRules.Verdict.WEB -> cover(target!!, verdict, now)
+            BlockRules.Verdict.BREAK, BlockRules.Verdict.MISSION, BlockRules.Verdict.WEB,
+            BlockRules.Verdict.HOLIDAY -> cover(target!!, verdict, now)
             else -> {
                 // O ecrã de bloqueio acabou de abrir mas ainda não se desenhou: a camada fica mais um pouco.
                 val opening = foreground == packageName && !BlockActivity.drawn && now - lastLaunch < 2_000L
@@ -273,7 +279,7 @@ class BlockService : Service() {
         step.warn?.let { m ->
             val msg = "Pausa de ${prefs.sessionBreak} min daqui a ${Warnings.text(m)}"
             Warnings.notify(this, "⏸️ $msg", "Já estás quase $limit min seguidos nas apps. Acaba o que estás a ver.")
-            android.widget.Toast.makeText(this, "LOCK Down: $msg", android.widget.Toast.LENGTH_LONG).show()
+            Lang.toast(this, "LOCK Down: $msg", android.widget.Toast.LENGTH_LONG).show()
         }
         if (step.breakStarted) {
             Warnings.notify(this, "⏸️ Pausa de ${prefs.sessionBreak} min",
@@ -363,6 +369,7 @@ class BlockService : Service() {
         }
         return try {
             getSystemService(WindowManager::class.java).addView(view, lp)
+            Lang.watch(view)
             overlay = view
             overlayVerdict = verdict
             true
@@ -462,7 +469,7 @@ class BlockService : Service() {
     override fun onDestroy() {
         if (instance === this) instance = null
         flushUsed()
-        handler.removeCallbacks(loop)
+        mainHandler.removeCallbacks(loop)
         scope.cancel()
         hideOverlay()
         super.onDestroy()
@@ -473,8 +480,9 @@ class BlockService : Service() {
         const val NOTIF_ID = 2
 
         @Volatile private var instance: BlockService? = null
-        private val VACATION_FREE = setOf(BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO,
-            BlockRules.Verdict.SPENDING, BlockRules.Verdict.PASS)
+        /** Férias à noite: já disse "abrir e gastar minutos" nesta app (vale 30 min sem usar). */
+        val holidayOk = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        private const val HOLIDAY_GRACE_MS = 30 * 60_000L
         /** O vigia está a correr (para o "Está tudo a funcionar?"). */
         val isRunning get() = instance != null
         /** Última volta do ciclo do vigia. */
@@ -497,7 +505,7 @@ class BlockService : Service() {
         /** O ecrã de bloqueio já se desenhou: a camada rápida pode sair. */
         fun coverReady() {
             val s = instance ?: return
-            s.handler.post { s.hideOverlay() }
+            s.mainHandler.post { s.hideOverlay() }
         }
 
         /** Tempo gasto hoje nas apps bloqueadas (inclui o que ainda não foi guardado). */

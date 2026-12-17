@@ -43,8 +43,8 @@ object Sunrise {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val n = Notification.Builder(ctx, AlarmService.CHANNEL_ALARM)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
-            .setContentTitle("Luz ao acordar")
-            .setContentText("O alarme toca daqui a ${Morning.SUNRISE_MIN} minutos.")
+            .setContentTitle(Lang.t("Luz ao acordar"))
+            .setContentText(Lang.t("O alarme toca daqui a ${Morning.SUNRISE_MIN} minutos."))
             .setCategory(Notification.CATEGORY_ALARM)
             .setFullScreenIntent(full, true)
             .setContentIntent(full)
@@ -61,7 +61,7 @@ object Sunrise {
 }
 
 class SunriseActivity : Activity() {
-    private val handler = Handler(Looper.getMainLooper())
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var alarmAt = 0L
     private lateinit var sky: SkyView
     private lateinit var clock: TextView
@@ -93,7 +93,7 @@ class SunriseActivity : Activity() {
             addView(clock, FrameLayout.LayoutParams(-1, -2, Gravity.TOP).apply { topMargin = Ui.dp(context, 120) })
             addView(off, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { bottomMargin = Ui.dp(context, 40) })
         })
-        handler.post(tick)
+        mainHandler.post(tick)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -112,7 +112,7 @@ class SunriseActivity : Activity() {
             val t = LocalTime.now()
             clock.text = "%02d:%02d".format(t.hour, t.minute)
             clock.alpha = 0.15f + 0.5f * p
-            handler.postDelayed(this, 1000)
+            mainHandler.postDelayed(this, 1000)
         }
     }
 
@@ -123,7 +123,7 @@ class SunriseActivity : Activity() {
     }
 
     override fun onDestroy() {
-        handler.removeCallbacks(tick)
+        mainHandler.removeCallbacks(tick)
         Sunrise.stop(this)
         super.onDestroy()
     }

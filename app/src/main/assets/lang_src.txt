@@ -1,0 +1,1050 @@
+  ·  pausa de emergência
+ (desligado)
+ (responde SEMPRE nesta língua, mesmo que os nomes da app abaixo estejam em português)
+ + if (Updater.canInstall(this)) 
+ + if (h > 0) 
+ + if (it.pages > 0) 
+ + if (ok) 
+ + parts.joinToString(
+ + types.joinToString(
+ Colar não funciona.
+ O código está no autenticador dela, em "LOCK Down": liga-lhe ou avisa-a por SMS.
+ else 
+ · a transferir…
+ · ainda não chegou nenhum treino do relógio
+ · falta transferir
+ · um erro volta ao início
+ · água ligada
+ · última: 
+#2A3DD68C
+#33FF5C63
+#33FFFFFF
+#3DD68C
+#55FF8A4C
+#66FF8A4C
+#66FFFFFF
+#9B8CFF
+#C9B3BA
+#F5E9EC
+#FF5C63
+#FF8A4C
+#FFD166
+#FFF5F7
+%.1f GB
+%.1f km
+(nenhum)
+(sem sinopse)
+(vazia)
++1 copo
++5 min
+, aviso às 
+, os sites das apps bloqueadas não fecham. Põe em Automático: Definições › Ligações › Mais definições de ligação › DNS privado.
+. Confirmas?
+1 app
+1 coisa a corrigir
+1 dia
+1 hora
+1 minuto
+1 missão
+1,5 dias
+1. No telemóvel dela, abre o Google Authenticator (ou outro autenticador).\n2. Toca em + › Ler código QR e aponta para aqui.\n3. Escreve em baixo o código de 6 números que aparece em "LOCK Down".
+1.º passo
+10 000 pontos
+10 horas de foco no total.
+1000 agachamentos no total.
+1000 pontos
+2 dias
+2 dias e 3 h
+3 dias seguidos a acordar à primeira.
+30 dias seguidos a acordar à primeira.
+30 dias seguidos a treinar.
+45 min
+7 dias com todas as missões feitas.
+7 dias seguidos a acordar à primeira.
+7 dias seguidos a treinar.
+7 h 32 min
+7 noites seguidas com o telemóvel a carregar longe da cama.
+: acordaste à primeira ☀️
+: nada
+: treinaste 💪
+?key=
+A Fitbit não enviou calorias desse treino em 24 h, por isso não deu pontos.
+A app está no original, em português.
+A app fechou com um erro
+A app passa a estar bloqueada: só abre com minutos ou com esta recompensa.
+A atualizar o LOCK Down…
+A carregar apps…
+A confirmar com a Fitbit…
+A confirmar onde estás…
+A câmara não está a dar imagem.
+A frase
+A hora do telemóvel está em manual. Liga a data e hora automáticas para o foco contar.
+A localização do telemóvel está desligada.
+A ouvir… larga para enviar
+A partir de hoje.
+A pensar em ideias…
+A procurar a tua localização…
+A procurar…
+A proteção do LOCK Down vai ser desligada.
+A tarefa
+A tradução é automática: algumas frases podem ficar estranhas. O assistente responde nesta língua.
+A tua pessoa de confiança tem os códigos de emergência no autenticador dela (Google Authenticator ou outro), ligado uma vez com um QR. Tu nunca os vês.\n\nCom um código, o alarme e o bloqueio ficam em pausa durante 1 hora. O botão de SMS só a avisa de que precisas.\n\nPara mudar de pessoa também precisas de um código.
+A ver as tuas apps…
+A verificar…
+A ver…
+A visita em curso não dá pontos. Depois guardas o sítio certo quando lá estiveres.
+API key
+AQ.
+AQ." às vezes demoram uns minutos a funcionar: espera um bocado ou cria outra em aistudio.google.com/apikey e cola-a em Definições › Assistente.
+Abanar o telemóvel não conta
+Abdominais
+Abre a app para acabar de atualizar.
+Abre um ecrã da app para ele ver ou mexer.
+Abre às
+Abrir
+Abrir Definições › Treino
+Abrir Duolingo
+Abrir data e hora
+Abrir definições
+Abrir o Google AI Studio
+Abrir o assistente
+Acaba uma sessão de foco.
+Acabar
+Acabar as férias
+Acabar as férias agora?
+Acabar já
+Acabei / tirar da lista
+Aceita a ligação no LOCK Down (Definições › Ligações) para receberes os pontos.
+Aceitar
+Acesso de utilização
+Acordar à primeira em 5 dias
+Adicionar objeto
+Adicionar outra hora
+Afinal não
+Agachamentos
+Agachamentos do alarme
+Agachamentos primeiro
+Agora
+Agora não
+Agora não (há um alarme a tocar).
+Agora é noite: as apps bloqueadas só abrem depois das 11:00.
+Ainda cá estou
+Ainda estás acordado?
+Ainda há pouco registaste páginas. Lê mais um bocado e volta.
+Ainda nada. Diz-me por exemplo: "lembra-te que não gosto de avisos antes das 9h".
+Ainda nenhum mandou nada. Lê o código no outro dispositivo.
+Ainda nenhuma app está ligada.
+Ainda não escolheste objetos
+Ainda não escolheste uma pessoa de confiança.
+Ainda não há objetos.
+Ainda não tens missões. Carrega em "Nova missão".
+Ainda não tens recompensas. Carrega em "Nova recompensa".
+Ainda não treinaste
+Ainda não treinaste hoje. Vai treinar 💪 e ganhas mais minutos.
+Ainda por planear.
+Ainda sem dados da Fitbit. Os pontos aparecem mais tarde.
+Ainda sem ginásio
+Ainda sem livro.
+Ainda sem manhãs registadas. Depois do alarme, escolhe como acordaste.
+Alarme em ecrã inteiro
+Alarmes exatos
+Algo falhou.
+Algo falhou. Tenta outra vez.
+Amanhã
+Amanhã, quando o alarme tocar, mostro-te isto. Boa noite 🌙
+Andar de mota
+Android 12 e anteriores
+Antes de abrir uma app bloqueada com os teus minutos, esperas 10 segundos, vês quanto já gastaste hoje e uma frase para pensares duas vezes. Se desistires, conta para a medalha Resistente. Depois de entrares, só volta a aparecer se saíres da app mais de 3 minutos.
+Antes dos outros desafios tens de fazer agachamentos com o telemóvel na mão. O acelerómetro conta-os e não aceita só abanar o telemóvel.\n\nSe não contarem bem, baixa a profundidade em Definições › Treino.
+Anónimo
+Ao acabar ganhas
+Apaga da memória as preferências que contêm este texto.
+Apagar
+Apagar a chave
+Apagar a conversa
+Apagar a memória
+Apagar ginásio
+Apagar o ginásio guardado?
+Apanha uma recompensa surpresa.
+Apetece-me comer
+Aponta a câmara e tira a foto. A foto não fica guardada.
+Apps bloqueadas
+Apps que já não usas
+Apps que podes usar no foco
+As 3 de amanhã
+As notificações estão desligadas: não recebes avisos.
+As páginas que já leste antes não dão pontos.
+As tuas tarefas. Cada missão pode ter várias horas, cada uma nos seus dias.\n\nAvisos: de hora a hora antes (3 h antes, muda em Definições › Missões), à hora certa com o botão Feito, de 30 em 30 min durante 2 h e depois de 5 em 5 min até fazeres (ou até à hora de deitar).\n\nPontos: cada missão feita +50 (às vezes a dobrar, sem avisar 🎁), cada passo +20, acabar dentro do tempo que escolheste em ▶ +30. Todas as missões do dia feitas = +1000 pontos (100 min de apps).\n\n▶ (Estou a fazer): escolhes quanto tempo tens, vês o tempo a encolher e a app lembra-te em voz alta de 5 em 5 minutos.\n\nToca numa missão para mudar o nome, as horas ou os dias.
+Assistente
+Atenção: sem o Health Connect os pontos não podem ser confirmados.
+Ativar
+Ativas
+Atrasada
+Atrasada (era 15/12)
+Atualiza sozinha (verifica de 6 em 6 h)
+Atualizar
+Atualizar agora
+Atualizar sozinha
+Atualização do LOCK Down
+Atualização do LOCK Down falhou
+Atualizações
+Atualizações automáticas
+Até 31/12
+Até que dia?
+Até sexta
+Até às 11:00 as apps escolhidas não abrem, nem com minutos.
+Autor
+Autorizar
+Avisar antes (horas)
+Avisos antes
+Avisos antes de fechar
+Avisos ligados
+Bancada e fogão limpos
+Bateria sem restrições
+Bebi
+Bebi o copo
+Bebi" no aviso ou "+1 copo" nas Missões).
+Biblioteca
+Bloqueada
+Bloquear
+Bloqueio das apps
+Boa noite (sem som)
+Boa!
+Boa! 💪
+Boa, estás acordado.
+Boa, reparaste! 👏
+Bom dia, hoje vai correr bem
+Bronze, prata e ouro: quanto mais difícil, mais brilha.
+Cada barra é uma semana (de segunda a domingo). Toca numa barra para ver o valor.\n\nPontos: tudo o que ganhaste nessa semana (menos o que perdeste). Apps bloqueadas: o tempo que lá passaste (menos é melhor).
+Cada forma de ganhar ou gastar pontos, e se está a funcionar agora:\n\n● verde: funciona\n● amarelo: funciona, com um limite\n● vermelho: não funciona, toca em Corrigir\n● cinzento: desligado ou por configurar\n\nSe algo estiver verde e mesmo assim não contar, copia o "Último erro" em Atualizações e manda-mo.
+Cada hora tem os seus dias. Sem dias escolhidos, é só para hoje.
+Cada minuto aqui é um minuto que tiveste de suar para ganhar.
+Cancelado
+Cancelar
+Carrega em Feito quando acabares.
+Casa guardada
+Casa guardada ✓
+Casa por guardar
+Casacos e sapatos
+Caí da cama às 7h03 e nem o café (bem forte) me salvou: 2,50 €.
+Chave Gemini
+Chave Gemini guardada
+Chave Gemini guardada ✓
+Chave guardada ✓
+Chega ao nível 5.
+Chega mais perto.
+Chegaste ao limite grátis do Gemini por agora. Tenta daqui a um bocado.
+Coisa minha
+Coisas para fazer uma vez: hoje, amanhã, esta semana ou este mês. Desaparecem quando as acabas.
+Cola aqui a chave
+Começa já o temporizador "Estou a fazer" de uma tarefa (círculo a encolher e lembretes em voz alta).
+Começa o modo foco (só as apps permitidas abrem) durante estes minutos.
+Começar
+Começar foco
+Começar férias hoje
+Começar treino
+Como acordaste?
+Como ganho mais pontos?
+Configurar agora
+Confirmar
+Confirmar que continuo acordado
+Confirmei: estás no ginásio ✓
+Contactos
+Contas
+Content-Type
+Continua a carregar…
+Continua bloqueada durante mais 24 horas. Depois disso fica livre.
+Continuar
+Continuar a focar
+Copiar o código
+Copiar o erro
+Corrigir
+Coruja aplicada
+Cria um despertador novo.
+Cria uma missão, ou muda uma que já existe com o mesmo nome.
+Cria uma tarefa para fazer uma vez, com prazo (desaparece quando estiver feita).
+Custa (pontos)
+Câmara (desafio da foto)
+Câmara indisponível
+Código LOCK Down
+Código copiado
+Código de 6 números
+Código que aparece no telemóvel dela
+Dados de saúde
+Daqui a 10 minutos nem te lembras do que viste.
+Daqui a uma semana aparece aqui o gráfico de como estás a melhorar.
+Dar pontos
+Das 22:00 às 11:00 não abre, nem com minutos. Vai descansar.
+Data e hora automáticas
+Data e hora automáticas" e o fuso horário automático.
+De férias até 
+De férias: de dia as apps abrem sem gastar minutos; à noite fecham.
+De férias: os pontos não contam.
+De segunda-feira até hoje. Ao domingo, à hora de deitar, recebes este resumo numa notificação.\n\n"Poupaste" compara com o tempo que passavas nas apps bloqueadas nos dias antes de instalares o LOCK Down.
+De ti, ontem à noite
+Definições
+Definições matinais
+Demasiado rápido, não contou
+Dentro do tempo
+Depois as apps bloqueadas fecham. Treina para ganhar mais.
+Depois da hora: de 30 em 30 min durante 2 h, depois de 5 em 5 min até carregares em Feito (ou até à hora de deitar).
+Depois de desligares o alarme, escolhes como acordaste (humor e energia). Com o sono da Fitbit e os teus hábitos (treino, Duolingo, telemóvel longe da cama, missões), a app mostra o que te faz acordar com mais energia no dia seguinte.
+Depois de fazeres o Duolingo
+Depois de treinar
+Depois de um dia com as missões todas
+Deprecated in Java
+Desafios
+Desafios da semana
+Desce mais
+Desculpa! Copia o erro e manda-mo na conversa, para eu corrigir.\n\n
+Desiste 10 vezes de abrir uma app na pausa consciente.
+Desistir
+Desistir (sem pontos)
+Desistir do foco?
+Desliga amanhã.
+Desliga o alarme e passa a confirmação para começar.
+Desligada
+Desligada: podes ficar nas apps enquanto tiveres minutos.
+Desligadas
+Desligado
+Desligado (Definições › Treino › Duolingo).
+Desligado.
+Desligado: o instagram.com e os outros ainda abrem no navegador.
+Desligados
+Desligar a luz
+Desligar a luz" apaga-a (o alarme toca na mesma).
+Desligar todos
+Desligar todos os dispositivos?
+Despertador
+Despertadores
+Despertar
+Desperto
+Dia
+Dia completo
+Dia livre 🎉
+Dia mau: hoje as metas estão a metade. Faz o que conseguires.
+Dia mau?
+Dias
+Dias da semana (1 = segunda … 7 = domingo)
+Dias da semana (1 = segunda … 7 = domingo). Vazio = só hoje.
+Dias úteis
+Dificuldade
+Difícil
+Disciplinado
+Dormir 7 h ou mais
+Duolingo
+Duolingo em 5 dias
+Duolingo feito em 7 dias.
+Duolingo hoje
+Duolingo logo de manhã
+Ecrã inteiro
+Edição (editora e ano, ex.: Porto Editora 2019)
+Edição por dizer
+Em pausa
+Em que página estás agora? (0 se vais começar)
+Emergência
+Energia
+Enquanto o bloqueio de sites estiver desligado, o navegador fica fechado. É só um toque.
+Então come com calma 🙂
+Enviar resumo
+Errado. Nova sequência…
+Erro copiado.
+Erro copiado. Cola-o na conversa.
+Erro do LOCK Down
+Escolhe "Permitir sempre" e depois liga outra vez.
+Escolhe a edição que tens (editora, ano, páginas): assim a IA sabe que parte do livro são as páginas que disseres.
+Escolhe alguém que não te dê o código só porque pedes. A seguir ela lê um QR com o telemóvel dela, uma vez, e passa a ter os códigos.
+Escolhe as 3 coisas mais importantes para amanhã. Aparecem quando o alarme tocar.
+Escolhe as apps a bloquear. Juntar uma app é imediato.\n\nTirar uma app da lista só conta passadas 24 horas, para não dar para desbloquear por impulso.\n\nDas 11:00 às 22:00 abrem enquanto tiveres minutos (e o Duolingo feito). Das 22:00 às 11:00 ficam sempre fechadas.
+Escolher livro
+Escolher pessoa
+Escolhes quanto tempo vais estudar ou trabalhar e carregas em Começar. Até acabar, todas as apps ficam bloqueadas, menos as que escolheres em "Apps permitidas" (e o telefone).\n\nNo fim ganhas 3 pontos por minuto (1 hora = 180 pontos = 18 min de apps). Se desistires, não ganhas nada.
+Escreve a frase. Maiúsculas e acentos não contam.
+Escreve aqui…
+Escreve exatamente, com maiúsculas, acentos e pontuação.
+Escreve o nome da missão.
+Escreve o nome e quantos pontos custa.
+Escreve o que tens de fazer.
+Escreve o que vais fazer.
+Espera um bocadinho
+Esta app
+Esta atividade já tinha sido contada.
+Esta semana
+Este mês
+Este telemóvel não tem ditado por voz.
+Este telemóvel não tem os sensores necessários.
+Estou a fazer
+Estou a fazer outra coisa
+Estou em casa agora
+Estou em casa: mudar para aqui
+Estou no ginásio
+Está tudo a funcionar?
+Estás em modo foco
+Estás no ginásio?
+Ex.: Não gosta de avisos antes das 9h
+Extra dos lembretes: se uma missão ficar por fazer, um ecrã inteiro tapa o telemóvel até carregares em "Já fiz" (mantém carregado) ou em Feito na app.\n\n"Estou a fazer" tira o ecrã enquanto o tempo que escolheste corre; se acabar e não estiver feita, volta.\n\nNunca tapa: chamadas, contactos, SOS, Google Maps, Waze, Rota Curva e o LOCK Down. Não aparece de noite (depois da hora de deitar e antes de desligares o alarme), no modo foco nem na pausa de emergência.\n\nMais cedo conta já. Mais tarde ou desligar só conta amanhã.
+Falta
+Falta "Sobrepor a outras apps".
+Falta "sempre"
+Falta a chave Gemini (Definições › Assistente).
+Falta a chave Gemini (grátis)
+Falta a chave do Gemini
+Falta a localização "Permitir sempre": sem ela o "Estou no ginásio" não liga.
+Falta a localização.
+Falta a permissão de SMS.
+Falta autorizar a câmara
+Falta autorizar o LOCK Down a ler treinos e calorias.
+Falta autorizar o Não incomodar
+Falta escolher a pessoa de confiança.
+Falta guardar o ginásio
+Falta o acesso de utilização: sem ele nada fica bloqueado.
+Falta o alarme em ecrã inteiro.
+Falta o título.
+Falta permitir instalar apps (botão acima).
+Falta permitir instalar atualizações.
+Faltam os alarmes exatos.
+Faltam os alarmes exatos: os avisos chegam tarde.
+Faltam permissões: vai a Definições e ativa as que estão a vermelho.
+Faz 50 passos de missões.
+Faz o Duolingo de hoje
+Faz o teu primeiro treino.
+Faz os desafios para desligar.
+Faz os exercícios com a Fitbit no pulso. Os pontos são as calorias que a Fitbit mediu durante o treino: 1 kcal = 1 ponto e 10 pontos = 1 minuto.\n\nOs pontos chegam quando a Fitbit sincronizar com o telemóvel. Mudas os exercícios em Definições › Treino.
+Faz outra coisa entretanto: anda um bocado, arruma uma coisa, fala com alguém. Eu aviso-te quando acabar.
+Faz todas as missões de um dia.
+Faz um treino hoje para começar a sequência.
+Faço um código novo: os dispositivos que estavam ligados deixam logo de conseguir dar pontos. Os pontos que já deram ficam.
+Fecha no navegador (Chrome, Samsung Internet…) os sites das apps que tens bloqueadas: instagram.com, facebook.com, tiktok.com. No navegador ficam sempre fechados; para usar, abre a app, que conta os minutos.\n\nComo funciona: uma VPN que fica só dentro do telemóvel e só vê os nomes dos sites (o DNS). O resto da internet não passa pela app e nada é enviado para lado nenhum. O Android pede autorização uma vez.\n\nSe a VPN for desligada (ou outra VPN a substituir), o navegador fica fechado até a voltares a ligar. Desligar aqui só conta amanhã.
+Fechado à noite
+Fechar
+Fechar os sacos
+Feito
+Feito hoje ✓ 
+Feito ✓
+Feito!
+Feito. Código novo pronto.
+Fica só neste telemóvel. A memória vai junto com cada pergunta para a Google.
+Fim de semana
+Final do dia
+Fiz o que pediste, mas a resposta falhou.
+Flexões
+Focado
+Fome
+Forçar paragem
+Foto
+Foto de um objeto fora do quarto
+Frase
+Funciona, mas a Samsung pode pará-lo com a bateria em modo otimizado.
+Funciona, mas a bateria otimizada pode atrasá-lo.
+Fácil
+Fácil: somas, 3 casas de memória, números até 9.\n\nMédio: multiplicações, 5 casas de memória, números até 16.\n\nDifícil: contas maiores, 7 casas de memória, números até 25 e frases com os acentos certos.
+Férias
+Férias e modo anónimo
+Ganha 10 000 pontos no total.
+Ganha 1000 pontos no total.
+Ganhas minutos a treinar: 1 kcal = 1 ponto e 10 pontos = 1 minuto. Não há máximo.\n\nOs minutos só se gastam enquanto usas as apps bloqueadas. Das 22:00 às 11:00 ficam sempre fechadas, mesmo com minutos.
+Ginásio
+Ginásio guardado
+Ginásio guardado ✓
+Guarda a frase que aparece quando o alarme tocar amanhã.
+Guarda o sítio em Definições › Treino quando lá estiveres.
+Guarda uma preferência do David para as próximas conversas (curta, na 3.ª pessoa).
+Guardado
+Guardado ✓ Bom dia!
+Guardado.
+Guardar
+Guardar chave
+Guardar o ginásio (estou lá agora)
+HH:MM
+HH:mm
+Hoje
+Hoje abro a janela, respiro fundo e começo o dia com calma.
+Hoje é um dia mau?
+Hoje, o mais importante
+Hoje: ainda não treinaste
+Hoje: treino feito
+Hora de acordar
+Hora de deitar
+Hora do alarme
+Hora do aviso
+Hora do aviso HH:MM (opcional, por defeito 20:00)
+Hora em manual
+Horas no formato HH:MM
+Humor
+Há muitas palavras que não existem. Escreve o resumo a sério.
+Ideias
+Ideias: dá uma volta, faz 10 agachamentos, bebe mais água, faz um passo de uma missão.
+Idioma · Language
+Imparável
+Impede o "Forçar paragem" e a desinstalação do LOCK Down, para não dares a volta ao alarme e ao bloqueio.
+Iniciante
+Instalar
+Instalar atualizações
+Isto não parece um resumo em frases. Conta o que aconteceu, com frases normais.
+Isto não parece uma chave.
+Isto é mesmo o mais importante agora?
+Junta uma recompensa à loja (coisa dele, ex.: ver um filme).
+Já chegaste ao máximo de hoje para isto.
+Já está? Carrega em Feito, ou dá mais 5 minutos.
+Já fiz
+Já fiz (mantém carregado)
+Já não me apetece
+Já puseste todas na loja.
+Já tens a versão mais recente.
+Já usaste esta semana. Volta a dar na segunda.
+Já viste isto tudo ontem. Nada mudou.
+LOCK Down
+LOCK Down 
+LOCK Down". Se não, ignora.
+LOCK Down: sites
+LOCK-Down.apk
+Larga o telemóvel e faz uma coisa de que te orgulhes.
+Leitor
+Leitura
+Lembrar de pôr a carregar
+Lembrar em voz alta de 5 em 5 min
+Lembrete desligado.
+Lembretes de água
+Lembro-te em voz alta de 5 em 5 min.
+Lenda
+Ler 50 páginas
+Ler em voz alta
+Ler o sono da Fitbit
+Leste até à página…
+Levanta-te e bebe um copo de água
+Levar ao contentor
+Levar o lixo
+Levar os irmãos
+Liga "Estou no ginásio" para começar a contar pontos.
+Liga a hora automática
+Liga a localização (GPS) e tenta outra vez.
+Liga o "Não incomodar" à hora de deitar e desliga-o quando desligas o alarme de manhã (ou às 11:00). Os alarmes tocam na mesma, e as pessoas que marcaste como prioritárias no telemóvel continuam a conseguir ligar.\n\nPrecisa de autorização (uma vez).
+Liga o bloqueio de sites
+Liga outros dispositivos teus (ex.: a Rota Curva noutro telemóvel ou num tablet na mota) para as viagens deles também darem pontos aqui. Só dão pontos os que lerem o teu código.\n\nAs viagens passam pelo relé grátis ntfy.sh, cifradas com uma chave que só este telemóvel e os teus dispositivos têm. Só contam viagens depois de ligar, até 7 dias, como na ligação no mesmo telemóvel.\n\n"Desligar todos" faz um código novo e os antigos deixam de funcionar.
+Liga quando chegares: confirmo pela localização que estás no ginásio e começo a contar.\n\nPelo menos 20 min dão 5 pontos por minuto (até 300 por visita). De 10 em 10 min confirmo que ainda lá estás; se saíres sem desligar, acabo a contagem sozinho.\n\nSe o relógio também registar o treino, conta só o maior dos dois.
+Ligada
+Ligadas.
+Ligado
+Ligado ✓
+Ligado, mas a VPN caiu: o navegador fica fechado até voltar. Toca no botão para ligar.
+Ligar
+Ligar autenticador
+Ligar outra vez
+Ligar outro dispositivo
+Ligação desligada no LOCK Down.
+Ligações
+Ligações a outras apps
+Limpar a cozinha
+Limpeza
+Location
+Loiça na máquina ou lavada
+Loja
+Luz
+Luz ao acordar
+Luz ao acordar, pontos perdidos se demorares a acordar e o primeiro passo depois do alarme.
+Lê 100 páginas (com resumo).
+Lê 1000 páginas (com resumo).
+Madrugador
+Mais cinco minutos.
+Mais depressa do que o costume
+Manter
+Marca como feita a missão (ou tarefa com prazo) de hoje com este nome, como o botão Feito.
+Memória
+Mensagens
+Mesmo com minutos no banco, não dá para ficar mais do que este tempo seguido nas apps bloqueadas. Ao chegar ao limite fecham e há uma pausa obrigatória.\n\nAvisa 5 min e 1 min antes. A conta só recomeça depois de estares o tempo da pausa fora das apps (sair 1 minuto e voltar não conta).\n\nApertar (menos minutos, pausa maior) conta já. Aliviar ou tirar o limite só conta amanhã.
+Mestre do foco
+Microfone: mantém carregado enquanto falas
+Minutos
+Minutos de Duolingo por dia antes de as apps bloqueadas abrirem. Carrega no − até "não" para desligar.\n\nSubir conta logo. Baixar ou desligar só conta no dia seguinte, para não dar para fugir no momento.
+Minutos de folga
+Minutos depois
+Minutos nessa app
+Minutos por dia
+Missão
+Missão por fazer
+Missões
+Missões e água
+Mito
+Mochilas prontas
+Modo anónimo
+Modo anónimo: os pontos não contam.
+Modo foco
+Modo férias
+Mostrar o código
+Movimento de lado não conta
+Muda o DNS privado
+Mudar
+Mudar hora de deitar
+Mudar o ginásio para aqui
+Mudar pessoa (precisa de código)
+Mudar pessoa de confiança
+Máquina
+Médio
+Mês de fogo
+Mês desperto
+Na Rota Curva: Definições › Ligações › ler o QR ou colar o código. Não mostres este código a mais ninguém.
+Nenhum
+Nenhum despertador ligado.
+Nenhum dia
+Nenhum modelo do Gemini respondeu.
+Nenhuma app ligada
+Nenhuma ligada.
+Ninguém no fim da vida pediu mais tempo no Instagram.
+No fim dos desafios tens de ir até um dos objetos que autorizaste (ex.: lavatório, cafeteira) e tirar-lhe uma foto. Assim tens mesmo de sair do quarto.\n\nA foto não fica guardada, nem na galeria: a app compara-a e esquece-a. Dos objetos só guarda uns números que os descrevem, nunca as fotos.
+No fim ganhas
+Noite
+Nome
+Nome (ex.: Cafeteira)
+Nome (opcional)
+Nome opcional
+Notificações
+Nova chave (para trocar)
+Nova missão
+Nova recompensa
+Nova tarefa com prazo
+Novo despertador
+Novo objeto
+Não consegui a localização. Liga o GPS e tenta outra vez.
+Não consegui abrir a câmara.
+Não consegui acabar. Tenta pedir de outra maneira.
+Não consegui ideias novas. Tenta outra vez.
+Não consegui ver onde estás
+Não deu para ver bem. Tenta outra vez.
+Não dá para ler? Toca aqui para ver a chave.
+Não encontro nada deste livro no resumo. Fala das personagens, dos sítios ou do assunto.
+Não está aqui: escrever à mão
+Não estás no ginásio
+Não ganhas pontos por esta tarefa.
+Não incomodar
+Não incomodar durante a noite
+Não incomodar à noite
+Não tens nada melhor para fazer?
+Nível 5
+Número de telemóvel
+Número inválido
+Números por ordem
+O DNS privado tem um nome: muda-o para Automático, senão os sites não fecham.
+O Duolingo não está instalado.
+O Gemini demorou demasiado a responder. Tenta outra vez.
+O Gemini não deu resposta. Tenta dizer de outra maneira.
+O Gemini não respondeu a tempo. Tenta outra vez daqui a um bocado.
+O Health Connect não está disponível neste telemóvel.
+O Health Connect não está disponível.
+O João pôs a mesa às 8h15, mas a Inês já tinha saído, não é?
+O LOCK Down lê os teus treinos e as calorias gastas nesses treinos no Health Connect (vindos do Samsung Health, Fitbit ou outras apps) só para te dar pontos: 1 kcal = 1 ponto, 10 pontos = 1 minuto de Instagram, Facebook ou TikTok.\n\nNada sai do telemóvel. A app não envia dados para lado nenhum e não escreve nada no Health Connect.\n\nTreinos registados à mão não contam.
+O alarme parou e as apps estão livres até lá.
+O alarme só pára depois de fazeres todos os desafios.\n\nPara o calar, carrega em "Silenciar" (o botão aparece num sítio diferente de cada vez). Fica calado enquanto resolves ou fazes agachamentos; se parares 10 segundos, volta a tocar. Abanar o telemóvel não o cala.
+O assistente (e a verificação dos resumos) usa o Gemini da Google. A chave é grátis:\n\n1. Abre o Google AI Studio (botão em baixo) e entra com a tua conta Google.\n2. Carrega em "Create API key" e copia a chave.\n3. Cola-a aqui e guarda.\n\nA chave fica só neste telemóvel. O que escreves aqui vai para a Google para ter resposta.
+O assistente (💬 lá em cima) e a verificação dos resumos da leitura usam o Gemini da Google.\n\nA chave é grátis: no Google AI Studio entra com a tua conta Google, carrega em "Create API key" e copia-a para aqui. Fica só neste telemóvel. O que escreves ao assistente e os resumos vão para a Google para ter resposta.
+O autenticador ainda não está ligado.
+O mais importante hoje
+O microfone não respondeu. Tenta outra vez.
+O que conta
+O que sei de ti
+O que te dá mais energia:
+O que tens de fazer
+O que vais fazer?
+O que é preciso fazer
+O sol já nasceu lá fora
+O telemóvel já verifica o resumo sozinho. Para o Gemini também confirmar, põe a chave em Definições › Assistente.
+O teu eu de amanhã agradecia outra escolha.
+O vigia não está a correr. Abre e fecha o LOCK Down; se continuar, permite a bateria sem restrições.
+Objetos autorizados
+Objetos da foto
+Observa a ordem…
+Ok
+Ok, não mudei nada.
+Ok. Hoje vai com calma. 💛
+Olá! Posso marcar missões, despertadores e tarefas com tempo, ou explicar como a app funciona. Antes de mudar alguma coisa mostro-te o que vou fazer e só faço se carregares em Confirmar.
+Os exercícios que aparecem no botão "Começar treino" do separador Treino. Mais exercício = mais calorias = mais pontos.
+Os pontos chegam quando a pulseira sincronizar com o telemóvel. Para ser mais rápido, abre a app da Google Health/Fitbit. O LOCK Down verifica sozinho de 15 em 15 minutos e avisa-te.
+Os pontos e os resumos ficam. Podes voltar a juntá-lo depois.
+Os pontos que já te deu ficam. Se voltar a mandar alguma coisa, aparece aqui para aceitares outra vez.
+Os pontos que tens para gastar são o teu saldo de minutos (10 pontos = 1 min).\n\nCrias as tuas recompensas: uma coisa tua (ex.: um episódio, uma noite de jogos) ou tempo numa app (ex.: 30 min num jogo do telemóvel). Gastar pontos não te faz descer de nível.
+Os teus minutos
+Os teus últimos resumos
+Outras apps e dispositivos
+Outras apps tuas podem dar-te pontos. A Rota Curva dá 300 pontos por hora de mota (5 por minuto em andamento, até 6 h por dia).\n\nUma app nova só conta depois de a aceitares aqui. O que mandar antes fica à espera e conta quando aceitas.\n\nO LOCK Down confirma cada viagem: velocidade média possível, nada no futuro, e a mesma viagem nunca conta duas vezes.\n\nPara ligar outra app: docs/LIGACOES.md no GitHub do LOCK Down.
+Outras ideias
+Outro dispositivo
+Outro livro
+Outros desafios
+Outros dispositivos teus
+Para a Rota Curva noutro telemóvel ou num tablet também dar pontos aqui.
+Para desligar o alarme
+Para eu ver quando sais, a localização tem de estar em "Permitir sempre".
+Parar
+Parar sem acabar?
+Parece copiado da sinopse. Usa as tuas palavras.
+Parte do que esquecer
+Passo a passo
+Passos pequenos (opcional, um por linha)
+Passos pequenos (um por linha)
+Passos pequenos, por ordem (opcional)
+Pausa
+Pausa consciente
+Pausa consciente (10 s)
+Pausa de emergência ativa
+Pausa de emergência ativa.
+Pausa de emergência. Volta ao normal sozinho.
+Pausa obrigatória
+Pedir pausa de emergência
+Pensa 5 segundos. Com a PHDA, muitas vezes é tédio, e isso é normal.
+Percebi
+Perder pontos se demorar
+Permissões
+Permite enviar SMS e carrega outra vez.
+Permite que o LOCK Down instale apps, para se atualizar sozinho com a versão nova do GitHub. Verifica de 6 em 6 horas.
+Permitir
+Permitir câmara
+Permitir localização "sempre"
+Pernas de aço
+Pessoa de confiança
+Planear amanhã
+Planear e comer
+Podes usar uma vez por semana, sem explicar porquê. Só hoje:\n\n• Duolingo: metade dos minutos\n• Missões: metade chega para o prémio, e o ecrã inteiro não aparece\n• As sequências não se perdem\n\nO bloqueio das apps fica igual.
+Pontos
+Pontos (100 a 20000)
+Pontos ganhos
+Pontos hoje
+Pontos para gastar
+Pontos por semana
+Pontos, minutos de apps, missões de hoje, próximo alarme, Duolingo, livro e regras do bloqueio agora.
+Por ativar
+Por guardar
+Por ligar
+Por ordem
+Prazo
+Presente
+Primeiro foco
+Primeiro guarda o sítio do ginásio em Definições › Treino (quando lá estiveres).
+Primeiro o Duolingo
+Primeiro o telemóvel vê se o resumo é a sério. Depois o Gemini, com o livro, a edição e as páginas, vê se bate com essa parte do livro (e com os teus resumos anteriores).
+Primeiro os pés no chão, depois o resto
+Primeiro passo
+Primeiro treino
+Prioridade
+Procurar
+Procurar app
+Procurar atualização agora
+Profundidade
+Profundidade mínima
+Progresso
+Pronto a tocar.
+Pronto ✓
+Pronto. Mantém o 🎤 carregado enquanto falas.
+Pronto: no navegador, os sites das apps bloqueadas ficam fechados.
+Proteção: sem "Forçar paragem" nem desinstalar
+Próximo alarme
+Próximo passo
+Pôr chave
+Põe a Fitbit no pulso. Quando acabares, a app vai buscar as calorias que a pulseira mediu durante o treino: 1 kcal = 1 ponto, 10 pontos = 1 minuto.
+Põe o telemóvel a carregar longe da cama 🔌. Volto a lembrar daqui a 10 min.
+Põe um despertador às 7:30 nos dias úteis
+Quando a Rota Curva (ou outra app tua) mandar uma viagem, aparece aqui para aceitares.
+Quantas horas antes de cada missão começam os avisos, de hora a hora. Ex.: 3 = avisos 3 h, 2 h e 1 h antes. 0 = sem avisos antes.
+Quantas páginas tem
+Quanto tempo tens para acabar?
+Quanto tens de descer em cada agachamento para contar. Se não contarem bem, baixa a profundidade e experimenta em Despertar › Desafios › Testar agachamentos.
+Quantos
+Quantos desafios no ecrã aparecem depois dos agachamentos. Cada um é escolhido ao calhas entre os tipos marcados em baixo.
+Que app?
+Quem cedo madruga, Deus ajuda, e eu já estou de pé.
+Queres que eu faça isto?
+Recompensa
+Recompensa (ex.: 📺 Um episódio)
+Recompensa, pode começar com um emoji
+Recompensas
+Recusar
+Regista copos de água que ele bebeu (como o botão "+1 copo"; +5 pontos por copo até 8 por dia).
+Registar leitura
+Relógio (Fitbit / Samsung Health)
+Relógio e apps
+Remover
+Resgatar
+Resistente
+Resposta
+Resume o que leste (quem aparece, o que acontece, o que aprendeste)
+Resumo da semana
+Resumo verificado.
+Resumos verificados pela IA (Gemini).
+Sair
+Sair de casa
+Sair do ginásio?
+Samsung Health / Fitbit
+Samsung Health / Fitbit ligados
+Samsung Health / Fitbit: os treinos que o relógio regista dão pontos sozinhos (300 kcal = 300 pontos = 30 min). A app verifica de 15 em 15 min. Treinos escritos à mão não contam.\n\nGinásio: guarda aqui o sítio quando lá estiveres. Depois, no Treino, ligas "Estou no ginásio" ao chegar.
+Saíste de casa
+Scroll infinito, tempo finito.
+Se escrevi isto tudo, então já estou acordado de verdade.
+Seguidos
+Segura o telemóvel firme, sem o rodar
+Segura o telemóvel junto ao peito com as duas mãos e faz agachamentos até as coxas ficarem paralelas ao chão.
+Sem acesso de utilização não consigo contar o tempo.
+Sem avisos antes
+Sem chave Gemini
+Sem chave Gemini: só a verificação simples do telemóvel.
+Sem esta autorização, o bloqueio de sites não liga.
+Sem internet.
+Sem minutos
+Sem o código de emergência isto desliga a proteção do LOCK Down. Pede o código em Definições › Emergência (pausa de 1 hora) e tenta outra vez.
+Sem o microfone, escreve a mensagem.
+Sem pessoa de confiança
+Sem treinos novos
+Semana a arder
+Semana de missões
+Semana sem adiar
+Senta-te, põe a comida num prato e come sem o telemóvel. Assim sabes quando estás cheio.
+Sequências
+Sequências e bloqueio
+Shadow boxing
+Shadow boxing (min)
+Silenciar
+Sim, hoje é dia mau
+Sites
+Sites no navegador
+Sobes de nível com todos os pontos que ganhas (treinos, ginásio, foco, missões). Gastar na loja não te faz descer. Cada nível pede um pouco mais do que o anterior.
+Sobrepor a outras apps
+Sono a sério
+Sorte grande
+Spotify
+Sítio do ginásio
+Sítio do ginásio por guardar.
+Sítio guardado, localização ligada
+Só alarmes
+Só as apps permitidas abrem até acabar.
+Só dá uma vez por semana. Mesmo que acabes antes, conta como usado.
+Só estes objetos servem para desligar o alarme com uma foto. Escolhe coisas fora do quarto que tens mesmo em casa (ex.: lavatório, cafeteira, frigorífico).\n\nAs fotos nunca ficam guardadas, nem na galeria. A app só guarda uns números que descrevem o objeto, como uma impressão digital, e de manhã compara a foto nova com eles.
+Também no navegador
+Tarefa
+Tarefa com prazo
+Tarefas com prazo
+Tarefas para fazer uma vez, com prazo: hoje, amanhã, esta semana (até domingo), este mês ou um dia à escolha.\n\nAté ao prazo: um aviso por dia, à hora que escolheste ("Fazes hoje?"). No dia do prazo (e depois, se ficar atrasada) conta como uma missão: todos os avisos e o ecrã inteiro se a tiveres ligado.\n\nQuando a marcas como feita ganhas os pontos de uma missão e ela desaparece da lista.
+Telemóvel a carregar longe da cama
+Telemóvel longe da cama 5 noites
+Tem demasiadas repetições.
+Tem frases repetidas.
+Tempo da tarefa acabou
+Tempo de apps
+Tempo nas apps bloqueadas por semana
+Tempo numa app
+Tempo para acabar (1 a 180)
+Tempo seguido nas apps
+Tenho de marcar o dentista esta semana
+Tenta do mesmo sítio e ângulo das fotos que guardaste.
+Tenta outra vez em Definições.
+Tentar outra vez
+Terminei
+Testar
+Testar agachamentos
+Testar o alarme agora
+Teste feito. Se contou mal, ajusta a profundidade nas definições.
+Teste: 5 agachamentos
+Tira as fotos de ângulos um pouco diferentes, com o objeto no meio.
+Tirar
+Tirar esta hora
+Toca na hora para mudar
+Toca numa ideia para a pores na loja. Depois podes mudar o nome ou o preço tocando na recompensa.
+Toca para aceitar a ligação.
+Todas as missões
+Todas as missões em 4 dias
+Todos os dias
+Treina para ganhar minutos. 10 pontos dão 1 minuto.
+Treinar agora
+Treinar em 3 dias
+Treino
+Treino caseiro
+Treino caseiro sem dados
+Treino caseiro, Duolingo e agachamentos
+Treino por fazer
+Trocar
+Três tristes tigres comeram trigo num trigal; eu já acordei!
+Tudo a funcionar ✓
+Tudo a verde = o alarme e o bloqueio funcionam a sério. Toca em "Ativar" nas que estão a vermelho.\n\nSe aparecer "Definição restrita": Definições › Aplicações › LOCK Down › ⋮ › Permitir definições restritas.\n\nSamsung: Definições › Bateria › Limites de utilização em segundo plano › Apps que nunca entram em suspensão › adiciona o LOCK Down.
+Tudo ativo ✓
+Tudo volta ao normal já. Hoje e os dias que faltavam não contam.
+Tédio
+Título
+Título (e autor, se quiseres)
+UTF-8
+Um treino hoje começa a sequência 💪
+Uma frase para ti (opcional)
+Usaste todas as tuas apps no último mês ✓
+VPN desligada
+Vais só ver uma coisa… como da última vez?
+Varrer o chão
+Ver as missões
+Ver os passos
+Ver outra vez
+Ver um filme
+Verificado agora
+Verificar agora
+Verificação com IA: desligada
+Verificação com IA: ligada ✓
+Volta a abrir às
+Voltar
+Voltar ao foco
+Vou arrumar o quarto em 20 minutos
+[\\p{So}\\p{Sk}\\x{FE0F}\\x{200D}•*_#>]
+\\p{Mn}+
+\n\n"Outras ideias" pede ideias novas à IA (Gemini), a partir das recompensas que já tens.
+\n\nAinda por ganhar.
+\n\nGanha a 
+\n✍️ Toca para escreveres a frase para amanhã.
+```json
+a carregar
+a permissão de aparecer por cima
+a pessoa
+a tempo
+a tua pessoa de confiança
+aaaa-mm-dd|nome
+acaba no futuro
+aeiouáàâãéêíóôõúü
+amanhã
+apetece-me comer
+app de administração do dispositivo
+as 3 de amanhã
+até
+com limite
+como acordaste
+contas,memoria,frase,ordem
+d 'de' MMMM
+d MMM
+d/M HH:mm
+dd/MM
+dd/MM HH:mm
+dd/MM/yyyy HH:mm
+demasiado rápido
+demasiados redirecionamentos
+dentro do tempo
+dia a treinar
+dias a treinar
+dias úteis
+então
+erro ao enviar SMS
+esta semana
+este mes
+este mês
+está
+estão
+falta a tarefa
+falta o id
+falta o nome
+falta o nome ou a hora
+falta o texto
+fazes hoje?
+fins de semana
+função desconhecida
+fuso horário automático
+hoje, amanha, semana, mes, ou uma data aaaa-mm-dd
+hora inválida
+há
+impressão digital
+já
+km errados
+mais apertado
+mais minutos do que o tempo entre o início e o fim
+minutos, 5 a 240
+missão
+missões
+mudar pessoa de confiança
+mês
+nascer do sol
+nome da missão
+nome|pontos
+não
+não encontrei essa missão por fazer hoje
+não existem
+não gosto de avisos antes das 9h
+nós
+o Acesso de utilização
+o David carregou em Cancelar; nada mudou
+o fim é antes do início
+o foco já está ligado
+ontem às 9:10
+outros dispositivos: à espera da 1.ª verificação
+pausa de 1 hora
+pct|dias|esperado
+plan3Asked
+plan3Day
+plan3Done
+pontos hoje
+porquê
+prazo inválido
+quantos copos (1 a 3, normalmente 1)
+sem minutos em andamento
+sem uso registado
+sempre", como o ginásio).
+sáb
+sábado
+são
+só
+só hoje
+também
+terça
+todos os dias
+têm
+vão
+À beira-mar, o pescador comeu pão, queijo e figos às 06h45.
+À espera
+À espera do primeiro…
+À espera que aceites
+À hora
+À hora de deitar peço para pores o telemóvel a carregar longe da cama e volto a lembrar de 10 em 10 minutos (durante 2 horas) até o ligares ao carregador. Cada noite a carregar conta para a sequência 🌙.\n\nAo domingo, à mesma hora, chega o resumo da semana.
+Às sete e meia já estou vestido e pronto para sair.
+Água
+É fome ou é tédio?
+É fome ou é tédio? Toca para responder.
+É muito parecido com um resumo que já escreveste.
+Últimas trocas
+Último erro
+à primeira
+às
+às 14:05
+é fome ou é tédio?
+‹  Definições
+‹  Os teus livros
+⏱️ Acabaste dentro do tempo. Boa!
+☀️ Acordar à primeira
+☀️ Como acordas
+☕ Lanche fora
+⚠️ O bloqueio está desligado
+✅ Missão feita
+✓ Confirmado
+✓ Treino
+✓ Treino feito
+⭐ O mais importante: 
+🌙 Amanhã
+🌙 As 3 de amanhã
+🌙 Boa noite!
+🌙 Hora de deitar
+🌙 Já é hora: põe o telemóvel a carregar longe da cama.
+🍕 Comer fora
+🍦 Um gelado ou um doce
+🍽️ Apetece-te comer?
+🍿 Ir ao cinema
+🎉 Missões de hoje todas feitas!
+🎟️ Tempo comprado
+🎧 Comprar um álbum ou um jogo
+🎬 Ver um filme
+🎮 Noite de jogos
+🎯 Foco sem pontos
+🏅 Medalha nova!
+🏍️ Volta de mota só por prazer
+💧 Bebe um copo de água
+📈 Desde o primeiro dia
+📊 Resumo da semana
+📖 Leitura
+📖 Livro à mão
+📖 Os teus livros
+📖 Que livro estás a ler?
+📸  Tirar foto
+📺 Um episódio de série
+🔇  Silenciar
+🔌 A carregar longe da cama.
+🔌 Esta noite já está a carregar. Boa noite!
+🔥 Treino
+🔥 Treino: dias seguidos com pelo menos um treino que deu pontos.\n\n☀️ Acordar à primeira: dias em que desligaste o alarme e passaste a confirmação de que continuavas acordado.\n\nToca num dia da fila de baixo para ver o que fizeste.
+😴 Sesta sem culpa
+🛍️ Uma coisa pequena para mim
+🦉 Duolingo

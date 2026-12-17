@@ -53,7 +53,7 @@ object BlockRules {
      * BREAK (pausa obrigatória depois de X min seguidos) e MISSION (missão em atraso tapa tudo) também vêm do serviço.
      * WEB: navegador fechado porque o bloqueio de sites está ligado mas não está a funcionar (VPN desligada ou DNS privado).
      */
-    enum class Verdict { ALLOWED, NIGHT, NO_TIME, NEED_DUOLINGO, SPENDING, PASS, FOCUS, MINDFUL, CLOCK, BREAK, MISSION, WEB }
+    enum class Verdict { ALLOWED, NIGHT, NO_TIME, NEED_DUOLINGO, SPENDING, PASS, FOCUS, MINDFUL, CLOCK, BREAK, MISSION, WEB, HOLIDAY }
 
     fun decide(
         pkg: String?,
@@ -79,5 +79,20 @@ object BlockRules {
         passMs > 0L -> Verdict.PASS
         bankMs <= 0L -> Verdict.NO_TIME
         else -> Verdict.SPENDING
+    }
+
+    /**
+     * Férias: de dia as apps abrem sem gastar minutos; à noite abrem, mas gastam minutos como num
+     * dia normal (pedido do David, 17 dez). [accepted]: já viu o aviso da noite há pouco.
+     */
+    fun holiday(v: Verdict, bankMs: Long, passMs: Long, night: Boolean, accepted: Boolean): Verdict = when {
+        !night && v in setOf(Verdict.NO_TIME, Verdict.NEED_DUOLINGO, Verdict.SPENDING, Verdict.PASS) -> Verdict.ALLOWED
+        night && v == Verdict.NIGHT -> when {
+            passMs > 0L -> if (accepted) Verdict.PASS else Verdict.HOLIDAY
+            bankMs <= 0L -> Verdict.NO_TIME
+            accepted -> Verdict.SPENDING
+            else -> Verdict.HOLIDAY
+        }
+        else -> v
     }
 }

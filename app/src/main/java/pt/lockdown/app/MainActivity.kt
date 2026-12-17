@@ -58,7 +58,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var header: TextView
     private lateinit var container: FrameLayout
     private lateinit var nav: BottomNavigationView
-    private val pt = Locale.forLanguageTag("pt-PT")
+    private val pt get() = Lang.locale()
     private val scope = MainScope()
     private var tab = TAB_TREINO
     private var healthConnected = false
@@ -144,8 +144,14 @@ class MainActivity : AppCompatActivity() {
         outState.putStringArray("abertas", sectionOpen.filterValues { it }.keys.toTypedArray())
     }
 
+    override fun onPause() {
+        super.onPause()
+        Lang.unlisten(langListener)
+    }
+
     override fun onResume() {
         super.onResume()
+        Lang.listen(langListener)
         // Enquanto o alarme toca, abrir a app leva-te aos desafios (não dá para o desligar aqui).
         if (AlarmService.currentMode != null && AlarmService.currentMode != AlarmService.MODE_TEST) {
             startActivity(Intent(this, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -167,7 +173,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+    private fun toast(s: String) = Lang.toast(this, s, Toast.LENGTH_LONG).show()
 
     override fun onDestroy() {
         scope.cancel()
@@ -362,7 +368,7 @@ class MainActivity : AppCompatActivity() {
                 } else saveGym()
             })
             if (prefs.hasGym) addView(W.button(context, "Apagar ginásio", R.drawable.ic_delete, outlined = true) {
-                MaterialAlertDialogBuilder(this@MainActivity)
+                TDialog(this@MainActivity)
                     .setTitle("Apagar o ginásio guardado?")
                     .setMessage("A visita em curso não dá pontos. Depois guardas o sítio certo quando lá estiveres.")
                     .setPositiveButton("Apagar") { _, _ -> Gym.clear(this@MainActivity); render() }
@@ -407,10 +413,10 @@ class MainActivity : AppCompatActivity() {
             requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
             render(); return
         }
-        Toast.makeText(this, "A confirmar onde estás…", Toast.LENGTH_SHORT).show()
+        Lang.toast(this, "A confirmar onde estás…", Toast.LENGTH_SHORT).show()
         Gym.turnOn(this) { where, d ->
             val (title, text) = Gym.resultText(where, d)
-            MaterialAlertDialogBuilder(this).setTitle(title).setMessage(text).setPositiveButton("Ok", null).show()
+            TDialog(this).setTitle(title).setMessage(text).setPositiveButton("Ok", null).show()
             render()
         }
     }
@@ -422,7 +428,7 @@ class MainActivity : AppCompatActivity() {
             render()
         }
         if (min < Gym.MIN_MINUTES) {
-            MaterialAlertDialogBuilder(this)
+            TDialog(this)
                 .setTitle("Sair do ginásio?")
                 .setMessage("Só passaram $min min. Com menos de ${Gym.MIN_MINUTES} min não ganhas pontos.")
                 .setPositiveButton("Sair") { _, _ -> stop() }
@@ -502,7 +508,7 @@ class MainActivity : AppCompatActivity() {
         badge.animate().scaleX(1f).scaleY(1f).rotation(0f).alpha(1f).setStartDelay(150).setDuration(900)
             .setInterpolator(android.view.animation.OvershootInterpolator(1.6f)).start()
         levelDialogOpen = true
-        MaterialAlertDialogBuilder(this)
+        TDialog(this)
             .setView(col)
             .setPositiveButton("Boa!", null)
             .setOnDismissListener { levelDialogOpen = false; render(); celebrateLevel() || run { celebrateMedals(); true } }
@@ -571,7 +577,7 @@ class MainActivity : AppCompatActivity() {
                 addView(Ui.text(context, d.dayOfWeek.getDisplayName(TextStyle.NARROW, pt), 11f, Ui.MUTED)
                     .apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
                 setOnClickListener {
-                    Toast.makeText(context, d.format(DateTimeFormatter.ofPattern("d MMM", pt)) +
+                    Lang.toast(context, d.format(DateTimeFormatter.ofPattern("d MMM", pt)) +
                         if (on) (if (training) ": treinaste 💪" else ": acordaste à primeira ☀️") else ": nada", Toast.LENGTH_SHORT).show()
                 }
             }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -609,7 +615,7 @@ class MainActivity : AppCompatActivity() {
             val list = try { HealthSync.sync(this@MainActivity) } catch (_: Exception) { emptyList() }
             if (showResult || list.isNotEmpty()) {
                 val pts = list.sumOf { it.points }
-                Toast.makeText(this@MainActivity,
+                Lang.toast(this@MainActivity,
                     if (list.isEmpty()) "Sem treinos novos" else "+$pts pontos = +${pts / 10} min 💪",
                     Toast.LENGTH_LONG).show()
             }
@@ -618,9 +624,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveGym() {
-        Toast.makeText(this, "A procurar a tua localização…", Toast.LENGTH_SHORT).show()
+        Lang.toast(this, "A procurar a tua localização…", Toast.LENGTH_SHORT).show()
         Gym.setHere(this) { ok ->
-            Toast.makeText(this, if (ok) "Ginásio guardado ✓" else "Não consegui a localização. Liga o GPS e tenta outra vez.",
+            Lang.toast(this, if (ok) "Ginásio guardado ✓" else "Não consegui a localização. Liga o GPS e tenta outra vez.",
                 Toast.LENGTH_LONG).show()
             if (ok && !Gym.hasBackground(this)) {
                 requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
@@ -741,9 +747,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun saveHome() {
-        Toast.makeText(this, "A procurar a tua localização…", Toast.LENGTH_SHORT).show()
+        Lang.toast(this, "A procurar a tua localização…", Toast.LENGTH_SHORT).show()
         FirstStep.setHome(this) { ok ->
-            Toast.makeText(this, if (ok) "Casa guardada ✓" else "Não consegui a localização. Liga o GPS e tenta outra vez.",
+            Lang.toast(this, if (ok) "Casa guardada ✓" else "Não consegui a localização. Liga o GPS e tenta outra vez.",
                 Toast.LENGTH_LONG).show()
             if (ok && !Gym.hasBackground(this)) {
                 requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
@@ -904,7 +910,7 @@ class MainActivity : AppCompatActivity() {
             addView(W.body(context, "No fim: +${Focus.points(prefs.focusMinutes)} pontos. Só as apps permitidas abrem.",
                 muted = true))
             addView(W.button(context, "Desistir (sem pontos)", outlined = true) {
-                MaterialAlertDialogBuilder(this@MainActivity)
+                TDialog(this@MainActivity)
                     .setTitle("Desistir do foco?")
                     .setMessage("Perdes os ${Focus.points(prefs.focusMinutes)} pontos desta sessão.")
                     .setPositiveButton("Desistir") { _, _ -> Gamify.giveUpFocus(this@MainActivity); render() }
@@ -946,7 +952,7 @@ class MainActivity : AppCompatActivity() {
     private fun chooseFocusApps() = withApps { apps ->
         val sorted = apps.sortedBy { it.name.lowercase() }
         val chosen = prefs.focusAllowed.toMutableSet()
-        MaterialAlertDialogBuilder(this)
+        TDialog(this)
             .setTitle("Apps que podes usar no foco")
             .setMultiChoiceItems(sorted.map { it.name }.toTypedArray(), sorted.map { it.pkg in chosen }.toBooleanArray()) { _, i, v ->
                 if (v) chosen += sorted[i].pkg else chosen -= sorted[i].pkg
@@ -1058,7 +1064,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun buyReward(r: Reward) {
         val price = Gamify.price(prefs, r)
-        MaterialAlertDialogBuilder(this)
+        TDialog(this)
             .setTitle("Trocar $price pontos?")
             .setMessage(r.name + if (r.pkg != null) "\n\n${r.minutes} min em ${appName(r.pkg)}, sem gastar o saldo normal." else "")
             .setPositiveButton("Trocar") { _, _ ->
@@ -1098,7 +1104,7 @@ class MainActivity : AppCompatActivity() {
         appButton.setOnClickListener {
             withApps { apps ->
                 val sorted = apps.sortedBy { it.name.lowercase() }
-                MaterialAlertDialogBuilder(this).setTitle("Que app?")
+                TDialog(this).setTitle("Que app?")
                     .setItems(sorted.map { it.name }.toTypedArray()) { _, i -> pkg = sorted[i].pkg; showApp() }
                     .show()
             }
@@ -1122,7 +1128,7 @@ class MainActivity : AppCompatActivity() {
         })
         view.addView(appBox, LinearLayout.LayoutParams(-1, -2))
 
-        val b = MaterialAlertDialogBuilder(this)
+        val b = TDialog(this)
             .setTitle(if (existing == null) "Nova recompensa" else "Recompensa")
             .setView(ScrollView(this).apply { addView(view) })
             .setPositiveButton("Guardar") { _, _ ->
@@ -1148,7 +1154,7 @@ class MainActivity : AppCompatActivity() {
     /** Medalha nova desde a última vez: mostra-a grande, a crescer e a rodar um pouco. */
     /** A app fechou com um erro: mostra-o para o David copiar e mandar. */
     private fun showCrash(text: String) {
-        MaterialAlertDialogBuilder(this)
+        TDialog(this)
             .setTitle("A app fechou com um erro")
             .setMessage("Desculpa! Copia o erro e manda-mo na conversa, para eu corrigir.\n\n" + text.lines().take(8).joinToString("\n"))
             .setPositiveButton("Copiar o erro") { _, _ -> Crash.copy(this, text); toast("Erro copiado. Cola-o na conversa.") }
@@ -1173,7 +1179,7 @@ class MainActivity : AppCompatActivity() {
         medal.scaleX = 0.2f; medal.scaleY = 0.2f; medal.rotation = -25f
         medal.animate().scaleX(1f).scaleY(1f).rotation(0f).setStartDelay(150).setDuration(700)
             .setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
-        MaterialAlertDialogBuilder(this)
+        TDialog(this)
             .setTitle("🏅 Medalha nova!")
             .setView(col)
             .setPositiveButton("Boa!") { _, _ -> celebrateMedals() } // se houver mais, mostra a seguinte
@@ -1255,7 +1261,7 @@ class MainActivity : AppCompatActivity() {
                     addView(Ui.text(context, m.name, 12f, if (won) Ui.TEXT else Ui.MUTED).apply { gravity = Gravity.CENTER },
                         LinearLayout.LayoutParams(-1, -2))
                     setOnClickListener {
-                        MaterialAlertDialogBuilder(this@MainActivity)
+                        TDialog(this@MainActivity)
                             .setTitle("${m.emoji} ${m.name}")
                             .setMessage(m.how + (have[m.id]?.let { d ->
                                 "\n\nGanha a " + runCatching { java.time.LocalDate.parse(d)
@@ -1403,7 +1409,7 @@ class MainActivity : AppCompatActivity() {
 
     /** Dia mau: uma vez por semana, sem justificar. */
     private fun badDayDialog() {
-        MaterialAlertDialogBuilder(this)
+        TDialog(this)
             .setTitle("Hoje é um dia mau?")
             .setMessage("Podes usar uma vez por semana, sem explicar porquê. Só hoje:\n\n" +
                 "• Duolingo: metade dos minutos\n" +
@@ -1524,7 +1530,7 @@ class MainActivity : AppCompatActivity() {
         view.addView(stepsBox, LinearLayout.LayoutParams(-1, -2))
         refresh()
 
-        val b = MaterialAlertDialogBuilder(this)
+        val b = TDialog(this)
             .setTitle(if (existing == null) "Nova tarefa com prazo" else "Tarefa com prazo")
             .setView(ScrollView(this).apply { addView(view) })
             .setPositiveButton("Guardar") { _, _ ->
@@ -1700,7 +1706,7 @@ class MainActivity : AppCompatActivity() {
             times.add(MTime((1..7).toSet(), (times.lastOrNull()?.minute ?: 17 * 60) + 60)); fill()
         })
 
-        val b = MaterialAlertDialogBuilder(this)
+        val b = TDialog(this)
             .setTitle(if (existing == null) "Nova missão" else "Missão")
             .setView(ScrollView(this).apply { addView(view) })
             .setPositiveButton("Guardar") { _, _ ->
@@ -1820,7 +1826,7 @@ class MainActivity : AppCompatActivity() {
         til.addView(label)
         view.addView(til, LinearLayout.LayoutParams(-1, -2))
 
-        val b = MaterialAlertDialogBuilder(this)
+        val b = TDialog(this)
             .setTitle(if (existing == null) "Novo despertador" else "Despertador")
             .setView(view)
             .setPositiveButton("Guardar") { _, _ ->
@@ -1927,20 +1933,21 @@ class MainActivity : AppCompatActivity() {
         val night = BlockRules.isBlockedTime(t.hour, t.minute)
         val ready = BlockService.hasUsageAccess(this) && Settings.canDrawOverlays(this)
         page.addView(W.card(this, highlight = true) {
-            addView(W.label(context, "Agora"))
+            val lockDown = ready && !prefs.incognito && !prefs.paused && !prefs.vacationToday && night
             addView(W.big(context, when {
                 !ready -> "Desligado"
                 prefs.incognito -> "Anónimo"
                 prefs.paused -> "Em pausa"
                 prefs.vacationToday -> "Férias"
-                night -> "Noite"
-                else -> "Dia"
-            }, if (ready) Ui.TEXT else Ui.ACCENT, 34f))
+                night -> "Lock Down"
+                else -> "Livre"
+            }, if (!ready || lockDown) Ui.ACCENT else Ui.TEXT, 34f).also { if (lockDown) Lang.keep(it) })
             addView(W.body(context, when {
                 !ready -> "Faltam permissões: vai a Definições e ativa as que estão a vermelho."
                 prefs.incognito -> "Modo anónimo: tudo desligado até às ${BlockService.clock(prefs.incognitoUntil)}."
                 prefs.paused -> "Pausa de emergência. Volta ao normal sozinho."
-                prefs.vacationToday -> "De férias: de dia as apps abrem sem gastar minutos; à noite fecham."
+                prefs.vacationToday -> if (night) "De férias: à noite as apps abrem, mas gastam minutos como num dia normal."
+                    else "De férias: de dia as apps abrem sem gastar minutos."
                 night -> "Até às 11:00 as apps escolhidas não abrem, nem com minutos."
                 else -> "As apps escolhidas só abrem enquanto tiveres minutos (tens ${minutesText(prefs.bankMs)})."
             }, muted = true))
@@ -2025,7 +2032,7 @@ class MainActivity : AppCompatActivity() {
             isChecked = on || pendingUntil != null
             setOnCheckedChangeListener { _, v ->
                 if (!v && on) {
-                    MaterialAlertDialogBuilder(this@MainActivity)
+                    TDialog(this@MainActivity)
                         .setTitle("Tirar ${app.name}?")
                         .setMessage("Continua bloqueada durante mais 24 horas. Depois disso fica livre.")
                         .setPositiveButton("Tirar") { _, _ -> prefs.setBlocked(app.pkg, false); render() }
@@ -2086,6 +2093,11 @@ class MainActivity : AppCompatActivity() {
                 prefs.vacationToday -> "De férias até ${prefs.vacationEnd?.let { "${it.dayOfMonth}/${it.monthValue}" } ?: "hoje"}"
                 else -> "Férias: ${Vacation.usedUntil(prefs.vacationDays, java.time.LocalDate.now())} de ${Vacation.FREE_DAYS} dias usados"
             }, false),
+            Category(R.drawable.ic_language, "Idioma · Language", Lang.name() + when (Lang.status) {
+                Lang.Status.DOWNLOADING -> " · a transferir…"
+                Lang.Status.ERROR -> " · falta transferir"
+                else -> ""
+            }, Lang.status == Lang.Status.ERROR),
         )
     }
 
@@ -2206,7 +2218,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 addView(W.switchRow(context, "Dar pontos", a.on) { on -> LinkHub.setOn(context, a.pkg, on); render() })
                 addView(W.button(context, "Remover", R.drawable.ic_delete, outlined = true) {
-                    MaterialAlertDialogBuilder(this@MainActivity)
+                    TDialog(this@MainActivity)
                         .setTitle("Remover ${a.name}?")
                         .setMessage("Os pontos que já te deu ficam. Se voltar a mandar alguma coisa, aparece aqui para aceitares outra vez.")
                         .setPositiveButton("Remover") { _, _ -> LinkHub.remove(this@MainActivity, a.pkg); render() }
@@ -2241,7 +2253,7 @@ class MainActivity : AppCompatActivity() {
                 "$name · " + java.time.Instant.ofEpochMilli(last).atZone(java.time.ZoneId.systemDefault()).format(fmt)))
             addView(W.button(context, "Mostrar o código", R.drawable.ic_link, outlined = true) { showPairing(pair) })
             addView(W.button(context, "Desligar todos", R.drawable.ic_delete, outlined = true) {
-                MaterialAlertDialogBuilder(this@MainActivity)
+                TDialog(this@MainActivity)
                     .setTitle("Desligar todos os dispositivos?")
                     .setMessage("Faço um código novo: os dispositivos que estavam ligados deixam logo de conseguir dar pontos. " +
                         "Os pontos que já deram ficam.")
@@ -2263,7 +2275,7 @@ class MainActivity : AppCompatActivity() {
             addView(Ui.text(context, "Na Rota Curva: Definições › Ligações › ler o QR ou colar o código. " +
                 "Não mostres este código a mais ninguém.", 14f), LinearLayout.LayoutParams(-1, -2))
         }
-        val d = MaterialAlertDialogBuilder(this)
+        val d = TDialog(this)
             .setTitle("Ligar outro dispositivo")
             .setView(col)
             .setPositiveButton("Copiar o código") { _, _ ->
@@ -2318,6 +2330,42 @@ class MainActivity : AppCompatActivity() {
     private var vacationPick = 7
 
     /** Definições › Férias e modo anónimo (pedido do David, 17 dez). */
+    private var langStatus: TextView? = null
+    private val langListener: () -> Unit = {
+        langStatus?.let { if (it.isAttachedToWindow) it.text = langStatusText() }
+    }
+
+    private fun langStatusText(): String = when (Lang.status) {
+        Lang.Status.OFF -> "A app está no original, em português."
+        Lang.Status.DOWNLOADING -> "A transferir ${Lang.name()} (cerca de 30 MB, só uma vez)…"
+        Lang.Status.ERROR -> "Não consegui transferir ${Lang.name()}. Liga a internet e toca em Tentar outra vez."
+        Lang.Status.READY -> Lang.progress().let { (done, all) ->
+            if (done < all) "A traduzir a app: $done de $all frases…" else "Pronto ✓ A tradução é feita no telemóvel, sem internet."
+        }
+    }
+
+    /** Escolher a língua da app. Os nomes das línguas ficam sempre na própria língua. */
+    private fun languagePage(page: LinearLayout) {
+        page.addView(W.card(this) {
+            for (o in Lang.OPTIONS) {
+                val on = o.code == Lang.code
+                addView(Lang.keep(W.button(context, (if (on) "✓  " else "") + o.name, outlined = !on) {
+                    if (o.code == Lang.code) return@button
+                    Lang.set(this@MainActivity, o.code)
+                    recreate()
+                }))
+            }
+        })
+        page.addView(W.card(this) {
+            addView(W.body(context, langStatusText(), muted = true).also { langStatus = it })
+            if (Lang.status == Lang.Status.ERROR) addView(W.button(context, "Tentar outra vez", outlined = true) {
+                Lang.retry(); render()
+            })
+            if (Lang.code != "pt") addView(W.body(context, "A tradução é automática: algumas frases podem ficar estranhas. " +
+                "O assistente responde nesta língua.", muted = true))
+        })
+    }
+
     private fun vacationPage(page: LinearLayout) {
         val today = java.time.LocalDate.now()
         val used = Vacation.usedUntil(prefs.vacationDays, today)
@@ -2331,7 +2379,7 @@ class MainActivity : AppCompatActivity() {
                 addView(W.statusDot(context, true, "De férias até " + (end?.let { "${it.dayOfMonth}/${it.monthValue}" } ?: "hoje")))
                 addView(W.body(context, "$used de ${Vacation.FREE_DAYS} dias grátis usados este ano.", muted = true))
                 addView(W.button(context, "Acabar as férias", outlined = true) {
-                    MaterialAlertDialogBuilder(this@MainActivity).setTitle("Acabar as férias agora?")
+                    TDialog(this@MainActivity).setTitle("Acabar as férias agora?")
                         .setMessage("Tudo volta ao normal já. Hoje e os dias que faltavam não contam.")
                         .setPositiveButton("Acabar") { _, _ -> prefs.endVacation(); render() }
                         .setNegativeButton("Cancelar", null).show()
@@ -2346,7 +2394,7 @@ class MainActivity : AppCompatActivity() {
                     if (cost0 > 0) " Estas custam $cost0 pontos." else "", muted = true))
                 addView(W.button(context, "Começar férias hoje") {
                     val cost = Vacation.costOf(prefs.vacationDays, today, days)
-                    MaterialAlertDialogBuilder(this@MainActivity).setTitle("Férias de $days dias?")
+                    TDialog(this@MainActivity).setTitle("Férias de $days dias?")
                         .setMessage("A partir de hoje." + if (cost > 0) " Custa $cost pontos (passas as 2 semanas do ano)." else "")
                         .setPositiveButton("Começar") { _, _ -> prefs.startVacation(days); render() }
                         .setNegativeButton("Cancelar", null).show()
@@ -2363,7 +2411,7 @@ class MainActivity : AppCompatActivity() {
                 }
                 !prefs.canUseIncognito() -> addView(W.body(context, "Já usaste esta semana. Volta a dar na segunda.", muted = true))
                 else -> addView(W.button(context, "Ligar ${Incognito.HOURS} h") {
-                    MaterialAlertDialogBuilder(this@MainActivity).setTitle("Modo anónimo durante ${Incognito.HOURS} h?")
+                    TDialog(this@MainActivity).setTitle("Modo anónimo durante ${Incognito.HOURS} h?")
                         .setMessage("Só dá uma vez por semana. Mesmo que acabes antes, conta como usado.")
                         .setPositiveButton("Ligar") { _, _ -> prefs.startIncognito(); render() }
                         .setNegativeButton("Cancelar", null).show()
@@ -2468,6 +2516,7 @@ class MainActivity : AppCompatActivity() {
         when (settingsSection) {
             SETTINGS_CHECK -> checkPage(page)
             SETTINGS_VACATION -> vacationPage(page)
+            SETTINGS_LANG -> languagePage(page)
             SETTINGS_LINKS -> linksPage(page)
             SETTINGS_CLEAN -> cleanupPage(page)
             SETTINGS_AI -> aiPage(page)
@@ -2698,6 +2747,7 @@ class MainActivity : AppCompatActivity() {
         const val SETTINGS_AI = 7
         const val SETTINGS_CHECK = 8
         const val SETTINGS_VACATION = 9
+        const val SETTINGS_LANG = 10
         private const val REQ_LOCATION_CHECK = 18
         private val WARN = android.graphics.Color.parseColor("#F5B544")
         private const val HELP_CHECK = "Cada forma de ganhar ou gastar pontos, e se está a funcionar agora:\n\n" +
