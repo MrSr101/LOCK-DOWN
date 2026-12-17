@@ -29,6 +29,15 @@ class PhotoChallenge(ctx: Context, difficulty: Int, private val obj: PhotoObject
     private var finished = false
     private var busy = false
     private var fails = 0
+    private var blind = 0
+
+    /** Se a câmara não funcionar de todo, não há forma honesta de fazer o desafio: passa à frente. */
+    private fun skip(status: android.widget.TextView, why: String) {
+        if (finished) return
+        finished = true
+        status.text = "$why Passa ao seguinte."
+        status.postDelayed({ onDone() }, 3000)
+    }
 
     override fun createView(): View {
         val col = Ui.column(ctx, 14)
@@ -53,7 +62,11 @@ class PhotoChallenge(ctx: Context, difficulty: Int, private val obj: PhotoObject
             status.text = "A ver…"
             f.capture { emb ->
                 busy = false
-                if (emb == null) { status.text = "Não deu para ver bem. Tenta outra vez."; return@capture }
+                if (emb == null) {
+                    if (++blind >= 5) skip(status, "A câmara não está a dar imagem.")
+                    else status.text = "Não deu para ver bem. Tenta outra vez."
+                    return@capture
+                }
                 val sim = PhotoMatch.best(emb, obj.refs)
                 if (sim >= obj.threshold) {
                     finished = true
@@ -68,7 +81,7 @@ class PhotoChallenge(ctx: Context, difficulty: Int, private val obj: PhotoObject
             }
         }
         col.addView(shoot, LinearLayout.LayoutParams(-1, Ui.dp(ctx, 60)))
-        f.onError = { status.text = "Não consegui abrir a câmara: $it" }
+        f.onError = { skip(status, "Não consegui abrir a câmara.") }
         f.start()
         // Andar com o telemóvel na mão conta como "estar a fazer o desafio" (o alarme fica calado).
         sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
