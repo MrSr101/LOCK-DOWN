@@ -85,7 +85,7 @@ def swipe_top():
 def expand_everything(where):
     """Abre todas as secções que fecham (content-desc "Toca para abrir") e desce o ecrã."""
     seen = set()
-    for _ in range(14):
+    for _ in range(7):
         r = dump()
         opened = False
         for n in nodes(r):
@@ -163,11 +163,17 @@ def main():
                 tap_text("Mudar", label)
             if name == "treino" and s == 0:
                 tap_text("Ler", label)
-            start(tab, s, label + "-fim")
-            # sair e voltar (pausa/retoma da app)
+            # sair e voltar (pausa/retoma da app): o ecrã de bloqueio pode aparecer por cima de outra app
             sh("input", "keyevent", "3")
-            time.sleep(2)
+            time.sleep(3)
+            check(label + " › ecrã inicial")
             start(tab, s, label + "-volta")
+    # abrir uma app que não seja o LOCK Down (o bloqueio/ecrã das missões pode aparecer)
+    sh("am", "start", "-a", "android.settings.SETTINGS")
+    time.sleep(5)
+    check("abrir outra app")
+    sh("screencap", "-p", "/sdcard/outra.png")
+    adb("pull", "/sdcard/outra.png", f"{OUT}/outra.png")
 
     # rodar o ecrã: a app deve ficar na vertical sem fechar
     sh("settings", "put", "system", "accelerometer_rotation", "0")
