@@ -1,7 +1,11 @@
 """Passa pela app toda num emulador e mostra os erros que a fecham (FATAL EXCEPTION)."""
+import base64
+import json
 import os
 import re
+import secrets
 import subprocess
+import urllib.request
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -131,9 +135,382 @@ def tap_text(text, where, back=True):
     return False
 
 
+# ---------------------------------------------------------------------------
+# Testes de pontos: cada forma de ganhar ou gastar pontos, com PASSOU/FALHOU
+# ---------------------------------------------------------------------------
+
+PREFS = f"/data/data/{PKG}/shared_prefs"
+results = []
+
+
+def result(name, ok, detail):
+    results.append((name, ok, detail))
+    print(f"[{'PASSOU' if ok else 'FALHOU'}] {name}: {detail}", flush=True)
+
+
+def read_prefs(name="bloqueio"):
+    x = adb("shell", f"cat {PREFS}/{name}.xml")
+    try:
+        root = ET.fromstring(x)
+    except Exception:
+        return {}
+    d = {}
+    for el in root:
+        n = el.get("name")
+        if el.tag == "string":
+            d[n] = el.text or ""
+        elif el.tag == "set":
+            d[n] = [c.text for c in el]
+        else:
+            d[n] = el.get("value")
+    return d
+
+
+def bank():
+    v = read_prefs().get("bankMs")
+    return int(v) // 6000 if v else 0
+
+
+def device_ms():
+    out = adb("shell", "date", "+%s").strip()
+    return int(out) * 1000 if out.isdigit() else int(time.time() * 1000)
+
+
+def edit_prefs(name, changes):
+    """Muda as preferências da app com ela parada. changes = {chave: (tipo, valor)}; valor None apaga."""
+    sh("am", "force-stop", PKG)
+    time.sleep(1)
+    x = adb("shell", f"cat {PREFS}/{name}.xml")
+    try:
+        root = ET.fromstring(x)
+    except Exception:
+        root = ET.Element("map")
+    for k, (tag, v) in changes.items():
+        for el in list(root):
+            if el.get("name") == k:
+                root.remove(el)
+        if v is not None:
+            el = ET.SubElement(root, tag, {"name": k})
+            if tag == "string":
+                el.text = str(v)
+            else:
+                el.set("value", str(v))
+    with open("/tmp/p.xml", "wb") as f:
+        f.write(b"<?xml version='1.0' encoding='utf-8' standalone='yes' ?>\n" + ET.tostring(root))
+    adb("push", "/tmp/p.xml", "/data/local/tmp/p.xml")
+    adb("shell", f"cat /data/local/tmp/p.xml > {PREFS}/{name}.xml; rm -f {PREFS}/{name}.xml.bak")
+
+
+def find(pred, scroll=0):
+    for i in range(scroll + 1):
+        for n in nodes(dump()):
+            if pred(n):
+                return n
+        if i < scroll:
+            swipe_up()
+    return None
+
+
+def by_text(t, scroll=0):
+    return find(lambda n: n.get("text", "") == t, scroll)
+
+
+def tap_node(n, wait=2):
+    if n is None:
+        return False
+    tap(n, wait)
+    return True
+
+
+def hide_keyboard():
+    if "mInputShown=true" in sh("dumpsys", "input_method"):
+        sh("input", "keyevent", "111")
+        time.sleep(1)
+
+
+def type_into(n, text):
+    tap(n, 1)
+    sh("input", "text", text.replace(" ", "%s"))
+    time.sleep(1)
+    hide_keyboard()
+
+
+def edit_texts():
+    return [n for n in nodes(dump()) if n.get("class", "").endswith("EditText")]
+
+
+def texts():
+    return [n.get("text", "") for n in nodes(dump()) if n.get("text")]
+
+
+def screenshot(label):
+    sh("screencap", "-p", f"/sdcard/{label}.png")
+    adb("pull", f"/sdcard/{label}.png", f"{OUT}/{label}.png")
+
+
+def gift():
+    start(4, None, "p-presente")
+    b0 = bank()
+    ok = tap_node(by_text("Resgatar"), 3)
+    b1 = bank()
+    result("Presente de 2000 pontos", ok and b1 - b0 >= 2000, f"saldo {b0} → {b1}")
+
+
+def water():
+    start(5, None, "p-agua")
+    b0 = bank()
+    ok = tap_node(by_text("+1 copo", scroll=2), 3)
+    b1 = bank()
+    result("Água: +1 copo = +5", ok and b1 - b0 >= 5, f"saldo {b0} → {b1}")
+
+
+def shop():
+    start(3, 1, "p-loja")
+    b0 = bank()
+    btn = find(lambda n: n.get("text", "") == "Trocar" and n.get("enabled") == "true", scroll=5)
+    if btn is None:
+        result("Loja: trocar pontos", False, f"nenhum \"Trocar\" ativo (saldo {b0})")
+        return
+    tap(btn, 2)
+    confirm = find(lambda n: n.get("text", "") == "Trocar" and n.get("resource-id", "") == "android:id/button1")
+    tap_node(confirm, 3)
+    b1 = bank()
+    red = read_prefs().get("redeemed", "")
+    screenshot("p-loja-depois")
+    result("Loja: trocar pontos", confirm is not None and b1 < b0 and bool(red), f"saldo {b0} → {b1}, trocas: {red}")
+
+
+GYM = ("-9.1393", "38.7223")  # Lisboa (longitude, latitude)
+
+
+def geo(lon, lat):
+    for _ in range(3):
+        adb("emu", "geo", "fix", lon, lat)
+        time.sleep(1)
+
+
+def gym():
+    sh("cmd", "location", "set-location-enabled", "true")
+    geo(*GYM)
+    start(4, 2, "p-ginasio-def")
+    head = find(lambda n: "Sítio do ginásio" in n.get("content-desc", ""), scroll=3)
+    if head is not None and "abrir" in head.get("content-desc", ""):
+        tap(head)
+    geo(*GYM)
+    save = find(lambda n: n.get("text", "").startswith("Guardar o ginásio") or n.get("text", "") == "Mudar o ginásio para aqui", 3)
+    tap_node(save, 8)
+    p = read_prefs()
+    result("Ginásio: guardar o sítio", "gymLat" in p, f"lat={p.get('gymLat')}")
+    if "gymLat" not in p:
+        return
+
+    start(3, 0, "p-ginasio-on")
+    geo(*GYM)
+    row = by_text("Estou no ginásio", scroll=4)
+    sw = None
+    if row is not None:
+        y = center(row)[1]
+        sw = find(lambda n: "Switch" in n.get("class", "") and abs(center(n)[1] - y) < 80)
+    tap_node(sw, 10)
+    all_text = " | ".join(texts())
+    p = read_prefs()
+    screenshot("p-ginasio-on")
+    result("Ginásio: \"Estou no ginásio\" confirma onde estou", "Confirmei" in all_text and int(p.get("gymEnter") or 0) > 0,
+           f"gymEnter={p.get('gymEnter')} · ecrã: {all_text[:300]}")
+    tap_node(by_text("Ok"), 2)
+    if int(p.get("gymEnter") or 0) == 0:
+        return
+
+    # Finge que já lá estás há 25 minutos e desliga: 25 × 5 = 125 pontos.
+    now = device_ms()
+    edit_prefs("bloqueio", {"gymEnter": ("long", now - 25 * 60_000), "gymSeen": ("long", now - 60_000)})
+    start(3, 0, "p-ginasio-off")
+    geo(*GYM)
+    b0 = bank()
+    row = by_text("Estou no ginásio", scroll=4)
+    sw = None
+    if row is not None:
+        y = center(row)[1]
+        sw = find(lambda n: "Switch" in n.get("class", "") and abs(center(n)[1] - y) < 80)
+    tap_node(sw, 10)
+    close_dialogs()
+    b1 = bank()
+    p = read_prefs()
+    result("Ginásio: 25 min = +125 pontos", b1 - b0 >= 125 and int(p.get("gymEnter") or 0) == 0, f"saldo {b0} → {b1}")
+
+
+def duolingo():
+    sh("am", "start", "-n", "com.duolingo/.HomeActivity")
+    time.sleep(20)
+    screenshot("p-duolingo-licao")
+    seen = " | ".join(texts())
+    time.sleep(130)
+    sh("input", "keyevent", "3")
+    time.sleep(3)
+    ev = sh("dumpsys", "usagestats")
+    lines = [l.strip() for l in ev.splitlines() if "com.duolingo" in l and "ACTIVITY_" in l]
+    print("eventos do Duolingo:\n  " + "\n  ".join(lines[-12:]), flush=True)
+    start(4, 8, "p-duolingo")
+    t = " | ".join(texts())
+    m = re.search(r"Hoje: (\d+) de (\d+) min", t)
+    mins = int(m.group(1)) if m else -1
+    result("Duolingo: 2,5 min com ecrã inicial + lição", mins >= 2, f"conta {mins} min · no Duolingo via: {seen[:120]}")
+
+
+def health():
+    pk = sh("pm", "list", "packages")
+    print("Health Connect:", [l for l in pk.splitlines() if "health" in l], flush=True)
+    start(3, 0, "p-relogio-1")
+    time.sleep(5)
+    since = int(read_prefs().get("healthSince") or 0)
+    if since == 0:
+        start(4, 8, "p-relogio-diag")
+        result("Relógio: treino da Fitbit dá pontos", False, "o LOCK Down não ficou ligado ao Health Connect · " +
+               " | ".join(texts())[:400])
+        return
+    while device_ms() < since + 70_000:
+        time.sleep(5)
+    b0 = bank()
+    sh("am", "start", "-n", "com.duolingo/.FitActivity", "--el", "desde", str(since), "--ei", "kcal", "250")
+    time.sleep(10)
+    print(adb("logcat", "-d", "-s", "FAKEFIT"), flush=True)
+    sh("input", "keyevent", "3")
+    time.sleep(2)
+    start(3, 0, "p-relogio-2")
+    time.sleep(10)
+    b1 = bank()
+    p = read_prefs()
+    result("Relógio: treino de 250 kcal = +250 pontos", b1 - b0 >= 250,
+           f"saldo {b0} → {b1} · última leitura {p.get('lastHealthSync')} · erro {p.get('healthError')}")
+
+
+SUMMARY = ("O livro comeca com o Joao a chegar a uma aldeia pequena perto do mar. Ele procura o irmao que "
+           "desapareceu ha muitos anos e fala com a velha dona da pensao. Ela conta que o irmao trabalhava no porto "
+           "e que tinha medo de alguma coisa que viu no barco do pai.")
+
+
+def reading():
+    sh("am", "start", "-n", f"{PKG}/.ReadingActivity")
+    time.sleep(4)
+    b0 = bank()
+    e = edit_texts()
+    if not e:
+        result("Leitura: 3 páginas = +60 pontos", False, "não encontrei a caixa do título · " + " | ".join(texts())[:300])
+        return
+    type_into(e[0], "O Jardim dos Testes")
+    tap_node(by_text("Procurar"), 10)
+    tap_node(by_text("Não está aqui: escrever à mão", scroll=8), 3)
+    e = edit_texts()
+    if len(e) >= 4:
+        type_into(e[3], "300")
+    tap_node(by_text("Continuar", scroll=2), 3)
+    tap_node(find(lambda n: n.get("text", "") == "Começar" and n.get("resource-id", "") == "android:id/button1"), 3)
+    e = edit_texts()
+    if len(e) < 2:
+        result("Leitura: 3 páginas = +60 pontos", False, "não cheguei ao ecrã do resumo · " + " | ".join(texts())[:300])
+        return
+    type_into(e[0], "3")
+    e = edit_texts()
+    type_into(e[1], SUMMARY)
+    screenshot("p-leitura-resumo")
+    tap_node(by_text("Enviar resumo", scroll=3), 10)
+    b1 = bank()
+    shown = " | ".join(texts())
+    result("Leitura: 3 páginas = +60 pontos", b1 - b0 >= 60, f"saldo {b0} → {b1} · ecrã: {shown[:200]}")
+    sh("input", "keyevent", "4")
+    time.sleep(1)
+
+
+def b64d(s):
+    return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+
+
+def b64e(b):
+    return base64.urlsafe_b64encode(b).decode().rstrip("=")
+
+
+def relay():
+    from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+    start(4, 5, "p-dispositivos")
+    head = find(lambda n: "Outros dispositivos teus" in n.get("content-desc", ""), scroll=4)
+    if head is not None and "abrir" in head.get("content-desc", ""):
+        tap(head)
+    tap_node(by_text("Ligar outro dispositivo", scroll=3), 3)
+    screenshot("p-dispositivos-codigo")
+    tap_node(by_text("Fechar"), 2)
+    r = read_prefs("relay")
+    if not r.get("canal") or not r.get("chave"):
+        result("Outros dispositivos: viagem de mota dá pontos", False, f"sem código: {r}")
+        return
+    canal, key = r["canal"], b64d(r["chave"])
+    now = device_ms()
+    # Uma viagem de 30 min feita há 1 h, depois de ligar (a ligação passa a ter 2 h).
+    edit_prefs("relay", {"desde": ("long", now - 2 * 3600_000), "ultimo": ("string", None)})
+    trip = {"v": 1, "tipo": "mota", "id": "teste-" + secrets.token_hex(4), "inicio": now - 90 * 60_000,
+            "fim": now - 60 * 60_000, "minutos": 30, "km": 20.0, "disp": "Tablet de teste"}
+    nonce = secrets.token_bytes(12)
+    sealed = b64e(nonce + AESGCM(key).encrypt(nonce, json.dumps(trip).encode(), None))
+    urllib.request.urlopen(urllib.request.Request(f"https://ntfy.sh/{canal}", data=sealed.encode(), method="POST"),
+                           timeout=30).read()
+    b0 = bank()
+    start(4, 5, "p-dispositivos-2")
+    time.sleep(15)
+    b1 = bank()
+    replies = []
+    try:
+        raw = urllib.request.urlopen(f"https://ntfy.sh/{canal}-r/json?poll=1&since=all", timeout=30).read().decode()
+        for line in raw.splitlines():
+            m = json.loads(line)
+            if m.get("event") == "message":
+                blob = b64d(m["message"])
+                replies.append(json.loads(AESGCM(key).decrypt(blob[:12], blob[12:], None)))
+    except Exception as ex:
+        replies.append(f"erro: {ex}")
+    result("Outros dispositivos: viagem de mota de 30 min = +150", b1 - b0 >= 150, f"saldo {b0} → {b1} · resposta: {replies}")
+
+
+def diagnostics():
+    start(4, 8, "p-diagnostico")
+    rows = []
+    for _ in range(3):
+        rows += [t for t in texts() if t not in rows]
+        swipe_up()
+    print("Está tudo a funcionar?\n  " + "\n  ".join(rows), flush=True)
+
+
+def points_tests():
+    # O ecrã inteiro das missões tapava o Duolingo falso: desligado só no teste.
+    edit_prefs("bloqueio", {"coverDelay": ("int", -1)})
+    for name, f in [("presente", gift), ("agua", water), ("loja", shop), ("ginasio", gym), ("leitura", reading),
+                    ("dispositivos", relay), ("duolingo", duolingo), ("relogio", health), ("diagnostico", diagnostics)]:
+        print(f"== pontos: {name}", flush=True)
+        try:
+            f()
+        except Exception as ex:
+            result(name, False, f"o teste falhou: {ex!r}")
+        check("pontos › " + name)
+        sh("input", "keyevent", "3")
+        time.sleep(2)
+    print("\n### Pontos")
+    for name, ok, detail in results:
+        print(f"{'PASSOU' if ok else 'FALHOU'}  {name}  ({detail[:200]})")
+    print(f"### {sum(1 for r in results if r[1])} passou, {sum(1 for r in results if not r[1])} falhou\n", flush=True)
+
+
+
 def main():
     apk = sys.argv[1]
+    print(adb("root"), flush=True)
+    adb("wait-for-device")
+    time.sleep(3)
     print(adb("install", "-r", "-g", apk), flush=True)
+    if len(sys.argv) > 2:
+        print(adb("install", "-r", "-g", sys.argv[2]), flush=True)
+        for perm in ["READ_EXERCISE", "READ_ACTIVE_CALORIES_BURNED", "READ_TOTAL_CALORIES_BURNED",
+                     "READ_HEALTH_DATA_IN_BACKGROUND", "READ_SLEEP"]:
+            print(perm, sh("pm", "grant", PKG, "android.permission.health." + perm).strip(), flush=True)
+        for perm in ["WRITE_EXERCISE", "WRITE_ACTIVE_CALORIES_BURNED", "WRITE_TOTAL_CALORIES_BURNED"]:
+            print(perm, sh("pm", "grant", "com.duolingo", "android.permission.health." + perm).strip(), flush=True)
     sh("appops", "set", PKG, "GET_USAGE_STATS", "allow")
     sh("appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow")
     sh("settings", "put", "global", "auto_time", "1")
@@ -141,6 +518,7 @@ def main():
     adb("logcat", "-b", "crash", "-c")
 
     start(label="arranque")
+    points_tests()
     # separadores principais: 1 Despertar, 2 Bloquear, 3 Treino, 5 Missões, 4 Definições
     plan = [
         (1, [0, 1, 2], "despertar"),
@@ -192,7 +570,10 @@ def main():
     print(f"\n### {len(crashes)} erro(s) que fecharam a app")
     for where, log in crashes:
         print(f"--- {where}\n{log[:3000]}")
-    sys.exit(1 if crashes else 0)
+    failed = [r for r in results if not r[1]]
+    if failed:
+        print("\n### Pontos que FALHARAM:\n" + "\n".join(f"- {n}: {d[:300]}" for n, _, d in failed))
+    sys.exit(1 if crashes or failed else 0)
 
 
 main()

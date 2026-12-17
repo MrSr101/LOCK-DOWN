@@ -22,8 +22,16 @@ jobs:
       - name: Compilar APK
         run: |
           chmod +x gradlew
-          ./gradlew --no-daemon assembleRelease
+          ./gradlew --no-daemon :app:assembleRelease :fakeduo:assembleDebug
           cp app/build/outputs/apk/release/app-release.apk app.apk
+          cp fakeduo/build/outputs/apk/debug/fakeduo-debug.apk fakeduo.apk
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cifra para o teste dos outros dispositivos
+        run: pip install cryptography
 
       - name: Ativar KVM
         run: |
@@ -39,7 +47,7 @@ jobs:
           arch: x86_64
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 .github/smoke/drive.py app.apk
+          script: python3 .github/smoke/drive.py app.apk fakeduo.apk
 
       - uses: actions/upload-artifact@v4
         if: always()

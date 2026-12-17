@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "LOCK-Down"
 include(":app")
+include(":fakeduo")
