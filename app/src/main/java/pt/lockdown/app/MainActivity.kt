@@ -160,6 +160,7 @@ class MainActivity : AppCompatActivity() {
         prefs.seedDefaultSteps()
         render()
         refreshHealthState()
+        celebrateMedals()
         scope.launch { if (Updater.check(this@MainActivity, force = false) is Updater.Result.Installing) toast("A atualizar o LOCK Down…") }
     }
 
@@ -823,6 +824,21 @@ class MainActivity : AppCompatActivity() {
                 })
             })
         }.apply { setOnClickListener { editReward(r) } })
+        val have = list.map { it.name.lowercase() }.toSet()
+        val ideas = Reward.IDEAS.filter { it.first.lowercase() !in have }
+        if (ideas.isNotEmpty()) page.addView(W.card(this) {
+            addView(W.title(context, "💡 Ideias", "Toca numa ideia para a pores na loja. Depois podes mudar o nome ou o " +
+                "preço tocando na recompensa."))
+            addView(ChipGroup(context).apply {
+                for ((name, cost) in ideas) addView(Chip(context).apply {
+                    text = "$name · $cost"
+                    setOnClickListener {
+                        prefs.saveReward(Reward(prefs.newRewardId(), name, cost))
+                        toast("Na loja: $name"); render()
+                    }
+                })
+            })
+        })
         val history = prefs.redeemed
         if (history.isNotEmpty()) {
             page.addView(W.label(this, "Últimas trocas"))
@@ -925,6 +941,70 @@ class MainActivity : AppCompatActivity() {
 
     // ---------- Progresso: nível, medalhas, como acordas ----------
 
+    /** Medalha nova desde a última vez: mostra-a grande, a crescer e a rodar um pouco. */
+    private fun celebrateMedals() {
+        val have = prefs.medals.keys
+        val seen = prefs.medalsSeen
+        if (seen == null) { prefs.medalsSeen = have; return } // as que já tinhas não fazem festa
+        val m = Medals.ALL.firstOrNull { it.id in have && it.id !in seen } ?: return
+        prefs.medalsSeen = seen + m.id
+        val medal = MedalView(this, m.emoji, Medals.tier(m.id), true)
+        val col = Ui.column(this, 12).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(0, Ui.dp(context, 24), 0, 0)
+            addView(medal, LinearLayout.LayoutParams(Ui.dp(context, 140), Ui.dp(context, 168)))
+            addView(Ui.text(context, m.name, 24f, bold = true).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+            addView(Ui.text(context, m.how, 15f, Ui.MUTED).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+        }
+        medal.scaleX = 0.2f; medal.scaleY = 0.2f; medal.rotation = -25f
+        medal.animate().scaleX(1f).scaleY(1f).rotation(0f).setStartDelay(150).setDuration(700)
+            .setInterpolator(android.view.animation.OvershootInterpolator(2f)).start()
+        MaterialAlertDialogBuilder(this)
+            .setTitle("🏅 Medalha nova!")
+            .setView(col)
+            .setPositiveButton("Boa!") { _, _ -> celebrateMedals() } // se houver mais, mostra a seguinte
+            .show()
+    }
+
+    /** Gráficos desde o primeiro dia: pontos por semana e tempo nas apps bloqueadas por semana. */
+    private fun progressChartsCard(): View = W.card(this) {
+        addView(W.title(context, "📈 Desde o primeiro dia", "Cada barra é uma semana (de segunda a domingo). " +
+            "Toca numa barra para ver o valor.\n\nPontos: tudo o que ganhaste nessa semana (menos o que perdeste). " +
+            "Apps bloqueadas: o tempo que lá passaste (menos é melhor)."))
+        val today = java.time.LocalDate.now()
+        val fmt = DateTimeFormatter.ofPattern("d/M")
+        val pts = Weekly.of(prefs.dayLog("pts"), today)
+        if (pts.size < 2) {
+            addView(W.body(context, "Daqui a uma semana aparece aqui o gráfico de como estás a melhorar.", muted = true))
+            return@card
+        }
+        addView(W.body(context, "Pontos por semana"))
+        addView(BarChart(context).apply {
+            bars = pts.takeLast(26).map { it.first.format(fmt) to it.second.coerceAtLeast(0L) }
+            format = { "$it" }
+            color = Ui.OK
+        }, LinearLayout.LayoutParams(-1, Ui.dp(context, 150)))
+        val first = pts.first().second
+        val now = pts.last().second
+        addView(W.body(context, "1.ª semana: $first · esta semana: $now", muted = true).apply { textSize = 13f })
+        val used = Weekly.of(prefs.dayLog("used"), today)
+        if (used.size >= 2) {
+            addView(W.body(context, "Tempo nas apps bloqueadas por semana"))
+            addView(BarChart(context).apply {
+                bars = used.takeLast(26).map { it.first.format(fmt) to it.second / 60_000L }
+                format = { if (it >= 60) "${it / 60} h ${it % 60}" else "$it min" }
+                color = Ui.ACCENT
+            }, LinearLayout.LayoutParams(-1, Ui.dp(context, 150)))
+        }
+        val wake = prefs.dayLog("wake").toSortedMap().values.map { it - 1 }
+        if (wake.size >= 3) {
+            val firstAvg = wake.take(7).average()
+            val lastAvg = wake.takeLast(7).average()
+            addView(W.body(context, "⏰ A desligar o alarme: %.0f min em média nos primeiros dias, %.0f min nos últimos."
+                .format(firstAvg, lastAvg)))
+        }
+    }
+
     private var sleepConnected = false
 
     private fun progressSection(page: LinearLayout) {
@@ -949,9 +1029,8 @@ class MainActivity : AppCompatActivity() {
                 grid.addView(Ui.column(context, 2).apply {
                     gravity = Gravity.CENTER_HORIZONTAL
                     setPadding(Ui.dp(context, 4), Ui.dp(context, 10), Ui.dp(context, 4), Ui.dp(context, 10))
-                    addView(Ui.text(context, if (won) m.emoji else "🔒", 34f).apply {
-                        gravity = Gravity.CENTER; alpha = if (won) 1f else 0.35f
-                    }, LinearLayout.LayoutParams(-1, -2))
+                    addView(MedalView(context, m.emoji, Medals.tier(m.id), won),
+                        LinearLayout.LayoutParams(Ui.dp(context, 64), Ui.dp(context, 76)).apply { gravity = Gravity.CENTER_HORIZONTAL })
                     addView(Ui.text(context, m.name, 12f, if (won) Ui.TEXT else Ui.MUTED).apply { gravity = Gravity.CENTER },
                         LinearLayout.LayoutParams(-1, -2))
                     setOnClickListener {
@@ -967,7 +1046,10 @@ class MainActivity : AppCompatActivity() {
                     android.widget.GridLayout.spec(android.widget.GridLayout.UNDEFINED, 1f)).apply { width = 0 })
             }
             addView(grid, LinearLayout.LayoutParams(-1, -2))
+            addView(W.body(context, "Bronze, prata e ouro: quanto mais difícil, mais brilha.", muted = true).apply { textSize = 13f })
         })
+
+        page.addView(progressChartsCard())
 
         page.addView(W.card(this) {
             addView(W.title(context, "☀️ Como acordas", HELP_MOOD))

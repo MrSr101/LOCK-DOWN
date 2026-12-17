@@ -263,7 +263,7 @@ class DoActivity : Activity() {
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var prefs: Prefs
     private var disk: TimerDisk? = null
-    private var left: android.widget.TextView? = null
+    private var timeText: android.widget.TextView? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -347,7 +347,7 @@ class DoActivity : Activity() {
             val size = Ui.dp(context, 260)
             addView(d, LinearLayout.LayoutParams(size, size).apply { gravity = Gravity.CENTER_HORIZONTAL })
             val t = Ui.text(context, "", 40f, bold = true).apply { gravity = Gravity.CENTER }
-            left = t
+            timeText = t
             addView(t, LinearLayout.LayoutParams(-1, -2))
             // Passos da missão, para ires marcando.
             if (occ != null && occ.mission.steps.isNotEmpty()) addView(Ui.card(context).apply {
@@ -390,8 +390,8 @@ class DoActivity : Activity() {
             val rest = prefs.doUntil - now
             disk?.fraction = (rest.toFloat() / total).coerceIn(0f, 1f)
             val s = kotlin.math.abs(rest) / 1000L
-            left?.text = (if (rest < 0) "+" else "") + "%d:%02d".format(s / 60, s % 60)
-            left?.setTextColor(if (rest < 0) Ui.ACCENT else Ui.TEXT)
+            timeText?.text = (if (rest < 0) "+" else "") + "%d:%02d".format(s / 60, s % 60)
+            timeText?.setTextColor(if (rest < 0) Ui.ACCENT else Ui.TEXT)
             handler.postDelayed(this, 1_000L)
         }
     }

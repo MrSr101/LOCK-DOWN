@@ -35,6 +35,9 @@ data class Stats(
     val focusMinutes: Int,
     val squats: Int,
     val resisted: Int,
+    val pages: Int = 0,
+    val steps: Int = 0,
+    val surprises: Int = 0,
 ) {
     val level get() = Levels.of(totalPoints).level
 }
@@ -60,7 +63,18 @@ object Medals {
         Medal("pts1000", "⭐", "1000 pontos", "Ganha 1000 pontos no total.") { it.totalPoints >= 1000 },
         Medal("pts10000", "🌟", "10 000 pontos", "Ganha 10 000 pontos no total.") { it.totalPoints >= 10_000 },
         Medal("nivel5", "👑", "Nível 5", "Chega ao nível 5.") { it.level >= 5 },
+        Medal("livro100", "📚", "Leitor", "Lê 100 páginas (com resumo).") { it.pages >= 100 },
+        Medal("livro1000", "🏛️", "Biblioteca", "Lê 1000 páginas (com resumo).") { it.pages >= 1000 },
+        Medal("passos50", "🪜", "Passo a passo", "Faz 50 passos de missões.") { it.steps >= 50 },
+        Medal("surpresa1", "🎁", "Sorte grande", "Apanha uma recompensa surpresa.") { it.surprises >= 1 },
     )
+
+    /** Bronze, prata ou ouro: quanto custa ganhar a medalha. */
+    enum class Tier { BRONZE, SILVER, GOLD }
+
+    private val SILVER = setOf("fogo7", "acordar7", "noite7", "missoes7", "duo7", "resistir10", "livro100", "passos50", "pts10000")
+    private val GOLD = setOf("fogo30", "acordar30", "foco600", "agach1000", "nivel5", "livro1000")
+    fun tier(id: String) = when (id) { in GOLD -> Tier.GOLD; in SILVER -> Tier.SILVER; else -> Tier.BRONZE }
 
     /** Medalhas que passaram a estar ganhas (e ainda não estavam em [have]). */
     fun newlyWon(s: Stats, have: Set<String>) = ALL.filter { it.id !in have && it.test(s) }
@@ -131,4 +145,18 @@ object Insights {
     }
 
     fun fmt(v: Double) = ((v * 10).roundToInt() / 10.0).toString().replace('.', ',')
+}
+
+/** Valores por semana (segunda a domingo), da primeira semana com dados até esta, com zeros pelo meio. */
+object Weekly {
+    fun of(log: Map<LocalDate, Long>, today: LocalDate): List<Pair<LocalDate, Long>> {
+        if (log.isEmpty()) return emptyList()
+        fun monday(d: LocalDate) = d.minusDays((d.dayOfWeek.value - 1).toLong())
+        val sums = log.entries.groupBy({ monday(it.key) }, { it.value }).mapValues { it.value.sum() }
+        val out = mutableListOf<Pair<LocalDate, Long>>()
+        var w = sums.keys.minOrNull() ?: return emptyList()
+        val last = monday(today)
+        while (!w.isAfter(last)) { out += w to (sums[w] ?: 0L); w = w.plusWeeks(1) }
+        return out
+    }
 }

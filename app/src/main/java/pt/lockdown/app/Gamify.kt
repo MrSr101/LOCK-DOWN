@@ -31,6 +31,9 @@ object Gamify {
             focusMinutes = p.focusTotalMin,
             squats = p.totalSquats,
             resisted = p.resisted,
+            pages = BookStore(ctx).total,
+            steps = p.stepsTotal,
+            surprises = p.surprises,
         )
     }
 

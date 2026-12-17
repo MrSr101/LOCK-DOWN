@@ -206,6 +206,8 @@ class AlarmActivity : Activity() {
                 // Cada minuto a mais até ficares acordado custa pontos (depois da folga).
                 val since = prefs.ringSince
                 prefs.ringSince = 0L
+                if (since > 0L) prefs.addDay("wake", java.time.LocalDate.now(),
+                    ((System.currentTimeMillis() - since) / 60_000L).coerceIn(0L, 120L) + 1L) // +1: 0 min também conta
                 if (prefs.penaltyOn && since > 0L) {
                     lost = Morning.penalty(System.currentTimeMillis() - since, prefs.penaltyGrace)
                     lostMin = ((System.currentTimeMillis() - since) / 60_000L).toInt()

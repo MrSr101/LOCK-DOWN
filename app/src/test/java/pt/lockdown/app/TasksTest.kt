@@ -20,3 +20,14 @@ class TasksTest {
         assertEquals(listOf(19 * 60), old.times.map { it.minute })
     }
 }
+
+class WeeklyTest {
+    @Test fun groupsByWeekWithZeroGaps() {
+        val d = java.time.LocalDate.of(2026, 12, 1) // terça
+        val log = mapOf(d to 100L, d.plusDays(1) to 50L, d.plusDays(14) to 30L)
+        val w = Weekly.of(log, d.plusDays(16))
+        assertEquals(listOf(150L, 0L, 30L), w.map { it.second })
+        assertEquals(java.time.LocalDate.of(2026, 11, 30), w.first().first) // segunda-feira
+        assertEquals(emptyList<Pair<java.time.LocalDate, Long>>(), Weekly.of(emptyMap(), d))
+    }
+}

@@ -119,6 +119,21 @@ data class Reward(val id: Int, val name: String, val cost: Int, val pkg: String?
             Reward(2, "🎮 Noite de jogos", 1000),
             Reward(3, "🍕 Comer fora", 1500),
         )
+
+        /** Ideias para a loja (o David junta as que quiser). */
+        val IDEAS = listOf(
+            "🎬 Ver um filme" to 1200,
+            "🍿 Ir ao cinema" to 2500,
+            "🍦 Um gelado ou um doce" to 400,
+            "☕ Lanche fora" to 600,
+            "😴 Sesta sem culpa" to 500,
+            "🏍️ Volta de mota só por prazer" to 1500,
+            "🎧 Comprar um álbum ou um jogo" to 4000,
+            "🛍️ Uma coisa pequena para mim" to 3000,
+            "📺 Um episódio de série" to 300,
+            "🎮 Noite de jogos" to 1000,
+            "🍕 Comer fora" to 1500,
+        )
     }
 }
 
@@ -473,7 +488,8 @@ class Prefs(ctx: Context) {
         if (v == 0L) return
         val m = dayLog(key).toMutableMap()
         m[day] = (m[day] ?: 0L) + v
-        val cut = LocalDate.now().minusDays(70)
+        // Pontos, tempo nas apps e minutos a acordar ficam 2 anos (gráfico do progresso desde o 1.º dia).
+        val cut = LocalDate.now().minusDays(if (key in LONG_LOGS) 730 else 70)
         put("log:$key", m.filterKeys { it >= cut }.entries.joinToString(",") { "${it.key}=${it.value}" })
     }
 
@@ -586,6 +602,11 @@ class Prefs(ctx: Context) {
     // ---------- Conquistas ----------
 
     /** Medalhas ganhas: id → data. */
+    /** Medalhas que já foram festejadas no ecrã (null = ainda nunca vimos). */
+    var medalsSeen: Set<String>?
+        get() = if (p.contains("medalsSeen")) p.getStringSet("medalsSeen", emptySet()) else null
+        set(v) = p.edit().putStringSet("medalsSeen", v ?: emptySet()).apply()
+
     var medals: Map<String, String>
         get() = (str("medals") ?: "").split(',').mapNotNull {
             val f = it.split('='); if (f.size == 2) f[0] to f[1] else null
@@ -854,6 +875,7 @@ class Prefs(ctx: Context) {
         val ALL_TYPES = listOf(CONTAS, MEMORIA, FRASE, ORDEM)
         const val DEFAULT_TYPES = "contas,memoria,frase,ordem"
         const val REMOVAL_DELAY_MS = 24 * 60 * 60_000L
+        val LONG_LOGS = setOf("pts", "used", "wake")
         /** O saldo muda em várias linhas (bloqueio, Ligações, Health Connect): uma de cada vez. */
         private val BANK = Any()
     }
