@@ -61,11 +61,11 @@ class MissionsTest {
         assertEquals(m, Mission.decode(m.encode()))
         assertEquals(listOf(8 * 60, 15 * 60), m.timesOn(LocalDate.of(2026, 12, 23))) // quarta
         assertEquals(listOf(8 * 60), m.timesOn(LocalDate.of(2026, 12, 22))) // terça
-        assertFalse(m.dueOn(LocalDate.of(2026, 12, 26))) // sábado
+        assertFalse(m.timesOn(LocalDate.of(2026, 12, 26)).isNotEmpty()) // sábado
         val once = Mission(8, "Ir aos correios", listOf(MTime(emptySet(), 10 * 60)), "2026-12-17")
         assertEquals(once, Mission.decode(once.encode()))
-        assertTrue(once.dueOn(LocalDate.of(2026, 12, 17)))
-        assertFalse(once.dueOn(LocalDate.of(2026, 12, 18)))
+        assertTrue(once.timesOn(LocalDate.of(2026, 12, 17)).isNotEmpty())
+        assertFalse(once.timesOn(LocalDate.of(2026, 12, 18)).isNotEmpty())
         assertTrue(once.isOnce)
         // missões guardadas pela versão 0.3 continuam a funcionar
         val old = Mission.decode("2|Limpar a cozinha|1,2,3,4,5,6,7|19|0|")!!
