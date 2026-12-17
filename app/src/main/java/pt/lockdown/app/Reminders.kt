@@ -22,6 +22,7 @@ object Reminders {
     private const val CH_MISSIONS = "missoes"
     private const val CH_BED = "deitar"
     private const val CH_SUMMARY = "resumo"
+    private const val CH_QUIET = "boanoite"
     private const val ID_BED = 60
     private const val ID_MORNING = 61
     private const val ID_SUMMARY = 62
@@ -33,10 +34,11 @@ object Reminders {
 
     private fun channels(ctx: Context) {
         val nm = nm(ctx)
-        if (nm.getNotificationChannel(CH_MISSIONS) != null) return
+        if (nm.getNotificationChannel(CH_QUIET) != null) return
         nm.createNotificationChannel(NotificationChannel(CH_MISSIONS, "Missões", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_BED, "Hora de deitar", NotificationManager.IMPORTANCE_HIGH))
         nm.createNotificationChannel(NotificationChannel(CH_SUMMARY, "Resumo da semana", NotificationManager.IMPORTANCE_DEFAULT))
+        nm.createNotificationChannel(NotificationChannel(CH_QUIET, "Boa noite (sem som)", NotificationManager.IMPORTANCE_LOW))
     }
 
     @Synchronized
@@ -143,14 +145,13 @@ object Reminders {
 
     private fun notify(ctx: Context, id: Int, channel: String, title: String, text: String, open: PendingIntent,
                        silent: Boolean = false, timeoutMs: Long = 0L) {
-        val b = Notification.Builder(ctx, channel)
+        val b = Notification.Builder(ctx, if (silent) CH_QUIET else channel)
             .setSmallIcon(R.drawable.ic_alarm)
             .setContentTitle(title)
             .setContentText(text.lineSequence().first())
             .setStyle(Notification.BigTextStyle().bigText(text))
             .setContentIntent(open)
             .setAutoCancel(true)
-            .setSilent(silent)
         if (timeoutMs > 0) b.setTimeoutAfter(timeoutMs)
         try { nm(ctx).notify(id, b.build()) } catch (_: SecurityException) {}
     }
