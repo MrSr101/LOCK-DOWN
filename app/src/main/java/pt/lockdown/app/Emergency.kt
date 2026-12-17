@@ -95,8 +95,9 @@ object Emergency {
     }
 
     /** QR para o autenticador da pessoa ler. */
+    /** QR preto em branco com 4 módulos de margem branca: com menos, no fundo escuro da app as câmaras não o encontram. */
     fun qr(text: String, size: Int): Bitmap {
-        val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, mapOf(EncodeHintType.MARGIN to 1))
+        val m = QRCodeWriter().encode(text, BarcodeFormat.QR_CODE, size, size, mapOf(EncodeHintType.MARGIN to 4))
         val w = m.width
         val h = m.height
         val px = IntArray(w * h) { if (m.get(it % w, it / w)) Color.BLACK else Color.WHITE }
