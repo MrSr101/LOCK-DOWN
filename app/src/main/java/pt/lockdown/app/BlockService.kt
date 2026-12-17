@@ -53,7 +53,12 @@ class BlockService : Service() {
             }
         )
         nm.deleteNotificationChannel("bloqueio") // canal antigo
-        startForeground(NOTIF_ID, statusNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        // Primeiro uma notificação simples (não pode falhar); o painel desenhado vem logo a seguir.
+        startForeground(NOTIF_ID, statusNotification(art = false), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        homePkg = try {
+            packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME),
+                android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        } catch (_: Exception) { null }
         lastQuery = System.currentTimeMillis() - 60_000
         handler.post(loop)
     }
@@ -64,9 +69,14 @@ class BlockService : Service() {
     }
 
     private var lastStatus: StatusData? = null
+    /** O ecrã inicial que usas (nunca fica bloqueado, nem no modo foco). */
+    private var homePkg: String? = null
+    /** Se o Android recusar o painel desenhado, fica a notificação de texto. */
+    private var artFailed = false
 
     /** Notificação permanente: um pequeno painel com as sequências, o treino de hoje e as missões. */
-    private fun statusNotification(data: StatusData = StatusData.from(this, Prefs(this), duoDone)): Notification {
+    private fun statusNotification(data: StatusData = StatusData.from(this, Prefs(this), duoDone),
+                                   art: Boolean = !artFailed): Notification {
         val title = "🔥 ${data.workoutStreak} dias a treinar  ·  ☀️ ${data.wakeStreak} a acordar à primeira"
         val text = (if (data.trainedToday) "Hoje: treino feito" else "Hoje: ainda não treinaste") +
             (if (data.missionsTotal > 0) "  ·  missões ${data.missionsDone}/${data.missionsTotal}" else "") +
@@ -80,6 +90,7 @@ class BlockService : Service() {
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
+        if (!art) return b.setStyle(Notification.BigTextStyle().bigText("$text\n${data.nudge}")).build()
         try {
             // Largura útil de uma notificação: o ecrã menos as margens.
             val w = (resources.displayMetrics.widthPixels - 48 * resources.displayMetrics.density).toInt()
@@ -105,7 +116,14 @@ class BlockService : Service() {
         val data = StatusData.from(this, Prefs(this), duoDone)
         if (!force && data == lastStatus) return
         lastStatus = data
-        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, statusNotification(data))
+        val nm = getSystemService(NotificationManager::class.java)
+        try {
+            nm.notify(NOTIF_ID, statusNotification(data))
+        } catch (_: Exception) {
+            // ex.: imagem grande demais para este Android: passa a texto e não volta a tentar
+            artFailed = true
+            try { nm.notify(NOTIF_ID, statusNotification(data, art = false)) } catch (_: Exception) {}
+        }
         try { LockWidget.update(this, data) } catch (_: Exception) {}
     }
 
@@ -113,22 +131,25 @@ class BlockService : Service() {
         override fun run() {
             val on = getSystemService(PowerManager::class.java).isInteractive
             if (on) try { check() } catch (_: Exception) {}
-            Prefs(this@BlockService).let { if (it.focusStart > 0 && !it.focusActive) Gamify.finishFocus(this@BlockService) }
+            // Um erro aqui não pode parar o ciclo (nem fechar a app): cada parte tem o seu try.
+            try {
+                Prefs(this@BlockService).let { if (it.focusStart > 0 && !it.focusActive) Gamify.finishFocus(this@BlockService) }
+            } catch (_: Exception) {}
             try { checkNightWarning(LocalTime.now(), Prefs(this@BlockService)) } catch (_: Exception) {}
             val now = System.currentTimeMillis()
             if (now - lastWatchdog > 30_000) {
                 lastWatchdog = now
-                Scheduler.scheduleWatchdog(this@BlockService)
-                if (duolingoDoneCached(now)) Prefs(this@BlockService).markDuolingo()
-                flushUsed()
+                try { Scheduler.scheduleWatchdog(this@BlockService) } catch (_: Exception) {}
+                try { if (duolingoDoneCached(now)) Prefs(this@BlockService).markDuolingo() } catch (_: Exception) {}
+                try { flushUsed() } catch (_: Exception) {}
                 try { Reminders.tick(this@BlockService) } catch (_: Exception) {}
                 try { Gamify.checkMedals(this@BlockService) } catch (_: Exception) {}
-                refreshStatus()
+                try { refreshStatus() } catch (_: Exception) {}
             }
             if (now - lastHealth > 15 * 60_000L) {
                 lastHealth = now
                 syncHealth()
-                scope.launch { Updater.check(this@BlockService, force = false) }
+                scope.launch { try { Updater.check(this@BlockService, force = false) } catch (_: Exception) {} }
             }
             handler.postDelayed(this, if (on) 600L else 3000L)
         }
@@ -152,9 +173,10 @@ class BlockService : Service() {
         val prefs = Prefs(this)
         val blocked = prefs.effectiveBlocked(now)
         val duoDone = if (foreground in blocked) duolingoDoneCached(now) else true
-        val fg = foreground
+        val fg = foreground?.takeIf { it != homePkg }
         var verdict = BlockRules.decide(fg, blocked, t.hour, t.minute, prefs.bankMs, prefs.paused, duoDone,
-            focus = prefs.focusActive, focusAllowed = prefs.focusAllowed, passMs = fg?.let { prefs.passMs(it) } ?: 0L)
+            focus = prefs.focusActive, focusAllowed = prefs.focusAllowed, passMs = fg?.let { prefs.passMs(it) } ?: 0L,
+            clockOk = autoClock(now))
         // Pausa consciente: antes de gastar minutos, 10 segundos para pensar.
         if (verdict == BlockRules.Verdict.SPENDING && fg != null && prefs.mindfulOn) {
             val last = mindfulOk[fg]
@@ -182,7 +204,7 @@ class BlockService : Service() {
         if (now < suppressUntil) return
         when (verdict) {
             BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO,
-            BlockRules.Verdict.FOCUS -> showOverlay(fg!!, verdict)
+            BlockRules.Verdict.FOCUS, BlockRules.Verdict.CLOCK -> showOverlay(fg!!, verdict)
             BlockRules.Verdict.MINDFUL -> showPause(fg!!)
             else -> hideOverlay()
         }
@@ -293,6 +315,18 @@ class BlockService : Service() {
             "Às 22:00 fecham $n apps até às 11:00, mesmo com minutos.")
     }
 
+    private var clockCheckedAt = 0L
+    private var clockOk = true
+
+    /** "Data e hora automáticas" e "fuso horário automático" ligados (visto no máximo de 10 em 10 s). */
+    private fun autoClock(now: Long): Boolean {
+        if (now - clockCheckedAt > 10_000L) {
+            clockCheckedAt = now
+            clockOk = Gamify.autoClock(this)
+        }
+        return clockOk
+    }
+
     private var duoCheckedAt = 0L
     private var duoDone = false
 
@@ -333,6 +367,17 @@ class BlockService : Service() {
                     suppressUntil = System.currentTimeMillis() + 2_000L
                     startActivity(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TREINO)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+            } else if (verdict == BlockRules.Verdict.CLOCK) {
+                addView(Ui.text(ctx, "A hora está em manual ⏰", 26f, bold = true).apply { gravity = Gravity.CENTER })
+                addView(Ui.text(ctx, "Com a data e hora à mão, $name fica fechado. Liga \"Data e hora automáticas\" " +
+                    "(e o fuso horário automático) e volta a abrir.", 18f, Ui.TEXT).apply { gravity = Gravity.CENTER })
+                addView(Ui.button(ctx, "Abrir data e hora") {
+                    hideOverlay()
+                    suppressUntil = System.currentTimeMillis() + 4_000L
+                    try {
+                        startActivity(Intent(Settings.ACTION_DATE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    } catch (_: Exception) {}
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             } else if (verdict == BlockRules.Verdict.NIGHT) {
                 addView(Ui.text(ctx, "$name está fechado", 26f, bold = true).apply { gravity = Gravity.CENTER })

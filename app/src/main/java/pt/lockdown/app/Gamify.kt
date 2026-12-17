@@ -45,6 +45,12 @@ object Gamify {
         for (m in won) Notify.points(ctx, "🏅 Nova medalha: ${m.emoji} ${m.name}", m.how)
     }
 
+    /** "Data e hora automáticas" e "fuso horário automático" ligados? (com a hora à mão dava para fazer batota) */
+    fun autoClock(ctx: Context): Boolean = try {
+        android.provider.Settings.Global.getInt(ctx.contentResolver, android.provider.Settings.Global.AUTO_TIME, 1) == 1 &&
+            android.provider.Settings.Global.getInt(ctx.contentResolver, android.provider.Settings.Global.AUTO_TIME_ZONE, 1) == 1
+    } catch (_: Exception) { true }
+
     // ---------- Modo foco ----------
 
     fun startFocus(ctx: Context, minutes: Int) {
@@ -65,11 +71,15 @@ object Gamify {
         val minutes = ((p.focusUntil - p.focusStart) / 60_000L).toInt()
         p.focusStart = 0L
         p.focusUntil = 0L
+        ctx.getSystemService(NotificationManager::class.java).cancel(ID_FOCUS)
+        if (!autoClock(ctx)) {
+            Notify.points(ctx, "🎯 Foco sem pontos", "A hora do telemóvel está em manual. Liga a data e hora automáticas para o foco contar.")
+            return
+        }
         val pts = Focus.points(minutes)
         p.addPoints(pts)
         p.focusSessions = p.focusSessions + 1
         p.focusTotalMin = p.focusTotalMin + minutes
-        ctx.getSystemService(NotificationManager::class.java).cancel(ID_FOCUS)
         Notify.points(ctx, "🎯 Foco terminado: $minutes min", "+$pts pontos = +${pts / 10} min de apps. Muito bem! 🧠")
         checkMedals(ctx)
     }

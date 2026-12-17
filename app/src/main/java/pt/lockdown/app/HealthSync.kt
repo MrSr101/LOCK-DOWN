@@ -100,11 +100,17 @@ object HealthSync {
             val id = s.metadata.id
             if (id in done) continue
             if (s.endTime.isBefore(since)) continue
-            done += id
-            if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) continue
+            if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) { done += id; continue }
 
             val kcal = kcalBetween(client, s.startTime, s.endTime)
-            if (kcal <= 0) continue
+            if (kcal <= 0) {
+                // A Fitbit manda às vezes o treino antes das calorias: tenta outra vez (até 24 h depois do fim).
+                val fresh = Duration.between(s.endTime, now) < Duration.ofMillis(PENDING_MAX_MS)
+                if (fresh && !hasDataUntil(client, s.endTime)) continue
+                done += id
+                continue
+            }
+            done += id
 
             // Se já recebeste pontos por esse período (ginásio, treino caseiro), só soma a diferença.
             val from = s.startTime.toEpochMilli(); val to = s.endTime.toEpochMilli()

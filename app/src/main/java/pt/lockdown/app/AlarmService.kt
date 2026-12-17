@@ -63,7 +63,8 @@ class AlarmService : Service() {
             finishRinging()
             return START_NOT_STICKY
         }
-        // intent nulo = o sistema reiniciou o serviço a meio de um alarme
+        // intent nulo = o sistema reiniciou o serviço; só volta a tocar se estava mesmo a tocar um alarme
+        if (intent == null && !prefs.ringing) { stopSelf(); return START_NOT_STICKY }
         val mode = intent?.getStringExtra(EXTRA_MODE) ?: prefs.ringingMode ?: MODE_ALARM
         if (currentMode == MODE_ALARM && mode == MODE_CHECKIN) return START_STICKY
         if (currentMode == mode) { launchActivity(); return START_STICKY }
@@ -155,8 +156,13 @@ class AlarmService : Service() {
     private fun startSound() {
         if (player != null || tone != null) return
         val am = getSystemService(AudioManager::class.java)
-        // O alarme ignora o volume que deixaste baixo à noite.
-        am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+        // O alarme ignora o volume que deixaste baixo à noite (e volta ao que estava no fim).
+        try {
+            if (savedVolume < 0) savedVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
+            am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+        } catch (_: Exception) {}
+        // Se o "Não incomodar" estiver a calar os alarmes, deixa este tocar.
+        try { Night.letAlarmsRing(this) } catch (_: Exception) {}
         val uri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
             ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -179,6 +185,15 @@ class AlarmService : Service() {
             player = null
             tone = ToneGenerator(AudioManager.STREAM_ALARM, 100) // som de reserva
         }
+    }
+
+    /** Volume do alarme antes de tocar (-1 = não mexemos). */
+    private var savedVolume = -1
+
+    private fun restoreVolume() {
+        if (savedVolume < 0) return
+        try { getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_ALARM, savedVolume, 0) } catch (_: Exception) {}
+        savedVolume = -1
     }
 
     private fun vibrate(gentle: Boolean) {
@@ -221,6 +236,7 @@ class AlarmService : Service() {
         player = null
         tone?.release()
         tone = null
+        restoreVolume()
         vibrator?.cancel()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null

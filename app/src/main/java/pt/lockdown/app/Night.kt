@@ -89,10 +89,27 @@ object Night {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         p.dndNight = night.toString() // só uma vez por noite: se o desligares à mão, não volta a ligar
         if (nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_ALL) {
-            // "Prioridade": os alarmes tocam na mesma e as pessoas que escolheste no telemóvel continuam a passar.
-            nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_PRIORITY)
+            // "Prioridade": as pessoas que escolheste no telemóvel continuam a passar. Se a tua prioridade
+            // não deixar passar alarmes, usa "Só alarmes" para o despertador tocar de certeza.
+            nm.setInterruptionFilter(if (alarmsAllowed(nm)) NotificationManager.INTERRUPTION_FILTER_PRIORITY
+                else NotificationManager.INTERRUPTION_FILTER_ALARMS)
             p.dndByUs = true
         }
+    }
+
+    private fun alarmsAllowed(nm: NotificationManager) =
+        nm.notificationPolicy.priorityCategories and NotificationManager.Policy.PRIORITY_CATEGORY_ALARMS != 0
+
+    /** Antes de o despertador tocar: se o "Não incomodar" estiver a calar os alarmes, passa a "Só alarmes". */
+    fun letAlarmsRing(ctx: Context) {
+        if (!hasDndAccess(ctx)) return
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val blocks = when (nm.currentInterruptionFilter) {
+            NotificationManager.INTERRUPTION_FILTER_NONE -> true
+            NotificationManager.INTERRUPTION_FILTER_PRIORITY -> !alarmsAllowed(nm)
+            else -> false
+        }
+        if (blocks) nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALARMS)
     }
 
     /** Desliga o "Não incomodar" se fomos nós a ligá-lo. */
@@ -102,7 +119,8 @@ object Night {
         p.dndByUs = false
         if (!hasDndAccess(ctx)) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
-        if (nm.currentInterruptionFilter == NotificationManager.INTERRUPTION_FILTER_PRIORITY) {
+        val f = nm.currentInterruptionFilter
+        if (f == NotificationManager.INTERRUPTION_FILTER_PRIORITY || f == NotificationManager.INTERRUPTION_FILTER_ALARMS) {
             nm.setInterruptionFilter(NotificationManager.INTERRUPTION_FILTER_ALL)
         }
     }

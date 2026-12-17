@@ -47,10 +47,11 @@ object BlockRules {
     }
 
     /**
-     * PASS = a usar tempo comprado na loja para esta app; FOCUS = modo foco (só apps permitidas).
+     * PASS = a usar tempo comprado na loja para esta app; FOCUS = modo foco (só apps permitidas);
+     * CLOCK = a data/hora do telemóvel está em manual (as apps bloqueadas ficam fechadas até voltar a automática).
      * MINDFUL não sai de [decide]: é o serviço a mostrar a pausa consciente antes de SPENDING.
      */
-    enum class Verdict { ALLOWED, NIGHT, NO_TIME, NEED_DUOLINGO, SPENDING, PASS, FOCUS, MINDFUL }
+    enum class Verdict { ALLOWED, NIGHT, NO_TIME, NEED_DUOLINGO, SPENDING, PASS, FOCUS, MINDFUL, CLOCK }
 
     fun decide(
         pkg: String?,
@@ -63,11 +64,14 @@ object BlockRules {
         focus: Boolean = false,
         focusAllowed: Set<String> = emptySet(),
         passMs: Long = 0L,
+        /** Data e hora automáticas ligadas? Com a hora à mão dava para "passar" para de dia. */
+        clockOk: Boolean = true,
     ): Verdict = when {
         pkg == null || pkg in NEVER_BLOCK || paused -> Verdict.ALLOWED
         // no foco, uma app permitida continua a seguir as regras normais (o Instagram não abre à noite)
         focus && pkg !in focusAllowed -> Verdict.FOCUS
         pkg !in blocked -> Verdict.ALLOWED
+        !clockOk -> Verdict.CLOCK
         isBlockedTime(hour, minute) -> Verdict.NIGHT
         !duolingoDone -> Verdict.NEED_DUOLINGO
         passMs > 0L -> Verdict.PASS

@@ -808,10 +808,13 @@ class MainActivity : AppCompatActivity() {
             .setView(ScrollView(this).apply { addView(view) })
             .setPositiveButton("Guardar") { _, _ ->
                 val n = name.text?.toString()?.trim().orEmpty()
-                val c = cost.text?.toString()?.toIntOrNull() ?: 0
-                if (n.isEmpty() || c <= 0) { toast("Escreve o nome e quantos pontos custa."); return@setPositiveButton }
+                val c0 = cost.text?.toString()?.toIntOrNull() ?: 0
+                if (n.isEmpty() || c0 <= 0) { toast("Escreve o nome e quantos pontos custa."); return@setPositiveButton }
                 val isApp = appBox.visibility == View.VISIBLE && pkg != null
                 val mins = (minutes.text?.toString()?.toIntOrNull() ?: 0).coerceIn(1, 600)
+                // Tempo numa app nunca sai mais barato do que o saldo normal (10 pontos = 1 min).
+                val c = if (isApp && c0 < mins * 10) mins * 10 else c0
+                if (c != c0) toast("Tempo numa app custa pelo menos 10 pontos por minuto: ficou $c pontos.")
                 prefs.saveReward(Reward(existing?.id ?: prefs.newRewardId(), n, c, if (isApp) pkg else null,
                     if (isApp) mins else 0))
                 render()

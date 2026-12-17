@@ -79,5 +79,8 @@ class ProgressTest {
         // passe da loja: abre de dia sem minutos, nunca à noite
         assertEquals(BlockRules.Verdict.PASS, BlockRules.decide("com.instagram.android", blocked, 15, 0, 0L, passMs = 60_000L))
         assertEquals(BlockRules.Verdict.NIGHT, BlockRules.decide("com.instagram.android", blocked, 23, 0, 0L, passMs = 60_000L))
+        // hora em manual: as bloqueadas ficam fechadas mesmo de dia e com minutos; as outras abrem
+        assertEquals(BlockRules.Verdict.CLOCK, BlockRules.decide("com.instagram.android", blocked, 15, 0, 60_000L, clockOk = false))
+        assertEquals(BlockRules.Verdict.ALLOWED, BlockRules.decide("com.whatsapp", blocked, 15, 0, 0L, clockOk = false))
     }
 }

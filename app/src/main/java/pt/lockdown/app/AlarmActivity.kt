@@ -158,7 +158,8 @@ class AlarmActivity : Activity() {
         val mode = AlarmService.currentMode
         var streak = 0
         if (!practice) {
-            if (prefs.squatsOn) prefs.totalSquats += prefs.squatReps
+            // só conta agachamentos se os fizeste (a confirmação de acordado não tem)
+            if (Challenge.SQUATS in AlarmState.queue) prefs.totalSquats += prefs.squatReps
             if (mode == AlarmService.MODE_ALARM) {
                 streak = prefs.recordWake()
                 Night.dndOff(this) // bom dia: o "Não incomodar" da noite desliga-se
