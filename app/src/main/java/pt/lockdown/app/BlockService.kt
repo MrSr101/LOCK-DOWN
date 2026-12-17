@@ -95,6 +95,7 @@ class BlockService : Service() {
         override fun run() {
             val on = getSystemService(PowerManager::class.java).isInteractive
             if (on) try { check() } catch (_: Exception) {}
+            try { checkNightWarning(LocalTime.now(), Prefs(this@BlockService)) } catch (_: Exception) {}
             val now = System.currentTimeMillis()
             if (now - lastWatchdog > 30_000) {
                 lastWatchdog = now
@@ -135,8 +136,10 @@ class BlockService : Service() {
             val spent = (now - lastSpend).coerceIn(0L, 2_000L)
             val before = prefs.bankMs
             prefs.bankMs = before - spent
-            if (before > 60_000L && prefs.bankMs <= 60_000L) {
-                android.widget.Toast.makeText(this, "LOCK Down: falta 1 minuto", android.widget.Toast.LENGTH_LONG).show()
+            Warnings.bankWarning(before, prefs.bankMs)?.let { m ->
+                val msg = "Os teus minutos acabam daqui a ${Warnings.text(m)}"
+                Warnings.notify(this, "⏳ $msg", "Depois as apps bloqueadas fecham. Treina para ganhar mais.")
+                android.widget.Toast.makeText(this, "LOCK Down: $msg", android.widget.Toast.LENGTH_LONG).show()
             }
         }
         lastSpend = now
@@ -158,6 +161,19 @@ class BlockService : Service() {
                 }
             } catch (_: Exception) {}
         }
+    }
+
+    private var lastNightWarning = ""
+
+    /** Às 21:00, 21:30, 21:50, 21:55 e 21:59 avisa que as apps vão fechar às 22:00. */
+    private fun checkNightWarning(t: LocalTime, prefs: Prefs) {
+        val m = Warnings.nightWarning(t.hour, t.minute) ?: return
+        val key = "${java.time.LocalDate.now()}-$m"
+        if (key == lastNightWarning || prefs.paused) return
+        lastNightWarning = key
+        val n = prefs.effectiveBlocked().size
+        Warnings.notify(this, "🌙 As apps fecham daqui a ${Warnings.text(m)}",
+            "Às 22:00 fecham $n apps até às 11:00, mesmo com minutos.")
     }
 
     private var duoCheckedAt = 0L

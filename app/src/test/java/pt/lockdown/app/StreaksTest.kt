@@ -35,3 +35,21 @@ class DuolingoTest {
     @Test fun comecouAntesDaMeiaNoite() =
         assertEquals(30_000L, Duolingo.foregroundMs(listOf(-10_000L to true, 30_000L to false), 0L, 100_000L))
 }
+
+class WarningsTest {
+    @Test fun avisosDaNoite() {
+        assertEquals(60, Warnings.nightWarning(21, 0))
+        assertEquals(30, Warnings.nightWarning(21, 30))
+        assertEquals(1, Warnings.nightWarning(21, 59))
+        assertEquals(null, Warnings.nightWarning(21, 45))
+        assertEquals(null, Warnings.nightWarning(22, 0))
+    }
+
+    @Test fun avisosDoSaldo() {
+        assertEquals(10, Warnings.bankWarning(10 * 60_000L + 500, 10 * 60_000L - 100))
+        assertEquals(null, Warnings.bankWarning(9 * 60_000L, 8 * 60_000L))
+        assertEquals(1, Warnings.bankWarning(60_500L, 59_500L))
+        // um salto grande (ex.: app reaberta) só dá o aviso mais próximo
+        assertEquals(5, Warnings.bankWarning(61 * 60_000L, 4 * 60_000L))
+    }
+}
