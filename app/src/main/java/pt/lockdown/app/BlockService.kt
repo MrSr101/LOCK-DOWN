@@ -160,6 +160,11 @@ class BlockService : Service() {
                 lastHealth = now
                 syncHealth()
                 scope.launch { try { Updater.check(this@BlockService, force = false) } catch (_: Exception) {} }
+                // Outros dispositivos teus (relé ntfy.sh, cifrado): de 15 em 15 min.
+                scope.launch {
+                    try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { RelayHub.poll(this@BlockService) } }
+                    catch (_: Exception) {}
+                }
             }
             // 0,3 s com o ecrã ligado: a app fechada quase não chega a aparecer.
             handler.postDelayed(this, if (on) 300L else 5000L)

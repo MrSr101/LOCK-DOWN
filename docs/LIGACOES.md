@@ -65,3 +65,57 @@ Sem extras. Devolve `estado` (`nova`, `pendente`, `ligada` ou `desligada`), `lig
 | `mota` | 5 por minuto em andamento (300 por hora) | 6 h por dia | 8–250 km/h |
 
 Para um tipo novo, acrescenta-o a `Links.TYPES` (`Links.kt`).
+
+## Outros dispositivos (versão `ld1`, pelo relé ntfy.sh)
+
+Para um dispositivo teu **sem** o LOCK Down (ex.: a Rota Curva noutro telemóvel ou num tablet na mota).
+No mesmo telemóvel continua a usar-se o `ContentProvider` acima.
+
+### Emparelhar
+
+Em **Definições › Ligações › Outros dispositivos teus › Ligar outro dispositivo**, o LOCK Down gera uma vez
+um canal aleatório (16 bytes em base32 minúsculo, sem `=`, 26 letras) e uma chave aleatória de 32 bytes, e mostra
+um QR com o código:
+
+```
+ld1:<canal>:<chave em base64url sem "=">
+```
+
+Só quem tiver o código consegue dar pontos. **Desligar todos** faz canal e chave novos: os antigos deixam logo de funcionar.
+
+### Cifra
+
+Cada mensagem é texto `base64url( nonce de 12 bytes + AES-256-GCM(chave, json em UTF-8) )`, com a etiqueta
+de 16 bytes do GCM no fim (como o `Cipher` do Java a devolve). Sem dados adicionais (AAD).
+O que não decifrar com a chave é ignorado.
+
+### Mandar uma viagem
+
+`POST https://ntfy.sh/<canal>` com o corpo = texto cifrado de:
+
+```json
+{"v":1,"tipo":"mota","id":"t123","inicio":1734430000000,"fim":1734433600000,"minutos":55,"km":48.2,"disp":"Tablet da mota"}
+```
+
+Os campos são os mesmos do método `atividade` mais `disp` (nome do dispositivo, aparece no LOCK Down).
+Conta igual à ligação no mesmo telemóvel (300 pontos/h, máximo 6 h por dia, repetidas ignoradas pelo `id`,
+até 7 dias), mas **só viagens que começaram depois de emparelhar**.
+
+O LOCK Down lê o canal ao abrir a app e de 15 em 15 minutos
+(`GET https://ntfy.sh/<canal>/json?poll=1&since=<último id lido>`).
+
+### Resposta
+
+O LOCK Down responde em `POST https://ntfy.sh/<canal>-r`, cifrado da mesma forma:
+
+```json
+{"v":1,"id":"t123","estado":"aceite","pontos":275}
+```
+
+`estado` é `aceite` (contou, mesmo que `pontos` seja 0 por já teres chegado ao máximo do dia), `repetida` ou `invalida`.
+Com qualquer resposta a viagem sai da fila. Sem resposta, manda outra vez mais tarde (o ntfy.sh só guarda 12 h).
+
+### Ping
+
+`{"v":1,"tipo":"ping","disp":"Tablet da mota"}` → resposta `{"v":1,"tipo":"estado","estado":"ligada"}`
+(ou `desligada`, se desligaste esse dispositivo em Definições › Ligações). Serve para mostrar "Ligado ao LOCK Down".

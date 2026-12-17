@@ -158,6 +158,10 @@ class MainActivity : AppCompatActivity() {
         val crash = Crash.takeNew(this)
         if (crash != null) showCrash(crash) else if (!celebrateLevel()) celebrateMedals()
         scope.launch { if (Updater.check(this@MainActivity, force = false) is Updater.Result.Installing) toast("A atualizar o LOCK Down…") }
+        if (RelayHub.pairing(this) != null) scope.launch {
+            val pts = withContext(Dispatchers.IO) { RelayHub.poll(this@MainActivity) }
+            if (pts > 0) render()
+        }
     }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
@@ -2145,6 +2149,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun linksPage(page: LinearLayout) {
+        devicesSection(page)
         val apps = LinkHub.apps(this).sortedBy { if (it.waiting) 0 else if (it.on) 1 else 2 }
         if (apps.isEmpty()) page.addView(W.card(this) {
             addView(W.body(context, "Ainda nenhuma app está ligada."))
@@ -2193,6 +2198,61 @@ class MainActivity : AppCompatActivity() {
             for (t in Links.TYPES) addView(W.body(context, "${t.emoji} ${t.name}: ${t.pointsPerMin} pontos por minuto em andamento " +
                 "(${t.perHour} por hora), até ${t.maxMinPerDay / 60} h por dia."))
         })
+    }
+
+    /** Outros dispositivos teus (ex.: a Rota Curva num tablet): código ld1 com QR, lista e "Desligar todos". */
+    private fun devicesSection(page: LinearLayout) {
+        val pair = RelayHub.pairing(this)
+        val devs = RelayHub.devices(this)
+        page.addView(section("def:dispositivos", "Outros dispositivos teus",
+            if (pair == null) "Nenhum" else if (devs.isEmpty()) "À espera" else "${devs.size}", HELP_DEVICES) {
+            if (pair == null) {
+                addView(W.body(context, "Para a Rota Curva noutro telemóvel ou num tablet também dar pontos aqui.", muted = true))
+                addView(W.button(context, "Ligar outro dispositivo", R.drawable.ic_link) {
+                    showPairing(RelayHub.pairing(this@MainActivity, create = true)!!); render()
+                })
+                return@section
+            }
+            val fmt = java.time.format.DateTimeFormatter.ofPattern("d/M HH:mm")
+            if (devs.isEmpty()) addView(W.body(context, "Ainda nenhum mandou nada. Lê o código no outro dispositivo.", muted = true))
+            for ((name, last) in devs) addView(W.statusDot(context, !LinkHub.remoteOff(context, RelayHub.PKG_PREFIX + name),
+                "$name · " + java.time.Instant.ofEpochMilli(last).atZone(java.time.ZoneId.systemDefault()).format(fmt)))
+            addView(W.button(context, "Mostrar o código", R.drawable.ic_link, outlined = true) { showPairing(pair) })
+            addView(W.button(context, "Desligar todos", R.drawable.ic_delete, outlined = true) {
+                MaterialAlertDialogBuilder(this@MainActivity)
+                    .setTitle("Desligar todos os dispositivos?")
+                    .setMessage("Faço um código novo: os dispositivos que estavam ligados deixam logo de conseguir dar pontos. " +
+                        "Os pontos que já deram ficam.")
+                    .setPositiveButton("Desligar todos") { _, _ -> RelayHub.reset(this@MainActivity); toast("Feito. Código novo pronto."); render() }
+                    .setNegativeButton("Cancelar", null)
+                    .show()
+            })
+        })
+    }
+
+    /** QR e texto do código (sem capturas de ecrã: quem o tiver pode dar-te pontos). */
+    private fun showPairing(pair: Relay.Pairing) {
+        val size = Ui.dp(this, 240)
+        val col = Ui.column(this, 12).apply {
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(Ui.dp(context, 24), Ui.dp(context, 12), Ui.dp(context, 24), 0)
+            addView(ImageView(context).apply { setImageBitmap(Emergency.qr(pair.code, size)) }, LinearLayout.LayoutParams(size, size))
+            addView(Ui.text(context, pair.code, 12f, Ui.MUTED).apply { setTextIsSelectable(true) }, LinearLayout.LayoutParams(-1, -2))
+            addView(Ui.text(context, "Na Rota Curva: Definições › Ligações › ler o QR ou colar o código. " +
+                "Não mostres este código a mais ninguém.", 14f), LinearLayout.LayoutParams(-1, -2))
+        }
+        val d = MaterialAlertDialogBuilder(this)
+            .setTitle("Ligar outro dispositivo")
+            .setView(col)
+            .setPositiveButton("Copiar o código") { _, _ ->
+                getSystemService(android.content.ClipboardManager::class.java)
+                    .setPrimaryClip(android.content.ClipData.newPlainText("Código LOCK Down", pair.code))
+                toast("Código copiado")
+            }
+            .setNegativeButton("Fechar", null)
+            .create()
+        d.window?.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+        d.show()
     }
 
     private fun settingsTab(): View {
@@ -2548,6 +2608,11 @@ class MainActivity : AppCompatActivity() {
         private const val HELP_GYM = "Liga quando chegares: confirmo pela localização que estás no ginásio e começo a contar.\n\n" +
             "Pelo menos 20 min dão 5 pontos por minuto (até 300 por visita). De 10 em 10 min confirmo que ainda lá estás; " +
             "se saíres sem desligar, acabo a contagem sozinho.\n\nSe o relógio também registar o treino, conta só o maior dos dois."
+        private const val HELP_DEVICES = "Liga outros dispositivos teus (ex.: a Rota Curva noutro telemóvel ou num tablet " +
+            "na mota) para as viagens deles também darem pontos aqui. Só dão pontos os que lerem o teu código.\n\n" +
+            "As viagens passam pelo relé grátis ntfy.sh, cifradas com uma chave que só este telemóvel e os teus " +
+            "dispositivos têm. Só contam viagens depois de ligar, até 7 dias, como na ligação no mesmo telemóvel.\n\n" +
+            "\"Desligar todos\" faz um código novo e os antigos deixam de funcionar."
         const val RELEASE_URL = "https://github.com/MrSr101/LOCK-DOWN/releases/tag/ultima"
     }
 }

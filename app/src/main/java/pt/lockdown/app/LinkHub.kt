@@ -121,6 +121,31 @@ object LinkHub {
         return c
     }
 
+    /**
+     * Atividade de outro dispositivo teu, que chegou pelo relé (já decifrada com a chave: emparelhado = aceite).
+     * Conta igual à chamada local "atividade", mas só viagens depois de emparelhar. Devolve (estado, pontos).
+     */
+    fun reportRemote(ctx: Context, device: String, r: LinkReport, pairedAt: Long): Pair<String, Int> = synchronized(lock) {
+        val now = System.currentTimeMillis()
+        if (Links.problem(r, now) != null || r.start < pairedAt - 60_000L) return Links.INVALID to 0
+        val known = app(ctx, r.pkg)
+        if (known?.state == LinkApp.OFF) return Links.OFF to 0
+        val a = (known ?: LinkApp(r.pkg, device, LinkApp.ON, 0, 0L, emptySet())).let {
+            it.copy(name = device, state = LinkApp.ON, types = it.types + r.type)
+        }
+        putApp(ctx, a)
+        val c = give(ctx, a, r)
+        c.status to c.points
+    }
+
+    /** Este dispositivo remoto está desligado em Definições › Ligações? */
+    fun remoteOff(ctx: Context, pkg: String) = app(ctx, pkg)?.state == LinkApp.OFF
+
+    /** "Desligar todos": esquece os dispositivos remotos (os pontos que deram ficam). */
+    fun removeRemotes(ctx: Context) = synchronized(lock) {
+        saveApps(ctx, apps(ctx).filter { !it.pkg.startsWith(RelayHub.PKG_PREFIX) })
+    }
+
     // ---------- o que tu fazes em Definições › Ligações ----------
 
     /** Aceita a app e conta o que estava à espera. Devolve os pontos dados. */
