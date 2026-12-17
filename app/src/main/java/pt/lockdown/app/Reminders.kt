@@ -102,6 +102,7 @@ object Reminders {
         val awake = p.morningSent == today.toString() || Plan.minutesSinceBed(nowMin, bed) == null
         for (o in p.occurrencesOn(today)) {
             if (p.isDone(o, today)) { nm(ctx).cancel(missionNotifId(o)); continue }
+            if (p.doKey == o.key && p.doUntil > System.currentTimeMillis()) continue // já estás a fazer
             val slot = Plan.lastDue(Plan.missionSlots(o.minute, bed, p.missionPreHours), nowMin) ?: continue
             if (slot <= p.lastReminder(o.key)) continue
             p.setLastReminder(o.key, slot)
@@ -147,8 +148,13 @@ object Reminders {
             .setContentIntent(open(ctx, MainActivity.TAB_MISSOES, 0))
             .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), "Feito", done).build())
             .setAutoCancel(true)
-            .build()
-        try { nm(ctx).notify(missionNotifId(o), n) } catch (_: SecurityException) {}
+        // Na hora (ou depois): "Estou a fazer" abre o temporizador com tempo à escolha.
+        if (phase != Plan.Phase.BEFORE) {
+            val doing = PendingIntent.getActivity(ctx, missionNotifId(o) + 500_000,
+                DoActivity.intent(ctx, o.mission.name, o.key, day), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            n.addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_timer), "Estou a fazer", doing).build())
+        }
+        try { nm(ctx).notify(missionNotifId(o), n.build()) } catch (_: SecurityException) {}
     }
 
     /**
@@ -233,7 +239,9 @@ class MissionReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val key = intent.getStringExtra(EXTRA_KEY) ?: return
         val day = intent.getStringExtra(EXTRA_DAY)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
-        Reminders.setDone(ctx, key, day, true)
+        val r = Tasks.setMissionDone(ctx, key, day, true)
+        r.text()?.let { Notify.points(ctx, "✅ Missão feita", it) }
+        if (Prefs(ctx).doKey == key) DoService.stop(ctx)
         try { BlockService.start(ctx) } catch (_: Exception) {} // atualiza a notificação permanente
     }
 

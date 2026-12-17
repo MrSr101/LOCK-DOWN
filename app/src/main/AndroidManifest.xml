@@ -49,6 +49,13 @@
     <!-- Para mostrar o nome das apps bloqueadas -->
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- Voz: ler a tarefa em voz alta e ditar ao assistente -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
+        </intent>
         <!-- Para mostrar a lista de apps que podes bloquear -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -114,6 +121,22 @@
             android:theme="@style/Theme.LockDown.Block"
             android:turnScreenOn="true"
             tools:ignore="DiscouragedApi,LockedOrientationActivity" />
+
+        <activity
+            android:name=".DoActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".AssistantActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".ReadingActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
 
         <activity
             android:name=".WorkoutActivity"
@@ -215,6 +238,15 @@
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Despertador que toca até o utilizador completar os desafios" />
+        </service>
+
+        <service
+            android:name=".DoService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Temporizador de uma tarefa que o utilizador começou, com lembretes em voz alta" />
         </service>
 
         <service

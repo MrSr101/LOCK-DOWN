@@ -1,0 +1,445 @@
+package pt.lockdown.app
+
+import android.app.Activity
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.drawable.Icon
+import android.media.AudioAttributes
+import android.os.Bundle
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.speech.tts.TextToSpeech
+import android.text.InputType
+import android.view.Gravity
+import android.view.View
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.Toast
+import com.google.android.material.chip.Chip
+import com.google.android.material.chip.ChipGroup
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import java.time.LocalDate
+import java.util.Locale
+
+/**
+ * "Estou a fazer": escolhes quanto tempo tens para acabar uma tarefa, vês o tempo a encolher num
+ * círculo e (se quiseres) a app lembra-te em voz alta de 5 em 5 minutos, mesmo com o ecrã desligado.
+ */
+class DoService : Service(), TextToSpeech.OnInitListener {
+    private val handler = Handler(Looper.getMainLooper())
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+    private val queue = ArrayDeque<String>()
+    private var wake: PowerManager.WakeLock? = null
+    private var nextVoice = 0L
+    private var endedSaid = false
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val p = Prefs(this)
+        channels(this)
+        when (intent?.action) {
+            ACTION_DONE -> {
+                complete(this)?.let { Notify.points(this, "✅ ${p.doName.ifBlank { "Tarefa" }}", it) }
+                return START_NOT_STICKY
+            }
+            ACTION_STOP -> { clear(this); return START_NOT_STICKY }
+            ACTION_MORE -> {
+                more(this)
+                endedSaid = false
+                say("Mais cinco minutos.")
+            }
+        }
+        if (!p.doRunning) { stopSelf(); return START_NOT_STICKY }
+        startForeground(NOTIF_ID, notification(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        // A voz tem de chegar mesmo com o ecrã desligado: o telemóvel não adormece até ao fim (máx. 3 h).
+        if (wake == null) wake = getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lockdown:fazer").apply { acquire(3 * 60 * 60_000L) }
+        if (intent?.getBooleanExtra(EXTRA_FRESH, false) == true) {
+            endedSaid = false
+            nextVoice = System.currentTimeMillis() + VOICE_EVERY_MS
+            if (p.doVoice) say("Vamos lá: ${p.doName}. Tens ${minutes(p.doUntil - System.currentTimeMillis())}.")
+        }
+        if (nextVoice == 0L) nextVoice = System.currentTimeMillis() + VOICE_EVERY_MS
+        handler.removeCallbacks(loop)
+        handler.post(loop)
+        return START_STICKY
+    }
+
+    private val loop = object : Runnable {
+        override fun run() {
+            val p = Prefs(this@DoService)
+            if (!p.doRunning) { stopSelf(); return }
+            val now = System.currentTimeMillis()
+            val left = p.doUntil - now
+            if (left <= 0 && !endedSaid) {
+                endedSaid = true
+                p.doEnded = p.doUntil
+                nextVoice = now + VOICE_EVERY_MS
+                say("O tempo acabou. Já acabaste: ${p.doName}?")
+                endNotification(this@DoService)
+            } else if (p.doVoice && now >= nextVoice) {
+                nextVoice = now + VOICE_EVERY_MS
+                if (left > 30_000L) say("Ainda estás a fazer: ${p.doName}? Faltam ${minutes(left)}.")
+                else if (left <= 0) say("Já acabaste: ${p.doName}? Carrega em Feito.")
+            }
+            // Meia hora depois do fim sem resposta: pára sozinho.
+            if (left < -30 * 60_000L) { clear(this@DoService); return }
+            handler.postDelayed(this, 5_000L)
+        }
+    }
+
+    private fun say(text: String) {
+        if (tts == null) tts = TextToSpeech(this, this)
+        if (ttsReady) speak(text) else queue.add(text)
+    }
+
+    private fun speak(text: String) {
+        tts?.speak(text, TextToSpeech.QUEUE_ADD, null, "fazer-${System.nanoTime()}")
+    }
+
+    override fun onInit(status: Int) {
+        val t = tts ?: return
+        if (status != TextToSpeech.SUCCESS) return
+        val pt = t.setLanguage(Locale("pt", "PT"))
+        if (pt == TextToSpeech.LANG_MISSING_DATA || pt == TextToSpeech.LANG_NOT_SUPPORTED) t.setLanguage(Locale("pt", "BR"))
+        t.setAudioAttributes(AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
+        ttsReady = true
+        while (queue.isNotEmpty()) speak(queue.removeFirst())
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(loop)
+        // deixa acabar a última frase antes de desligar a voz
+        val t = tts
+        if (t != null) handler.postDelayed({ try { t.shutdown() } catch (_: Exception) {} }, 4_000L)
+        wake?.let { if (it.isHeld) it.release() }
+        wake = null
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val CH = "fazer"
+        private const val CH_END = "fazer-fim"
+        const val NOTIF_ID = 41
+        private const val NOTIF_END = 42
+        private const val ACTION_DONE = "feito"
+        private const val ACTION_STOP = "parar"
+        private const val ACTION_MORE = "mais"
+        private const val EXTRA_FRESH = "novo"
+        const val VOICE_EVERY_MS = 5 * 60_000L
+
+        fun minutes(ms: Long): String {
+            val m = ((ms + 59_999L) / 60_000L).coerceAtLeast(1)
+            return if (m == 1L) "1 minuto" else "$m minutos"
+        }
+
+        private fun channels(ctx: Context) {
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(NotificationChannel(CH, "Estou a fazer", NotificationManager.IMPORTANCE_LOW))
+            nm.createNotificationChannel(NotificationChannel(CH_END, "Tempo da tarefa acabou", NotificationManager.IMPORTANCE_HIGH))
+        }
+
+        /** Começa o tempo de uma tarefa (de uma missão, se [key] não for vazio). */
+        fun start(ctx: Context, name: String, key: String, day: LocalDate, minutes: Int, voice: Boolean) {
+            val p = Prefs(ctx)
+            val now = System.currentTimeMillis()
+            p.doName = name
+            p.doKey = key
+            p.doDay = day.toString()
+            p.doStart = now
+            p.doUntil = now + minutes * 60_000L
+            p.doEnded = 0L
+            p.doVoice = voice
+            p.doMinutes = minutes
+            ctx.startForegroundService(Intent(ctx, DoService::class.java).putExtra(EXTRA_FRESH, true))
+        }
+
+        fun more(ctx: Context) {
+            val p = Prefs(ctx)
+            if (!p.doRunning) return
+            p.doUntil = maxOf(p.doUntil, System.currentTimeMillis()) + 5 * 60_000L
+            p.doEnded = 0L
+            ctx.getSystemService(NotificationManager::class.java).cancel(NOTIF_END)
+            try { ctx.getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(ctx)) } catch (_: Exception) {}
+        }
+
+        /** Acabaste: marca a missão, dá os pontos (e o "a tempo") e pára. Devolve o texto dos pontos. */
+        fun complete(ctx: Context): String? {
+            val p = Prefs(ctx)
+            if (!p.doRunning) return null
+            val now = System.currentTimeMillis()
+            val key = p.doKey
+            val day = runCatching { LocalDate.parse(p.doDay) }.getOrDefault(LocalDate.now())
+            val onTime = now <= p.doUntil
+            var text: String? = null
+            if (key.isNotBlank()) {
+                val r = Tasks.setMissionDone(ctx, key, day, true)
+                val extra = if (onTime) Tasks.onTime(ctx, key, day) else 0
+                text = listOfNotNull(r.text(), if (extra > 0) "⏱️ Dentro do tempo: +$extra" else null)
+                    .joinToString("\n").ifBlank { null }
+            } else if (onTime) text = "⏱️ Acabaste dentro do tempo. Boa!"
+            clear(ctx)
+            try { BlockService.start(ctx) } catch (_: Exception) {}
+            return text
+        }
+
+        fun stop(ctx: Context) = clear(ctx)
+
+        private fun clear(ctx: Context) {
+            val p = Prefs(ctx)
+            p.doStart = 0L
+            p.doUntil = 0L
+            p.doEnded = 0L
+            p.doKey = ""
+            val nm = ctx.getSystemService(NotificationManager::class.java)
+            nm.cancel(NOTIF_END)
+            nm.cancel(NOTIF_ID)
+            ctx.stopService(Intent(ctx, DoService::class.java))
+        }
+
+        private fun action(ctx: Context, action: String, req: Int) = PendingIntent.getService(ctx, req,
+            Intent(ctx, DoService::class.java).setAction(action), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+        private fun open(ctx: Context) = PendingIntent.getActivity(ctx, 43,
+            Intent(ctx, DoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+        private fun Notification.Builder.actions(ctx: Context) = this
+            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), "Feito",
+                action(ctx, ACTION_DONE, 44)).build())
+            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_add), "+5 min",
+                action(ctx, ACTION_MORE, 45)).build())
+
+        fun notification(ctx: Context): Notification {
+            val p = Prefs(ctx)
+            return Notification.Builder(ctx, CH)
+                .setSmallIcon(R.drawable.ic_timer)
+                .setContentTitle("▶ ${p.doName}")
+                .setContentText(if (p.doVoice) "Lembro-te em voz alta de 5 em 5 min." else "Carrega em Feito quando acabares.")
+                .setUsesChronometer(true)
+                .setChronometerCountDown(true)
+                .setWhen(p.doUntil)
+                .setShowWhen(true)
+                .setOngoing(true)
+                .setContentIntent(open(ctx))
+                .actions(ctx)
+                .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_delete), "Parar",
+                    action(ctx, ACTION_STOP, 46)).build())
+                .build()
+        }
+
+        private fun endNotification(ctx: Context) {
+            val p = Prefs(ctx)
+            val n = Notification.Builder(ctx, CH_END)
+                .setSmallIcon(R.drawable.ic_timer)
+                .setContentTitle("⏰ Tempo acabado: ${p.doName}")
+                .setContentText("Já está? Carrega em Feito, ou dá mais 5 minutos.")
+                .setContentIntent(open(ctx))
+                .actions(ctx)
+                .setAutoCancel(true)
+                .build()
+            try { ctx.getSystemService(NotificationManager::class.java).notify(NOTIF_END, n) } catch (_: Exception) {}
+        }
+    }
+}
+
+/** O ecrã do "Estou a fazer": escolher o tempo, e depois o círculo a encolher. */
+class DoActivity : Activity() {
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var prefs: Prefs
+    private var disk: TimerDisk? = null
+    private var left: android.widget.TextView? = null
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        prefs = Prefs(this)
+        show()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        show()
+    }
+
+    private fun page(build: LinearLayout.() -> Unit) {
+        val col = Ui.column(this, 18).apply {
+            setBackgroundColor(Ui.BG)
+            gravity = Gravity.CENTER_HORIZONTAL
+            build()
+        }
+        Ui.applyInsets(col, Ui.dp(this, 24))
+        setContentView(ScrollView(this).apply { isFillViewport = true; setBackgroundColor(Ui.BG); addView(col) })
+    }
+
+    private fun show() {
+        handler.removeCallbacks(tick)
+        if (prefs.doRunning) running() else setup()
+    }
+
+    private fun setup() {
+        val name0 = intent.getStringExtra(EXTRA_NAME).orEmpty()
+        val key = intent.getStringExtra(EXTRA_KEY).orEmpty()
+        val day = intent.getStringExtra(EXTRA_DAY)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
+        var minutes = prefs.doMinutes
+        page {
+            addView(Ui.text(context, "Estou a fazer", 15f, Ui.MUTED).apply { gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(-1, -2))
+            val til = TextInputLayout(context).apply { hint = "O que vais fazer?" }
+            val name = TextInputEditText(til.context).apply {
+                setText(name0); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+                textSize = 22f
+            }
+            til.addView(name)
+            if (key.isBlank()) addView(til, LinearLayout.LayoutParams(-1, -2))
+            else addView(Ui.text(context, name0, 28f, bold = true).apply { gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(-1, -2))
+            addView(Ui.text(context, "Quanto tempo tens para acabar?", 18f).apply { gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(-1, -2))
+            addView(ChipGroup(context).apply {
+                isSingleSelection = true
+                isSelectionRequired = true
+                for (m in PRESETS) addView(Chip(context).apply {
+                    text = "$m min"; isCheckable = true; isChecked = m == minutes
+                    setOnClickListener { minutes = m }
+                })
+                if (minutes !in PRESETS) minutes = 15.also { (getChildAt(PRESETS.indexOf(15)) as Chip).isChecked = true }
+            })
+            val voice = com.google.android.material.materialswitch.MaterialSwitch(context).apply {
+                text = "Lembrar em voz alta de 5 em 5 min"; isChecked = prefs.doVoice; textSize = 16f
+            }
+            addView(voice, LinearLayout.LayoutParams(-1, -2))
+            if (key.isNotBlank()) addView(Ui.text(context, "Acabar dentro do tempo dá +${Tasks.ON_TIME_POINTS} pontos.",
+                14f, Ui.MUTED).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+            addView(Ui.button(context, "Começar") {
+                val n = if (key.isBlank()) name.text?.toString()?.trim().orEmpty() else name0
+                if (n.isEmpty()) { Toast.makeText(context, "Escreve o que vais fazer.", Toast.LENGTH_SHORT).show(); return@button }
+                DoService.start(this@DoActivity, n, key, day, minutes, voice.isChecked)
+                show()
+            }, LinearLayout.LayoutParams(-1, Ui.dp(context, 56)))
+        }
+    }
+
+    private fun running() {
+        val key = prefs.doKey
+        val day = runCatching { LocalDate.parse(prefs.doDay) }.getOrDefault(LocalDate.now())
+        val occ = if (key.isBlank()) null else prefs.occurrencesOn(day).firstOrNull { it.key == key }
+        page {
+            addView(Ui.text(context, prefs.doName, 26f, bold = true).apply { gravity = Gravity.CENTER },
+                LinearLayout.LayoutParams(-1, -2))
+            val d = TimerDisk(context)
+            disk = d
+            val size = Ui.dp(context, 260)
+            addView(d, LinearLayout.LayoutParams(size, size).apply { gravity = Gravity.CENTER_HORIZONTAL })
+            val t = Ui.text(context, "", 40f, bold = true).apply { gravity = Gravity.CENTER }
+            left = t
+            addView(t, LinearLayout.LayoutParams(-1, -2))
+            // Passos da missão, para ires marcando.
+            if (occ != null && occ.mission.steps.isNotEmpty()) addView(Ui.card(context).apply {
+                occ.mission.steps.forEachIndexed { i, s ->
+                    addView(com.google.android.material.checkbox.MaterialCheckBox(context).apply {
+                        text = s; textSize = 17f; isChecked = prefs.isStepDone(key, i, day)
+                        setOnCheckedChangeListener { _, v ->
+                            val pts = Tasks.setStepDone(context, key, i, day, v)
+                            if (pts > 0) Toast.makeText(context, "+$pts pontos", Toast.LENGTH_SHORT).show()
+                        }
+                    })
+                }
+            }, LinearLayout.LayoutParams(-1, -2))
+            addView(Ui.button(context, "Feito ✓") {
+                val msg = DoService.complete(this@DoActivity)
+                handler.removeCallbacks(tick)
+                page {
+                    addView(View(context), LinearLayout.LayoutParams(1, Ui.dp(context, 120)))
+                    addView(Ui.text(context, "🎉", 72f).apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+                    addView(Ui.text(context, msg ?: "Feito!", 24f, bold = true).apply { gravity = Gravity.CENTER },
+                        LinearLayout.LayoutParams(-1, -2))
+                }
+                handler.postDelayed({ finish() }, 2_500L)
+            }, LinearLayout.LayoutParams(-1, Ui.dp(context, 56)))
+            addView(Ui.row(context, 10).apply {
+                addView(Ui.button(context, "+5 min", primary = false) { DoService.more(this@DoActivity); show() },
+                    LinearLayout.LayoutParams(0, Ui.dp(context, 52), 1f))
+                addView(Ui.button(context, "Parar", primary = false) { DoService.stop(this@DoActivity); finish() },
+                    LinearLayout.LayoutParams(0, Ui.dp(context, 52), 1f))
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
+        handler.post(tick)
+    }
+
+    private val tick = object : Runnable {
+        override fun run() {
+            if (!prefs.doRunning) { finish(); return }
+            val now = System.currentTimeMillis()
+            val total = (prefs.doUntil - prefs.doStart).coerceAtLeast(1L)
+            val rest = prefs.doUntil - now
+            disk?.fraction = (rest.toFloat() / total).coerceIn(0f, 1f)
+            val s = kotlin.math.abs(rest) / 1000L
+            left?.text = (if (rest < 0) "+" else "") + "%d:%02d".format(s / 60, s % 60)
+            left?.setTextColor(if (rest < 0) Ui.ACCENT else Ui.TEXT)
+            handler.postDelayed(this, 1_000L)
+        }
+    }
+
+    override fun onDestroy() {
+        handler.removeCallbacks(tick)
+        super.onDestroy()
+    }
+
+    companion object {
+        private const val EXTRA_NAME = "nome"
+        private const val EXTRA_KEY = "chave"
+        private const val EXTRA_DAY = "dia"
+        val PRESETS = listOf(5, 10, 15, 20, 30, 45, 60)
+
+        fun intent(ctx: Context, name: String, key: String = "", day: LocalDate = LocalDate.now()): Intent =
+            Intent(ctx, DoActivity::class.java)
+                .putExtra(EXTRA_NAME, name).putExtra(EXTRA_KEY, key).putExtra(EXTRA_DAY, day.toString())
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+}
+
+/** Círculo vermelho que vai encolhendo como um relógio de cozinha: a fatia é o tempo que falta. */
+class TimerDisk(ctx: Context) : View(ctx) {
+    private val track = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.CARD2 }
+    private val wedge = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.ACCENT }
+    private val ticks = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Ui.MUTED; strokeWidth = 3f }
+    private val box = RectF()
+    var fraction = 1f
+        set(v) { field = v; invalidate() }
+
+    override fun onDraw(canvas: Canvas) {
+        val r = minOf(width, height) / 2f
+        val cx = width / 2f
+        val cy = height / 2f
+        canvas.drawCircle(cx, cy, r, track)
+        val inner = r * 0.9f
+        box.set(cx - inner, cy - inner, cx + inner, cy + inner)
+        // do meio-dia para a esquerda: a fatia encolhe no sentido dos ponteiros
+        canvas.drawArc(box, -90f, -360f * fraction, true, wedge)
+        for (i in 0 until 12) {
+            val a = Math.toRadians(i * 30.0)
+            val x1 = cx + (r * 0.92f) * Math.sin(a).toFloat()
+            val y1 = cy - (r * 0.92f) * Math.cos(a).toFloat()
+            val x2 = cx + r * Math.sin(a).toFloat()
+            val y2 = cy - r * Math.cos(a).toFloat()
+            canvas.drawLine(x1, y1, x2, y2, ticks)
+        }
+        canvas.drawCircle(cx, cy, r * 0.06f, ticks)
+    }
+}

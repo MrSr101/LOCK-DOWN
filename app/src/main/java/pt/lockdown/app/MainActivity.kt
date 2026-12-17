@@ -84,10 +84,23 @@ class MainActivity : AppCompatActivity() {
                 tab = item.itemId; render(); true
             }
         }
+        // Em cima: o título do separador e o botão do assistente.
+        val top = Ui.row(this, 0).apply {
+            addView(header, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_chat)
+                setColorFilter(Ui.TEXT)
+                contentDescription = "Assistente"
+                val p = Ui.dp(context, 10); setPadding(p, p, p, p)
+                setOnClickListener { startActivity(Intent(context, AssistantActivity::class.java)) }
+            }, LinearLayout.LayoutParams(Ui.dp(this@MainActivity, 48), Ui.dp(this@MainActivity, 48)).apply {
+                marginEnd = Ui.dp(this@MainActivity, 12)
+            })
+        }
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Ui.BG)
-            addView(header, LinearLayout.LayoutParams(-1, -2))
+            addView(top, LinearLayout.LayoutParams(-1, -2))
             addView(container, LinearLayout.LayoutParams(-1, 0, 1f))
             addView(nav, LinearLayout.LayoutParams(-1, -2))
             setOnApplyWindowInsetsListener { v, insets ->
@@ -117,6 +130,7 @@ class MainActivity : AppCompatActivity() {
         val section = i.getIntExtra(EXTRA_SECTION, -1)
         if (section >= 0 && i.getIntExtra(EXTRA_TAB, 0) == TAB_DESPERTAR) alarmSection = section
         if (section >= 0 && i.getIntExtra(EXTRA_TAB, 0) == TAB_DEFINICOES) settingsSection = section
+        if (section >= 0 && i.getIntExtra(EXTRA_TAB, 0) == TAB_TREINO) trainingSection = section
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -143,6 +157,7 @@ class MainActivity : AppCompatActivity() {
         Scheduler.scheduleWatchdog(this)
         Scheduler.scheduleAlarm(this)
         Gym.register(this)
+        prefs.seedDefaultSteps()
         render()
         refreshHealthState()
         scope.launch { if (Updater.check(this@MainActivity, force = false) is Updater.Result.Installing) toast("A atualizar o LOCK Down…") }
@@ -246,6 +261,20 @@ class MainActivity : AppCompatActivity() {
                 if (Duolingo.isInstalled(context)) addView(W.button(context, "Abrir Duolingo") { Duolingo.open(context) })
                 else addView(W.body(context, "O Duolingo não está instalado."))
             }
+        })
+
+        // Leitura: páginas + resumo verificado
+        page.addView(W.card(this) {
+            val book = BookStore(context).book
+            addView(W.title(context, "📖 Leitura", "Lê e ganha ${Reading.POINTS_PER_PAGE} pontos por página (até " +
+                "${Reading.MAX_PAGES_DAY} páginas por dia).\n\nDepois de leres, dizes até que página chegaste e resumes essa " +
+                "parte. O resumo tem de ser a sério: português, com o tamanho certo para as páginas, sem repetições, sem " +
+                "copiar a sinopse e a falar do livro. Com a chave Gemini (Definições › Assistente), a IA também confirma."))
+            addView(W.body(context, book?.let { "${it.title} · página ${it.page}" + if (it.pages > 0) " de ${it.pages}" else "" }
+                ?: "Ainda sem livro.", muted = book == null))
+            addView(W.button(context, if (book == null) "Escolher livro" else "Registar leitura", R.drawable.ic_check) {
+                startActivity(Intent(context, ReadingActivity::class.java))
+            })
         })
 
         // Treino caseiro
@@ -1010,6 +1039,9 @@ class MainActivity : AppCompatActivity() {
                     muted = !all).apply { if (all) setTextColor(Ui.OK) })
                 for (o in todays) addView(missionCheckRow(o, today))
             }
+            addView(W.button(context, "Estou a fazer outra coisa", R.drawable.ic_timer, outlined = true) {
+                startActivity(DoActivity.intent(context, ""))
+            })
         })
         page.addView(W.label(this, "Todas as missões"))
         val all = prefs.missions
@@ -1018,22 +1050,47 @@ class MainActivity : AppCompatActivity() {
         return page
     }
 
-    private fun missionCheckRow(o: Occ, day: java.time.LocalDate): View = Ui.row(this, 8).apply {
+    private fun missionCheckRow(o: Occ, day: java.time.LocalDate): View = Ui.column(this, 2).apply {
         val done = prefs.isDone(o, day)
-        val box = com.google.android.material.checkbox.MaterialCheckBox(context).apply {
-            isChecked = done
-            setOnCheckedChangeListener { _, v ->
-                if (Reminders.setDone(context, o.key, day, v)) toast("🎉 Todas feitas! +${Reminders.BONUS_POINTS} pontos")
-                BlockService.start(context)
-                render()
+        addView(Ui.row(context, 8).apply {
+            val box = com.google.android.material.checkbox.MaterialCheckBox(context).apply {
+                isChecked = done
+                setOnCheckedChangeListener { _, v ->
+                    val r = Tasks.setMissionDone(context, o.key, day, v)
+                    r.text()?.let { toast(it) }
+                    if (v && prefs.doKey == o.key) DoService.stop(context)
+                    BlockService.start(context)
+                    render()
+                }
             }
+            addView(box)
+            addView(Ui.text(context, o.mission.name, 17f, if (done) Ui.MUTED else Ui.TEXT, bold = !done).apply {
+                if (done) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(Ui.text(context, o.time, 14f, Ui.MUTED))
+            // ▶ "Estou a fazer": tempo à escolha, círculo a encolher e lembretes em voz alta.
+            if (!done) addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_timer)
+                setColorFilter(if (prefs.doKey == o.key && prefs.doRunning) Ui.OK else Ui.ACCENT)
+                contentDescription = "Estou a fazer"
+                val p = Ui.dp(context, 8); setPadding(p, p, p, p)
+                setOnClickListener { startActivity(DoActivity.intent(context, o.mission.name, o.key, day)) }
+            }, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
+            setOnClickListener { box.toggle() }
+        })
+        // Passos pequenos (cada um dá pontos).
+        if (!done) o.mission.steps.forEachIndexed { i, s ->
+            val stepDone = prefs.isStepDone(o.key, i, day)
+            addView(com.google.android.material.checkbox.MaterialCheckBox(context).apply {
+                text = s; textSize = 15f; isChecked = stepDone
+                setTextColor(if (stepDone) Ui.MUTED else Ui.TEXT)
+                setOnCheckedChangeListener { _, v ->
+                    val pts = Tasks.setStepDone(context, o.key, i, day, v)
+                    if (pts > 0) toast("+$pts pontos")
+                    render()
+                }
+            }, LinearLayout.LayoutParams(-1, -2).apply { marginStart = Ui.dp(context, 36) })
         }
-        addView(box)
-        addView(Ui.text(context, o.mission.name, 17f, if (done) Ui.MUTED else Ui.TEXT, bold = !done).apply {
-            if (done) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
-        }, LinearLayout.LayoutParams(0, -2, 1f))
-        addView(Ui.text(context, o.time, 14f, Ui.MUTED))
-        setOnClickListener { box.toggle() }
     }
 
     private fun timeLine(t: MTime) = "⏰ %02d:%02d · %s".format(t.hour, t.min, if (t.days.isEmpty()) "Só hoje" else daysText(t.days))
@@ -1041,6 +1098,7 @@ class MainActivity : AppCompatActivity() {
     private fun missionCard(m: Mission) = W.card(this) {
         addView(Ui.text(context, m.name, 20f, bold = true))
         for (t in m.times.sortedBy { it.minute }) addView(Ui.text(context, timeLine(t), 14f, Ui.MUTED))
+        if (m.steps.isNotEmpty()) addView(Ui.text(context, "${m.steps.size} passos: " + m.steps.joinToString(" · "), 14f, Ui.MUTED))
     }.apply { setOnClickListener { editMission(m) } }
 
     private fun editMission(existing: Mission?) {
@@ -1054,6 +1112,16 @@ class MainActivity : AppCompatActivity() {
         }
         til.addView(name)
         view.addView(til, LinearLayout.LayoutParams(-1, -2))
+        val stepsBox = TextInputLayout(this).apply { hint = "Passos pequenos (um por linha)" }
+        val steps = TextInputEditText(stepsBox.context).apply {
+            setText(existing?.steps.orEmpty().joinToString("\n"))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            minLines = 2
+        }
+        stepsBox.addView(steps)
+        view.addView(stepsBox, LinearLayout.LayoutParams(-1, -2))
+        view.addView(Ui.text(this, "Cada passo feito dá +${Tasks.STEP_POINTS} pontos e a missão +${Tasks.MISSION_POINTS} " +
+            "(às vezes a dobrar 🎁).", 13f, Ui.MUTED))
         view.addView(Ui.text(this, "Cada hora tem os seus dias. Sem dias escolhidos, é só para hoje.", 13f, Ui.MUTED))
         val list = Ui.column(this, 12)
         view.addView(list, LinearLayout.LayoutParams(-1, -2))
@@ -1110,7 +1178,8 @@ class MainActivity : AppCompatActivity() {
                 if (n.isEmpty()) { toast("Escreve o nome da missão."); return@setPositiveButton }
                 val clean = times.map { it.copy(minute = it.minute.coerceIn(0, 24 * 60 - 1)) }.distinct()
                 val once = if (clean.any { it.days.isEmpty() }) java.time.LocalDate.now().toString() else ""
-                prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, clean, once))
+                val stepList = steps.text?.toString().orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(12)
+                prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, clean, once, stepList))
                 Reminders.scheduleNext(this); render()
             }
             .setNegativeButton("Cancelar", null)
@@ -1390,7 +1459,42 @@ class MainActivity : AppCompatActivity() {
                 }, waiting > 0)
             },
             Category(R.drawable.ic_delete, "Limpeza", "Apps que já não usas", false),
+            Category(R.drawable.ic_chat, "Assistente", if (Gemini.ready(this)) "Chave Gemini guardada ✓"
+                else "Falta a chave Gemini (grátis)", false),
         )
+    }
+
+    /** Chave do Gemini: o assistente e a verificação dos resumos da leitura usam-na. */
+    private fun aiPage(page: LinearLayout) {
+        page.addView(W.card(this) {
+            val on = Gemini.ready(context)
+            addView(W.statusDot(context, on, if (on) "Chave Gemini guardada" else "Sem chave Gemini",
+                help = "O assistente (💬 lá em cima) e a verificação dos resumos da leitura usam o Gemini da Google.\n\n" +
+                    "A chave é grátis: no Google AI Studio entra com a tua conta Google, carrega em \"Create API key\" e " +
+                    "copia-a para aqui. Fica só neste telemóvel. O que escreves ao assistente e os resumos vão para a " +
+                    "Google para ter resposta."))
+            addView(W.button(context, "Abrir o Google AI Studio", outlined = true) {
+                tryStart { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(Gemini.KEY_URL))) }
+            })
+            val til = TextInputLayout(context).apply { hint = if (on) "Nova chave (para trocar)" else "Cola aqui a chave" }
+            val k = TextInputEditText(til.context).apply {
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            til.addView(k)
+            addView(til, LinearLayout.LayoutParams(-1, -2))
+            addView(W.button(context, "Guardar chave") {
+                val key = k.text?.toString()?.trim().orEmpty()
+                if (key.length < 20) { toast("Isto não parece uma chave."); return@button }
+                prefs.geminiKey = key; prefs.geminiModel = null
+                toast("Chave guardada ✓"); render()
+            })
+            if (on) addView(W.button(context, "Apagar a chave", R.drawable.ic_delete, outlined = true) {
+                prefs.geminiKey = ""; prefs.geminiModel = null; render()
+            })
+            addView(W.button(context, "Abrir o assistente", R.drawable.ic_chat, outlined = true) {
+                startActivity(Intent(context, AssistantActivity::class.java))
+            })
+        })
     }
 
     private var cleanupCache: List<AppUse>? = null
@@ -1526,6 +1630,7 @@ class MainActivity : AppCompatActivity() {
         when (settingsSection) {
             SETTINGS_LINKS -> linksPage(page)
             SETTINGS_CLEAN -> cleanupPage(page)
+            SETTINGS_AI -> aiPage(page)
             3 -> {
                 page.addView(W.card(this) {
                     addView(W.stepper(context, "Avisar antes (horas)", "${prefs.missionPreHours}",
@@ -1720,6 +1825,7 @@ class MainActivity : AppCompatActivity() {
         /** Definições › Ligações (a 6.ª categoria). */
         const val SETTINGS_LINKS = 5
         const val SETTINGS_CLEAN = 6
+        const val SETTINGS_AI = 7
         private const val REQ_CAMERA = 14
         private const val REQ_NOTIF = 10
         private const val REQ_HEALTH = 11
@@ -1748,7 +1854,10 @@ class MainActivity : AppCompatActivity() {
         private const val HELP_MISSIONS = "As tuas tarefas. Cada missão pode ter várias horas, cada uma nos seus dias.\n\n" +
             "Avisos: de hora a hora antes (3 h antes, muda em Definições › Missões), à hora certa com o botão Feito, " +
             "de 30 em 30 min durante 2 h e depois de 5 em 5 min até fazeres (ou até à hora de deitar).\n\n" +
-            "Todas as missões do dia feitas = +1000 pontos (100 min de apps).\n\n" +
+            "Pontos: cada missão feita +50 (às vezes a dobrar, sem avisar 🎁), cada passo +20, acabar dentro do tempo " +
+            "que escolheste em ▶ +30. Todas as missões do dia feitas = +1000 pontos (100 min de apps).\n\n" +
+            "▶ (Estou a fazer): escolhes quanto tempo tens, vês o tempo a encolher e a app lembra-te em voz alta de " +
+            "5 em 5 minutos.\n\n" +
             "Toca numa missão para mudar o nome, as horas ou os dias."
         private const val HELP_BED = "À hora de deitar peço para pores o telemóvel a carregar longe da cama e volto a " +
             "lembrar de 10 em 10 minutos (durante 2 horas) até o ligares ao carregador. Cada noite a carregar conta " +

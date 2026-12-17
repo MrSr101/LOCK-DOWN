@@ -44,6 +44,8 @@ data class Mission(
     val name: String,
     val times: List<MTime>,
     val once: String = "",
+    /** Passos pequenos dentro da missão (cada um dá pontos). */
+    val steps: List<String> = emptyList(),
 ) {
     /** Horas (minuto do dia) em que esta missão conta no dia [d]. */
     fun timesOn(d: LocalDate): List<Int> = times.filter {
@@ -52,8 +54,9 @@ data class Mission(
 
     val isOnce get() = times.all { it.days.isEmpty() }
 
-    fun encode() = listOf(id, name.replace("|", " ").replace(";", " ").replace("/", " "),
-        times.joinToString("/") { t -> t.days.sorted().joinToString(",") + "@" + t.minute }, once).joinToString("|")
+    fun encode() = listOf(id, clean(name),
+        times.joinToString("/") { t -> t.days.sorted().joinToString(",") + "@" + t.minute }, once,
+        steps.map { clean(it).replace("~", " ").trim() }.filter { it.isNotEmpty() }.joinToString("~")).joinToString("|")
 
     companion object {
         fun decode(s: String): Mission? {
@@ -64,23 +67,28 @@ data class Mission(
                 f.size >= 6 -> Mission(f[0].toIntOrNull() ?: return null, f[1],
                     listOf(MTime(days(f[2]), (f[3].toIntOrNull() ?: return null) * 60 + (f[4].toIntOrNull() ?: return null))),
                     f[5])
-                f.size == 4 -> Mission(f[0].toIntOrNull() ?: return null, f[1],
+                f.size == 4 || f.size == 5 -> Mission(f[0].toIntOrNull() ?: return null, f[1],
                     f[2].split('/').mapNotNull { t ->
                         val g = t.split('@')
                         if (g.size != 2) null else MTime(days(g[0]), g[1].toIntOrNull() ?: return@mapNotNull null)
-                    }, f[3])
+                    }, f[3], f.getOrNull(4)?.split('~')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList())
                 else -> null
             }
         }
+
+        private fun clean(s: String) = s.replace("|", " ").replace(";", " ").replace("/", " ")
 
         private val WEEKDAYS = setOf(1, 2, 3, 4, 5)
         private val ALL = (1..7).toSet()
 
         /** As missões que o David pediu, para começar. */
         val DEFAULTS = listOf(
-            Mission(1, "Levar os irmãos", listOf(MTime(WEEKDAYS, 8 * 60))),
-            Mission(2, "Limpar a cozinha", listOf(MTime(ALL, 19 * 60))),
-            Mission(3, "Levar o lixo", listOf(MTime(ALL, 21 * 60))),
+            Mission(1, "Levar os irmãos", listOf(MTime(WEEKDAYS, 8 * 60)),
+                steps = listOf("Mochilas prontas", "Casacos e sapatos", "Sair de casa")),
+            Mission(2, "Limpar a cozinha", listOf(MTime(ALL, 19 * 60)),
+                steps = listOf("Loiça na máquina ou lavada", "Bancada e fogão limpos", "Varrer o chão")),
+            Mission(3, "Levar o lixo", listOf(MTime(ALL, 21 * 60)),
+                steps = listOf("Fechar os sacos", "Levar ao contentor")),
         )
     }
 }
@@ -614,6 +622,44 @@ class Prefs(ctx: Context) {
     }
 
     fun deleteMission(id: Int) { missions = missions.filter { it.id != id } }
+
+    /** Uma vez: as missões que vieram de origem recebem os passos sugeridos. */
+    fun seedDefaultSteps() {
+        if (bool("stepsSeeded", false)) return
+        put("stepsSeeded", true)
+        if (str("missions") == null) return
+        missions = missions.map { m ->
+            val d = Mission.DEFAULTS.firstOrNull { it.id == m.id && it.name == m.name }
+            if (d != null && m.steps.isEmpty()) m.copy(steps = d.steps) else m
+        }
+    }
+
+    private val stepsDone: Set<String> get() = p.getStringSet("stepsDone", emptySet()) ?: emptySet()
+    fun isStepDone(key: String, i: Int, d: LocalDate) = "$key#$i@$d" in stepsDone
+    fun setStepDone(key: String, i: Int, d: LocalDate, done: Boolean) {
+        val cut = LocalDate.now().minusDays(70).toString()
+        val keep = stepsDone.filter { it.substringAfter('@') >= cut }.toMutableSet()
+        if (done) keep.add("$key#$i@$d") else keep.remove("$key#$i@$d")
+        p.edit().putStringSet("stepsDone", keep).apply()
+    }
+
+    /** Pontos já dados por cada coisa (missão, passo, a tempo), para os tirar se desmarcares. */
+    private val given: Set<String> get() = p.getStringSet("ptsGiven", emptySet()) ?: emptySet()
+    fun givenFor(id: String): Int? = given.firstOrNull { it.substringBeforeLast('=') == id }?.substringAfterLast('=')?.toIntOrNull()
+    fun setGiven(id: String, pts: Int?) {
+        val cut = LocalDate.now().minusDays(70).toString()
+        val keep = given.filter { it.substringBeforeLast('=') != id && it.substringBeforeLast('=').substringAfterLast('@') >= cut }
+            .toMutableSet()
+        if (pts != null) keep.add("$id=$pts")
+        p.edit().putStringSet("ptsGiven", keep).apply()
+    }
+    /** Quantas vezes já calhou a recompensa surpresa. */
+    var surprises: Int
+        get() = int("surprises", 0)
+        set(v) = put("surprises", v)
+    var stepsTotal: Int
+        get() = int("stepsTotal", 0)
+        set(v) = put("stepsTotal", v)
     fun newMissionId() = (missions.maxOfOrNull { it.id } ?: 0) + 1
 
     /** Todas as vezes de todas as missões no dia [d], por hora. */
@@ -696,6 +742,47 @@ class Prefs(ctx: Context) {
     val nightStreak get() = Streaks.current(chargedNights)
     val bestNightStreak get() = maxOf(Streaks.best(chargedNights), int("bestNightStreak", 0))
 
+    // ---------- Gemini (assistente e leitura) ----------
+
+    /** Chave grátis do Google AI Studio, só neste telemóvel. */
+    var geminiKey: String
+        get() = str("geminiKey").orEmpty()
+        set(v) = put("geminiKey", v.trim())
+    var geminiModel: String?
+        get() = str("geminiModel")
+        set(v) = put("geminiModel", v)
+
+    // ---------- "Estou a fazer" (temporizador de tarefa) ----------
+
+    /** Missão (chave da vez) a ser feita agora; "" = tarefa livre. */
+    var doKey: String
+        get() = str("doKey").orEmpty()
+        set(v) = put("doKey", v)
+    var doDay: String
+        get() = str("doDay").orEmpty()
+        set(v) = put("doDay", v)
+    var doName: String
+        get() = str("doName").orEmpty()
+        set(v) = put("doName", v)
+    var doStart: Long
+        get() = long("doStart")
+        set(v) = put("doStart", v)
+    /** Quando acaba o tempo escolhido (0 = nada a correr). */
+    var doUntil: Long
+        get() = long("doUntil")
+        set(v) = put("doUntil", v)
+    /** Hora a que o tempo acabou mesmo (para o "a tempo"), 0 = ainda não. */
+    var doEnded: Long
+        get() = long("doEnded")
+        set(v) = put("doEnded", v)
+    var doVoice: Boolean
+        get() = bool("doVoice", true)
+        set(v) = put("doVoice", v)
+    var doMinutes: Int
+        get() = int("doMinutes", 15)
+        set(v) = put("doMinutes", v.coerceIn(1, 180))
+    val doRunning get() = doStart > 0L
+
     // ---------- Manhã ----------
 
     /** Luz ao acordar: o ecrã clareia devagar nos 10 minutos antes do alarme. */
@@ -721,7 +808,7 @@ class Prefs(ctx: Context) {
         set(v) = put("ringSince", v)
 
     /** Tira pontos (e os minutos que valem). Os "pontos hoje" podem ficar negativos. */
-    fun losePoints(points: Int) = synchronized(BANK) {
+    fun losePoints(points: Int, penalty: Boolean = true) = synchronized(BANK) {
         if (points <= 0) return@synchronized
         bankMs -= points * 6_000L
         val today = today()
@@ -729,7 +816,9 @@ class Prefs(ctx: Context) {
         put("pointsDay", today)
         put("pointsToday", before - points)
         addDay("pts", LocalDate.now(), -points.toLong())
-        addDay("lost", LocalDate.now(), points.toLong())
+        if (penalty) addDay("lost", LocalDate.now(), points.toLong())
+        // desmarcar o que deu pontos também os tira do total (não dá para ganhar duas vezes)
+        else put("totalPoints", (totalPoints - points).coerceAtLeast(0))
     }
 
     /** Primeiro passo: sair de casa e abrir o Duolingo logo depois de acordar dão pontos. */
