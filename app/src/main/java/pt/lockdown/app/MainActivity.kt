@@ -24,6 +24,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
+import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.PermissionController
 import com.google.android.material.bottomnavigation.BottomNavigationView
 import com.google.android.material.button.MaterialButton
@@ -61,6 +62,8 @@ class MainActivity : AppCompatActivity() {
     private val scope = MainScope()
     private var tab = TAB_TREINO
     private var healthConnected = false
+    /** Estado do Health Connect para o "Está tudo a funcionar?" (null = ainda a ver). */
+    private var healthInfo: Checkup.HealthInfo? = null
     /** Secções que abriste ou fechaste (fechadas por defeito); assim não fecham ao redesenhar. */
     private val sectionOpen = mutableMapOf<String, Boolean>()
 
@@ -575,9 +578,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun refreshHealthState() {
-        if (!HealthSync.available(this)) return
+        if (!HealthSync.available(this)) { healthInfo = Checkup.HealthInfo(false, false, false); return }
         scope.launch {
             val ok = try { HealthSync.hasPermissions(this@MainActivity) } catch (_: Exception) { false }
+            val bg = try {
+                HealthSync.BACKGROUND in HealthConnectClient.getOrCreate(this@MainActivity).permissionController.getGrantedPermissions()
+            } catch (_: Exception) { false }
+            val info = Checkup.HealthInfo(true, ok, bg)
+            if (info != healthInfo) { healthInfo = info; if (tab == TAB_DEFINICOES) render() }
             val sleepOk = try { HealthSync.hasSleep(this@MainActivity) } catch (_: Exception) { false }
             if (sleepOk != sleepConnected) { sleepConnected = sleepOk; render() }
             if (ok && prefs.healthSince == 0L) prefs.healthSince = System.currentTimeMillis()
@@ -2064,6 +2072,9 @@ class MainActivity : AppCompatActivity() {
             Category(R.drawable.ic_delete, "Limpeza", "Apps que já não usas", false),
             Category(R.drawable.ic_chat, "Assistente", if (Gemini.ready(this)) "Chave Gemini guardada ✓"
                 else "Falta a chave Gemini (grátis)", false),
+            Checkup.summary(Checkup.items(this, healthInfo)).let { (s, bad) ->
+                Category(R.drawable.ic_check, "Está tudo a funcionar?", s, bad)
+            },
         )
     }
 
@@ -2255,6 +2266,72 @@ class MainActivity : AppCompatActivity() {
         d.show()
     }
 
+    /** Definições › Está tudo a funcionar?: cada fonte a verde, amarelo, vermelho ou cinzento. */
+    private fun checkPage(page: LinearLayout) {
+        val items = Checkup.items(this, healthInfo)
+        val (summary, bad) = Checkup.summary(items)
+        page.addView(W.statusDot(this, !bad, summary))
+        page.addView(W.card(this) {
+            items.forEach { item ->
+                addView(Ui.row(context, 12).apply {
+                    gravity = android.view.Gravity.TOP
+                    setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 6))
+                    addView(Ui.text(context, "●", 18f, when (item.state) {
+                        Checkup.State.OK -> Ui.OK
+                        Checkup.State.WARN -> WARN
+                        Checkup.State.BAD -> Ui.ACCENT
+                        Checkup.State.OFF -> Ui.MUTED
+                    }))
+                    addView(Ui.column(context, 2).apply {
+                        addView(Ui.text(context, item.title, 16f, bold = true))
+                        addView(Ui.text(context, item.detail, 13f, Ui.MUTED))
+                    }, LinearLayout.LayoutParams(0, -2, 1f))
+                    val fix = item.fix
+                    if (fix != null && item.state != Checkup.State.OK) {
+                        addView(W.button(context, item.fixLabel, outlined = true) { applyFix(fix) }.apply {
+                            minHeight = Ui.dp(context, 36); minimumHeight = Ui.dp(context, 36)
+                            insetTop = 0; insetBottom = 0
+                        }, LinearLayout.LayoutParams(-2, -2))
+                    }
+                })
+            }
+        })
+        page.addView(W.button(this, "Ver outra vez", outlined = true) {
+            refreshHealthState()
+            render()
+            toast("Verificado agora")
+        })
+    }
+
+    private fun applyFix(fix: Checkup.Fix) = tryStart {
+        val pkg = Uri.parse("package:$packageName")
+        when (fix) {
+            Checkup.Fix.USAGE -> startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS, pkg))
+            Checkup.Fix.OVERLAY -> startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg))
+            Checkup.Fix.NOTIFS -> startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+            Checkup.Fix.EXACT -> startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, pkg))
+            Checkup.Fix.FULLSCREEN -> if (Build.VERSION.SDK_INT >= 34)
+                startActivity(Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, pkg))
+            Checkup.Fix.BATTERY -> {
+                @Suppress("BatteryLife")
+                startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, pkg))
+            }
+            Checkup.Fix.LOCATION -> requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION), REQ_LOCATION_CHECK)
+            Checkup.Fix.BG_LOCATION -> requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+            Checkup.Fix.LOCATION_ON -> startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS))
+            Checkup.Fix.HEALTH -> requestHealth()
+            Checkup.Fix.HEALTH_INSTALL -> startActivity(Intent(HealthConnectClient.ACTION_HEALTH_CONNECT_SETTINGS))
+            Checkup.Fix.GYM_PLACE -> { sectionOpen["def:ginasio"] = true; openSettings(2) }
+            Checkup.Fix.GEMINI -> openSettings(SETTINGS_AI)
+            Checkup.Fix.INSTALL_UPDATES -> startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, pkg))
+            Checkup.Fix.DUOLINGO_INSTALL -> startActivity(Intent(Intent.ACTION_VIEW,
+                Uri.parse("market://details?id=${Duolingo.PACKAGE}")))
+            Checkup.Fix.LINKS -> openSettings(SETTINGS_LINKS)
+        }
+    }
+
     private fun settingsTab(): View {
         val page = W.page(this)
         if (settingsSection < 0) {
@@ -2271,8 +2348,27 @@ class MainActivity : AppCompatActivity() {
                     }, LinearLayout.LayoutParams(-2, -2))
                 })
             })
+            val cats = categories()
+            // Verificação geral por cima de tudo (pedido do David: saber se cada fonte de pontos funciona).
+            cats[SETTINGS_CHECK].let { c ->
+                page.addView(W.card(this, highlight = c.warn) {
+                    addView(Ui.row(context, 14).apply {
+                        addView(ImageView(context).apply {
+                            setImageResource(c.icon)
+                            setColorFilter(if (c.warn) Ui.ACCENT else Ui.OK)
+                        }, LinearLayout.LayoutParams(Ui.dp(context, 26), Ui.dp(context, 26)))
+                        val texts = Ui.column(context, 2)
+                        texts.addView(Ui.text(context, c.title, 18f, bold = true))
+                        texts.addView(Ui.text(context, c.summary, 14f, if (c.warn) Ui.ACCENT else Ui.OK))
+                        addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
+                        addView(Ui.text(context, "›", 26f, Ui.MUTED))
+                        setOnClickListener { settingsSection = SETTINGS_CHECK; render() }
+                    })
+                })
+            }
             page.addView(W.card(this) {
-                categories().forEachIndexed { i, c ->
+                cats.forEachIndexed { i, c ->
+                    if (i == SETTINGS_CHECK) return@forEachIndexed
                     addView(Ui.row(context, 14).apply {
                         setPadding(0, Ui.dp(context, 8), 0, Ui.dp(context, 8))
                         addView(ImageView(context).apply {
@@ -2297,9 +2393,11 @@ class MainActivity : AppCompatActivity() {
         page.addView(W.title(this, categories()[settingsSection].title, when (settingsSection) {
             0 -> HELP_PERMS
             SETTINGS_LINKS -> HELP_LINKS
+            SETTINGS_CHECK -> HELP_CHECK
             else -> null
         }))
         when (settingsSection) {
+            SETTINGS_CHECK -> checkPage(page)
             SETTINGS_LINKS -> linksPage(page)
             SETTINGS_CLEAN -> cleanupPage(page)
             SETTINGS_AI -> aiPage(page)
@@ -2508,6 +2606,7 @@ class MainActivity : AppCompatActivity() {
         when (requestCode) {
             REQ_LOCATION -> if (Gym.hasForeground(this)) saveGym()
             REQ_LOCATION_GYM_ON -> if (Gym.hasForeground(this)) gymOn()
+            REQ_LOCATION_CHECK -> render()
             REQ_LOCATION_HOME -> if (Gym.hasForeground(this)) saveHome()
             REQ_BG_LOCATION -> { Gym.register(this); render() }
             REQ_CAMERA -> render()
@@ -2527,6 +2626,13 @@ class MainActivity : AppCompatActivity() {
         private const val GIFT_POINTS = 2000
         const val SETTINGS_CLEAN = 6
         const val SETTINGS_AI = 7
+        const val SETTINGS_CHECK = 8
+        private const val REQ_LOCATION_CHECK = 18
+        private val WARN = android.graphics.Color.parseColor("#F5B544")
+        private const val HELP_CHECK = "Cada forma de ganhar ou gastar pontos, e se está a funcionar agora:\n\n" +
+            "● verde: funciona\n● amarelo: funciona, com um limite\n● vermelho: não funciona, toca em Corrigir\n" +
+            "● cinzento: desligado ou por configurar\n\nSe algo estiver verde e mesmo assim não contar, " +
+            "copia o \"Último erro\" em Atualizações e manda-mo."
         private const val REQ_CAMERA = 14
         private const val REQ_NOTIF = 10
         private const val REQ_HEALTH = 11

@@ -42,6 +42,9 @@ object RelayHub {
 
     fun pairedAt(ctx: Context) = sp(ctx).getLong("desde", 0L)
 
+    /** Última vez que o canal respondeu (para o "Está tudo a funcionar?"). */
+    fun lastPoll(ctx: Context) = sp(ctx).getLong("verificado", 0L)
+
     /** Dispositivos que já mandaram alguma coisa: nome → última vez. */
     fun devices(ctx: Context): List<Pair<String, Long>> =
         (sp(ctx).getString("dispositivos", "") ?: "").split('\n').mapNotNull { l ->
@@ -74,6 +77,7 @@ object RelayHub {
                 if (c.responseCode != 200) return 0
                 c.inputStream.bufferedReader().readLines()
             } finally { c.disconnect() }
+            p.edit().putLong("verificado", System.currentTimeMillis()).apply()
             for (line in lines) {
                 val m = runCatching { JSONObject(line) }.getOrNull() ?: continue
                 val id = m.optString("id")

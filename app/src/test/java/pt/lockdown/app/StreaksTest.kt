@@ -34,6 +34,30 @@ class DuolingoTest {
 
     @Test fun comecouAntesDaMeiaNoite() =
         assertEquals(30_000L, Duolingo.foregroundMs(listOf(-10_000L to true, 30_000L to false), 0L, 100_000L))
+
+    /** O caso real: do ecrã inicial para a lição, o "fechou" do inicial chega depois do "abriu" da lição. */
+    @Test fun mudarDeEcraNaoFechaODuolingo() {
+        val ev = listOf(
+            Duolingo.Ev(0L, "Home", true),
+            Duolingo.Ev(10_000L, "Home", false),      // pausa
+            Duolingo.Ev(10_100L, "Lesson", true),
+            Duolingo.Ev(10_600L, "Home", false),      // parado, chega depois
+            Duolingo.Ev(610_000L, "Lesson", false),
+            Duolingo.Ev(610_100L, "Home", true),
+            Duolingo.Ev(670_000L, "Home", false),
+            Duolingo.Ev(670_500L, "Home", false))
+        // 0 → 670 s, menos a falha de 0,1 s entre ecrãs.
+        assertEquals(669_800L, Duolingo.visibleMs(ev, 0L, 1_000_000L))
+    }
+
+    @Test fun licaoAindaAberta() {
+        val ev = listOf(Duolingo.Ev(0L, "Home", true), Duolingo.Ev(5_000L, "Home", false),
+            Duolingo.Ev(5_000L, "Lesson", true), Duolingo.Ev(5_400L, "Home", false))
+        assertEquals(600_000L, Duolingo.visibleMs(ev, 0L, 600_000L))
+    }
+
+    @Test fun abertoAMeiaNoite() =
+        assertEquals(40_000L, Duolingo.visibleMs(listOf(Duolingo.Ev(40_000L, "Lesson", false)), 0L, 90_000L))
 }
 
 class WarningsTest {

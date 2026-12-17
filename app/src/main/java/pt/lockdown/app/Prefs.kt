@@ -364,6 +364,11 @@ class Prefs(ctx: Context) {
     var gymSeen: Long
         get() = long("gymSeen")
         set(v) = put("gymSeen", v)
+    /** Último erro ao ler o Health Connect (null = a última leitura correu bem). */
+    var healthError: String?
+        get() = str("healthError")
+        set(v) = put("healthError", v)
+
     var gymCheckedAt: Long
         get() = long("gymCheckedAt")
         set(v) = put("gymCheckedAt", v)

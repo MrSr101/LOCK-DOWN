@@ -23,44 +23,80 @@ object Duolingo {
         }
     }
 
+    /** Um evento do Duolingo: hora, ecrã (atividade) e se abriu (true) ou fechou (false). */
+    data class Ev(val t: Long, val screen: String, val opened: Boolean)
+
     /**
      * Tempo em primeiro plano a partir de eventos (hora, true = abriu, false = fechou).
      * Uma sessão ainda aberta conta até [now].
      */
-    fun foregroundMs(events: List<Pair<Long, Boolean>>, start: Long, now: Long): Long {
+    fun foregroundMs(events: List<Pair<Long, Boolean>>, start: Long, now: Long): Long =
+        visibleMs(events.map { Ev(it.first, "", it.second) }, start, now)
+
+    /**
+     * Tempo com algum ecrã do Duolingo à frente. Cada ecrã conta à parte: o Duolingo passa do
+     * ecrã inicial para o da lição, e o "fechou" do ecrã inicial chega depois do "abriu" da
+     * lição. Antes contava isso como sair do Duolingo e perdia o tempo da lição toda.
+     * Um ecrã que fecha sem ter aberto hoje já estava aberto à meia-noite: conta desde [start].
+     */
+    fun visibleMs(events: List<Ev>, start: Long, now: Long): Long {
         var total = 0L
-        var openedAt: Long? = null
-        for ((t, opened) in events.sortedBy { it.first }) {
-            if (opened) { if (openedAt == null) openedAt = maxOf(t, start) }
-            else { openedAt?.let { total += t - it }; openedAt = null }
+        val open = mutableSetOf<String>()
+        val seen = mutableSetOf<String>()
+        var since = start
+        for (e in events.sortedBy { it.t }) {
+            val t = e.t.coerceIn(start, now)
+            val first = seen.add(e.screen)
+            if (e.opened) {
+                if (open.isEmpty()) since = t
+                open += e.screen
+            } else if (e.screen in open) {
+                open -= e.screen
+                if (open.isEmpty()) total += t - since
+            } else if (first && open.isEmpty() && total == 0L) {
+                // Já estava aberto quando o dia começou.
+                total += t - start
+            }
         }
-        openedAt?.let { total += now - it }
+        if (open.isNotEmpty()) total += now - since
         return total.coerceAtLeast(0L)
     }
 
-    /** Minutos de Duolingo hoje. */
-    fun minutesToday(ctx: Context): Int {
-        if (!BlockService.hasUsageAccess(ctx)) return 0
+    /** Minutos de Duolingo hoje e a última vez que o Duolingo esteve à frente (null = hoje não). */
+    data class Today(val minutes: Int, val lastSeen: Long?)
+
+    fun today(ctx: Context): Today {
+        if (!BlockService.hasUsageAccess(ctx)) return Today(0, null)
         val start = LocalDate.now().atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
         val now = System.currentTimeMillis()
         val usm = ctx.getSystemService(UsageStatsManager::class.java)
         val events = usm.queryEvents(start, now)
         val e = UsageEvents.Event()
-        val list = mutableListOf<Pair<Long, Boolean>>()
+        val list = mutableListOf<Ev>()
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
             if (e.packageName != PACKAGE) continue
+            val screen = e.className ?: ""
             when (e.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> list += e.timeStamp to true
-                UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> list += e.timeStamp to false
+                UsageEvents.Event.ACTIVITY_RESUMED -> list += Ev(e.timeStamp, screen, true)
+                UsageEvents.Event.ACTIVITY_PAUSED, UsageEvents.Event.ACTIVITY_STOPPED -> list += Ev(e.timeStamp, screen, false)
             }
         }
-        return (foregroundMs(list, start, now) / 60_000L).toInt()
+        val ms = visibleMs(list, start, now)
+        return Today((ms / 60_000L).toInt(), list.maxOfOrNull { it.t })
+    }
+
+    /** Minutos de Duolingo hoje. Depois de cumprido, nunca mostra menos do que o objetivo. */
+    fun minutesToday(ctx: Context): Int {
+        val m = today(ctx).minutes
+        val p = Prefs(ctx)
+        return if (LocalDate.now() in p.duolingoDays) maxOf(m, p.duolingoGoal) else m
     }
 
     /** Já cumpriste o Duolingo de hoje (ou está desligado)? */
     fun done(ctx: Context): Boolean {
         val p = Prefs(ctx)
-        return !p.duolingoOn || minutesToday(ctx) >= p.duolingoGoal
+        if (!p.duolingoOn || LocalDate.now() in p.duolingoDays) return true
+        return (today(ctx).minutes >= p.duolingoGoal).also { if (it) p.markDuolingo() }
     }
 }

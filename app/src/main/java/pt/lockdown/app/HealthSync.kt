@@ -83,7 +83,14 @@ object HealthSync {
     }
 
     /** Procura treinos novos e soma os pontos ao saldo. Devolve os treinos que contaram. */
-    suspend fun sync(ctx: Context): List<Workout> {
+    suspend fun sync(ctx: Context): List<Workout> = try {
+        syncNow(ctx).also { Prefs(ctx).healthError = null }
+    } catch (e: Exception) {
+        Prefs(ctx).healthError = (e.message ?: e.javaClass.simpleName).take(80)
+        throw e
+    }
+
+    private suspend fun syncNow(ctx: Context): List<Workout> {
         if (!hasPermissions(ctx)) return emptyList()
         val prefs = Prefs(ctx)
         val client = HealthConnectClient.getOrCreate(ctx)

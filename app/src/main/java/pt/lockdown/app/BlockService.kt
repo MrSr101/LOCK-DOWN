@@ -132,6 +132,7 @@ class BlockService : Service() {
 
     private val loop = object : Runnable {
         override fun run() {
+            lastLoop = System.currentTimeMillis()
             val on = getSystemService(PowerManager::class.java).isInteractive
             if (on) try { check() } catch (_: Exception) {}
             // Um erro aqui não pode parar o ciclo (nem fechar a app): cada parte tem o seu try.
@@ -421,11 +422,11 @@ class BlockService : Service() {
         val p = Prefs(this)
         if (!p.duolingoOn) return true.also { duoDone = true }
         val today = java.time.LocalDate.now()
-        if (duoDoneDay == today && duoDoneFor >= p.duolingoMinutes) return true.also { duoDone = true }
+        if (duoDoneDay == today && duoDoneFor >= p.duolingoGoal) return true.also { duoDone = true }
         if (now - duoCheckedAt > 20_000L) {
             duoCheckedAt = now
-            duoDone = Duolingo.minutesToday(this) >= p.duolingoMinutes
-            if (duoDone) { duoDoneDay = today; duoDoneFor = p.duolingoMinutes }
+            duoDone = Duolingo.done(this)
+            if (duoDone) { duoDoneDay = today; duoDoneFor = p.duolingoGoal }
         }
         return duoDone
     }
@@ -455,6 +456,10 @@ class BlockService : Service() {
         const val NOTIF_ID = 2
 
         @Volatile private var instance: BlockService? = null
+        /** O vigia está a correr (para o "Está tudo a funcionar?"). */
+        val isRunning get() = instance != null
+        /** Última volta do ciclo do vigia. */
+        @Volatile var lastLoop = 0L
         /** A app que está à frente agora (para o bloqueio de sites saber se é um navegador). */
         @Volatile var currentForeground: String? = null
         @Volatile private var suppressUntil = 0L
