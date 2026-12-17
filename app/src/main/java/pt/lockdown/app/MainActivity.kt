@@ -399,8 +399,7 @@ class MainActivity : AppCompatActivity() {
             } else {
                 val (_, at) = next
                 addView(W.big(context, at.format(DateTimeFormatter.ofPattern("HH:mm"))))
-                val d = Duration.between(LocalDateTime.now(), at)
-                addView(W.body(context, "${dayName(at)} · daqui a ${d.toHours()} h ${d.toMinutes() % 60} min", muted = true))
+                addView(W.body(context, "${dayName(at)} · daqui a ${untilText(at)}", muted = true))
             }
         })
 
@@ -462,6 +461,35 @@ class MainActivity : AppCompatActivity() {
         return page
     }
 
+    /** "7 h 32 min", "45 min" ou "2 dias e 3 h". */
+    private fun untilText(at: LocalDateTime): String {
+        val total = Duration.between(LocalDateTime.now(), at).toMinutes().coerceAtLeast(0) + 1
+        val d = total / 1440; val h = (total % 1440) / 60; val m = total % 60
+        return when {
+            d > 0 -> "$d ${if (d == 1L) "dia" else "dias"}" + if (h > 0) " e $h h" else ""
+            h > 0 -> "$h h $m min"
+            else -> "$m min"
+        }
+    }
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            if (tab == TAB_DESPERTAR) render()
+            header.postDelayed(this, 60_000L)
+        }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        header.removeCallbacks(ticker)
+        header.postDelayed(ticker, 60_000L)
+    }
+
+    override fun onStop() {
+        header.removeCallbacks(ticker)
+        super.onStop()
+    }
+
     private fun dayName(at: LocalDateTime): String {
         val today = LocalDateTime.now().toLocalDate()
         return when (at.toLocalDate()) {
@@ -486,6 +514,8 @@ class MainActivity : AppCompatActivity() {
                 if (a.enabled) Ui.TEXT else Ui.MUTED, bold = true))
             texts.addView(Ui.text(context, listOf(a.label, daysText(a.days)).filter { it.isNotBlank() }.joinToString(" · "),
                 14f, Ui.MUTED))
+            val at = Scheduler.next(a)
+            if (at != null) texts.addView(Ui.text(context, "⏰ Toca daqui a ${untilText(at)}", 14f, Ui.OK, bold = true))
             addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
             addView(MaterialSwitch(context).apply {
                 isChecked = a.enabled
