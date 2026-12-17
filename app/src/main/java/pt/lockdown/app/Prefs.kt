@@ -249,7 +249,7 @@ class Prefs(ctx: Context) {
         set(v) = put("bankMs", v.coerceAtLeast(0L))
 
     /** 10 pontos = 1 minuto. */
-    fun addPoints(points: Int) {
+    fun addPoints(points: Int) = synchronized(BANK) {
         bankMs += points * 6_000L
         val today = today()
         val before = if (str("pointsDay") == today) int("pointsToday", 0) else 0
@@ -493,10 +493,19 @@ class Prefs(ctx: Context) {
 
     /** Gasta pontos do saldo. Devolve false se não chegarem. */
     fun spendPoints(points: Int): Boolean {
-        val ms = points * 6_000L
-        if (bankMs < ms) return false
-        bankMs -= ms
-        return true
+        synchronized(BANK) {
+            val ms = points * 6_000L
+            if (bankMs < ms) return false
+            bankMs -= ms
+            return true
+        }
+    }
+
+    /** Gasta tempo do saldo (bloqueio). Devolve o saldo de antes. */
+    fun spendBank(ms: Long): Long = synchronized(BANK) {
+        val before = bankMs
+        bankMs = before - ms
+        before
     }
 
     var rewards: List<Reward>
@@ -695,5 +704,7 @@ class Prefs(ctx: Context) {
         val ALL_TYPES = listOf(CONTAS, MEMORIA, FRASE, ORDEM)
         const val DEFAULT_TYPES = "contas,memoria,frase,ordem"
         const val REMOVAL_DELAY_MS = 24 * 60 * 60_000L
+        /** O saldo muda em várias linhas (bloqueio, Ligações, Health Connect): uma de cada vez. */
+        private val BANK = Any()
     }
 }

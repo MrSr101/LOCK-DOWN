@@ -63,13 +63,16 @@ object Emergency {
         data class Locked(val minutes: Long) : Check()
     }
 
-    /** Verifica um código do autenticador (cada código só serve uma vez). */
-    fun consume(ctx: Context, typed: String, secret: String? = Prefs(ctx).totpSecret): Check {
+    /**
+     * Verifica um código do autenticador (cada código só serve uma vez).
+     * [setup] = segredo novo a ser ligado agora (ainda sem códigos usados).
+     */
+    fun consume(ctx: Context, typed: String, setup: String? = null): Check {
         val p = Prefs(ctx)
-        if (secret == null) return Check.NoSetup
+        val secret = setup ?: p.totpSecret ?: return Check.NoSetup
         val now = System.currentTimeMillis()
         if (now < p.codeLockUntil) return Check.Locked((p.codeLockUntil - now) / 60_000L + 1)
-        val step = Totp.check(secret, typed, now, p.totpLastUsed)
+        val step = Totp.check(secret, typed, now, if (setup != null) -1L else p.totpLastUsed)
         if (step != null) {
             p.totpLastUsed = step
             p.codeTries = 0

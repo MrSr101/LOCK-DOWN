@@ -196,8 +196,7 @@ class BlockService : Service() {
         if (verdict == BlockRules.Verdict.SPENDING) {
             // Estás a gastar minutos ganhos: desconta o tempo desde a última verificação.
             val spent = (now - lastSpend).coerceIn(0L, 2_000L)
-            val before = prefs.bankMs
-            prefs.bankMs = before - spent
+            val before = prefs.spendBank(spent)
             pendingUsed += spent
             Warnings.bankWarning(before, prefs.bankMs)?.let { m ->
                 val msg = "Os teus minutos acabam daqui a ${Warnings.text(m)}"
