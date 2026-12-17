@@ -431,6 +431,74 @@ class Prefs(ctx: Context) {
         get() = effective("duoMin", 10)
         set(v) = change("duoMin", 10, v.coerceIn(0, 60))
     val duolingoOn get() = duolingoMinutes > 0
+    /** Minutos de Duolingo que contam hoje (metade num dia mau). */
+    val duolingoGoal get() = if (badToday) BadDay.half(duolingoMinutes) else duolingoMinutes
+
+    // ---------- Dia mau ----------
+
+    val badDays: Set<LocalDate> get() = dates("badDays")
+    val badToday get() = LocalDate.now() in badDays
+    fun canUseBadDay() = !BadDay.usedThisWeek(badDays, LocalDate.now())
+    fun useBadDay() = addDate("badDays", LocalDate.now())
+
+    // ---------- Água ----------
+
+    var waterOn: Boolean
+        get() = bool("waterOn", true)
+        set(v) = put("waterOn", v)
+    val waterToday: Int get() = (dayLog("agua")[LocalDate.now()] ?: 0L).toInt()
+    var lastDrinkAt: Long
+        get() = long("lastDrinkAt")
+        set(v) = put("lastDrinkAt", v)
+    var lastWaterNag: Long
+        get() = long("lastWaterNag")
+        set(v) = put("lastWaterNag", v)
+
+    /** Bebeste um copo: devolve os pontos ganhos (só até à meta do dia). */
+    fun addWater(): Int {
+        val pts = if (waterToday < Water.GOAL) Water.POINTS else 0
+        addDay("agua", LocalDate.now(), 1)
+        lastDrinkAt = System.currentTimeMillis()
+        if (pts > 0) addPoints(pts)
+        return pts
+    }
+
+    // ---------- As 3 de amanhã ----------
+
+    /** Dia para que é o plano guardado (aaaa-mm-dd). */
+    var plan3Day: String
+        get() = str("plan3Day").orEmpty()
+        set(v) = put("plan3Day", v)
+    var plan3: List<String>
+        get() = (str("plan3") ?: "").split('\n').map { it.trim() }.filter { it.isNotEmpty() }.take(3)
+        set(v) = put("plan3", v.map { it.replace("\n", " ").trim() }.filter { it.isNotEmpty() }.take(3).joinToString("\n"))
+    /** O plano de hoje, se houver. */
+    fun plan3Today(): List<String> = if (plan3Day == LocalDate.now().toString()) plan3 else emptyList()
+    fun plan3Done(i: Int) = "${plan3Day}#$i" in (p.getStringSet("plan3Done", emptySet()) ?: emptySet())
+    fun setPlan3Done(i: Int, done: Boolean) {
+        val cur = (p.getStringSet("plan3Done", emptySet()) ?: emptySet()).filter { it.startsWith(plan3Day) }.toMutableSet()
+        if (done) cur += "${plan3Day}#$i" else cur -= "${plan3Day}#$i"
+        p.edit().putStringSet("plan3Done", cur).apply()
+    }
+    var plan3Asked: String
+        get() = str("plan3Asked").orEmpty()
+        set(v) = put("plan3Asked", v)
+
+    // ---------- Apetece-me comer ----------
+
+    /** Fim da espera de 10 minutos (0 = nada a correr). */
+    var cravingUntil: Long
+        get() = long("cravingUntil")
+        set(v) = put("cravingUntil", v)
+    var cravingNotified: Long
+        get() = long("cravingNotified")
+        set(v) = put("cravingNotified", v)
+
+    // ---------- Desafios da semana ----------
+
+    /** Semanas (segunda-feira) cujos pontos já entraram. */
+    val challengesPaid: Set<LocalDate> get() = dates("challengesPaid")
+    fun markChallengesPaid(weekStart: LocalDate) = addDate("challengesPaid", weekStart)
 
     /** Mudança à espera de amanhã (uma definição que fica mais solta), se houver. */
     fun pending(key: String): Int? =
@@ -456,6 +524,13 @@ class Prefs(ctx: Context) {
     var session: Session.State
         get() = Session.State(long("sesUsed"), long("sesLast"), long("sesBreakUntil"))
         set(v) = p.edit().putLong("sesUsed", v.used).putLong("sesLast", v.last).putLong("sesBreakUntil", v.breakUntil).apply()
+
+    // ---------- Sites no navegador ----------
+
+    /** Fechar no navegador os sites das apps bloqueadas (VPN só no telemóvel). Desligar só conta amanhã. */
+    var webBlock: Boolean
+        get() = effective("webBlock", 0) == 1
+        set(v) = changeIf("webBlock", 0, if (v) 1 else 0) { new, old -> new >= old }
 
     // ---------- Ecrã inteiro das missões em atraso ----------
 
@@ -491,8 +566,8 @@ class Prefs(ctx: Context) {
     /** Dias em que acordaste à primeira (desligaste o alarme e passaste a confirmação). */
     val wakeDays: Set<LocalDate> get() = dates("wakeDays")
 
-    val workoutStreak get() = Streaks.current(workoutDays)
-    val wakeStreak get() = Streaks.current(wakeDays)
+    val workoutStreak get() = Streaks.current(workoutDays, skip = badDays)
+    val wakeStreak get() = Streaks.current(wakeDays, skip = badDays)
     val bestWorkoutStreak get() = maxOf(Streaks.best(workoutDays), int("bestWorkoutStreak", 0))
     val bestWakeStreak get() = maxOf(Streaks.best(wakeDays), int("bestWakeStreak", 0))
     val trainedToday get() = LocalDate.now() in workoutDays
@@ -809,7 +884,7 @@ class Prefs(ctx: Context) {
         addDate("chargedNights", night)
         put("bestNightStreak", bestNightStreak)
     }
-    val nightStreak get() = Streaks.current(chargedNights)
+    val nightStreak get() = Streaks.current(chargedNights, skip = badDays)
     val bestNightStreak get() = maxOf(Streaks.best(chargedNights), int("bestNightStreak", 0))
 
     // ---------- Gemini (assistente e leitura) ----------

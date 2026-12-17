@@ -78,7 +78,7 @@ object BlockScreen {
             BlockRules.Verdict.NEED_DUOLINGO -> Content(
                 "Primeiro o Duolingo", "Faz o Duolingo de hoje",
                 "Quando acabares, $name abre (se tiveres minutos).",
-                listOf("Duolingo hoje" to "${Duolingo.minutesToday(ctx)} de ${p.duolingoMinutes} min",
+                listOf("Duolingo hoje" to "${Duolingo.minutesToday(ctx)} de ${p.duolingoGoal} min",
                     "Os teus minutos" to minutes(p.bankMs)),
                 "Abrir Duolingo", "Fechar")
             BlockRules.Verdict.FOCUS -> Content(
@@ -94,12 +94,22 @@ object BlockScreen {
             BlockRules.Verdict.MINDFUL -> {
                 val today = java.time.LocalDate.now()
                 val occ = p.occurrencesOn(today)
-                val duoLeft = if (p.duolingoOn) (p.duolingoMinutes - Duolingo.minutesToday(ctx)).coerceAtLeast(0) else 0
+                val duoLeft = if (p.duolingoOn) (p.duolingoGoal - Duolingo.minutesToday(ctx)).coerceAtLeast(0) else 0
                 val phrase = Mindful.phrases(p.trainedToday, occ.count { !p.isDone(it, today) }, duoLeft).first()
                 Content("Pausa consciente", phrase,
                     "Hoje já gastaste ${Summary.duration(usedToday)} nas apps bloqueadas.",
                     listOf("Os teus minutos" to minutes(p.bankMs)),
                     "Desistir", "Abrir $name")
+            }
+            BlockRules.Verdict.WEB -> {
+                val dns = WebBlock.privateDnsName(ctx)
+                if (WebBlockVpn.running && dns != null) Content("Sites", "Muda o DNS privado",
+                    "Com o DNS privado em \"$dns\", os sites das apps bloqueadas não fecham. Põe em Automático: " +
+                        "Definições › Ligações › Mais definições de ligação › DNS privado.",
+                    emptyList(), "Abrir definições", "Fechar")
+                else Content("Sites", "Liga o bloqueio de sites",
+                    "Enquanto o bloqueio de sites estiver desligado, o navegador fica fechado. É só um toque.",
+                    emptyList(), "Ligar", "Fechar")
             }
             BlockRules.Verdict.BREAK -> {
                 val until = p.session.breakUntil
@@ -259,6 +269,10 @@ object BlockScreen {
                 Toast.makeText(ctx, "Boa! Já resististe ${p.resisted} vezes.", Toast.LENGTH_SHORT).show()
             }
             BlockRules.Verdict.NEED_DUOLINGO -> Duolingo.open(ctx)
+            BlockRules.Verdict.WEB -> try {
+                if (WebBlockVpn.running) ctx.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                else ctx.startActivity(Intent(ctx, WebBlockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            } catch (_: Exception) {}
             BlockRules.Verdict.BREAK -> ctx.startActivity(Intent(ctx, MainActivity::class.java)
                 .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MISSOES).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             BlockRules.Verdict.MISSION -> {

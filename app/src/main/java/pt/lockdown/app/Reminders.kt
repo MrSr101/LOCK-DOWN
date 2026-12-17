@@ -45,6 +45,7 @@ object Reminders {
         val now = LocalDateTime.now()
         try { bedtime(ctx, p, now) } catch (_: Exception) {}
         try { missions(ctx, p, now) } catch (_: Exception) {}
+        try { Habits.tick(ctx, p, now) } catch (_: Exception) {}
         scheduleNext(ctx)
     }
 
@@ -129,8 +130,10 @@ object Reminders {
         p.morningSent = today.toString()
         val list = p.occurrencesOn(today).filter { !p.isDone(it, today) }
         val ahead = todosAhead(p, today)
-        if (list.isEmpty() && ahead.isEmpty()) return
+        val plan = p.plan3Today()
+        if (list.isEmpty() && ahead.isEmpty() && plan.isEmpty()) return
         notify(ctx, ID_MORNING, CH_MISSIONS, "📋 Missões de hoje (${list.size})",
+            (if (plan.isEmpty()) "" else "⭐ O mais importante: " + plan.joinToString(" · ") + "\n") +
             list.joinToString("\n") { "• ${it.time}  ${it.mission.name}" } +
                 ahead.joinToString("") { "\n📌 ${Deadline.label(it.mission.due!!, today)}: ${it.mission.name}" } +
                 "\nTodas feitas = +$BONUS_POINTS pontos 🎁",
@@ -209,7 +212,9 @@ object Reminders {
         val today = LocalDate.now()
         if (!done || day != today || p.missionBonusDay == today.toString()) return false
         val all = p.occurrencesOn(today)
-        if (all.isEmpty() || !all.all { p.isDone(it, today) }) return false
+        val doneN = all.count { p.isDone(it, today) }
+        // Num dia mau chega metade.
+        if (all.isEmpty() || doneN < (if (p.badToday) BadDay.half(all.size) else all.size)) return false
         p.missionBonusDay = today.toString()
         p.markBonusDay(today)
         p.addPoints(BONUS_POINTS)
@@ -272,6 +277,7 @@ object Reminders {
             c += tomorrow.atTime(first / 60, first % 60)
         }
         c += if (nowMin < Plan.MORNING) today.atTime(11, 0) else today.plusDays(1).atTime(11, 0)
+        try { c += Habits.nextTimes(p, now) } catch (_: Exception) {}
         val at = c.filter { it.isAfter(now) }.minOrNull() ?: return
         Scheduler.scheduleReminders(ctx, at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
     }

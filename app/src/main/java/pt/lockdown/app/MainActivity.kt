@@ -248,7 +248,7 @@ class MainActivity : AppCompatActivity() {
 
         if (prefs.duolingoOn) page.addView(W.card(this) {
             val mins = Duolingo.minutesToday(context)
-            val need = prefs.duolingoMinutes
+            val need = prefs.duolingoGoal
             val ok = mins >= need
             addView(W.title(context, "🦉 Duolingo", "Todos os dias tens de fazer $need min de Duolingo antes de as " +
                 "apps bloqueadas abrirem, mesmo que tenhas minutos. Conta o tempo com o Duolingo aberto.\n\n" +
@@ -527,23 +527,20 @@ class MainActivity : AppCompatActivity() {
         page.addView(morningCard())
     }
 
-    /** Frase para o eu de amanhã: aparece quando o alarme tocar. */
+    /** Amanhã: as 3 coisas mais importantes e a frase para o alarme (escreve-se à noite). */
     private fun noteCard(): View = W.card(this) {
-        addView(W.title(context, "Frase para amanhã", "Escreve uma frase para ti, à noite. Aparece no ecrã quando o " +
-            "alarme tocar e apaga-se depois de o desligares.\n\nExemplo: \"Levanta-te já, hoje vais ao ginásio às 9.\""))
-        val til = TextInputLayout(context).apply { hint = "O que queres ler amanhã quando acordares?" }
-        val input = TextInputEditText(til.context).apply {
-            setText(prefs.tomorrowNote)
-            maxLines = 4
-            filters = arrayOf(android.text.InputFilter.LengthFilter(200))
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
-                override fun afterTextChanged(s: Editable?) { prefs.tomorrowNote = s?.toString().orEmpty() }
-            })
-        }
-        til.addView(input)
-        addView(til, LinearLayout.LayoutParams(-1, -2))
+        val now = java.time.LocalDateTime.now()
+        val target = Plan3.target(now.toLocalDate(), now.hour)
+        addView(W.title(context, "Amanhã", "À noite (às 22:00 a app lembra-te) escolhes as 3 coisas mais importantes de " +
+            "amanhã e, se quiseres, uma frase para ti. Aparecem quando o alarme tocar.\n\n" +
+            "Cada uma das 3, feita, dá +${Plan3.POINTS} pontos. O que ficar por fazer passa para o dia seguinte."))
+        val plan = if (prefs.plan3Day == target.toString()) prefs.plan3 else emptyList()
+        addView(W.body(context, if (plan.isEmpty()) "Ainda por planear." else plan.mapIndexed { k, t -> "${k + 1}. $t" }
+            .joinToString("\n"), muted = plan.isEmpty()))
+        if (prefs.tomorrowNote.isNotBlank()) addView(W.body(context, "“${prefs.tomorrowNote}”", muted = true))
+        addView(W.button(context, if (plan.isEmpty()) "Planear amanhã" else "Mudar", outlined = true) {
+            startActivity(Intent(context, NightPlanActivity::class.java))
+        })
     }
 
     /** Luz ao acordar, pontos perdidos por demorar e primeiro passo. */
@@ -1010,7 +1007,29 @@ class MainActivity : AppCompatActivity() {
 
     private var sleepConnected = false
 
+    /** Desafios da semana: 3 de cada vez, os pontos entram ao domingo à noite. */
+    private fun challengesCard(): View = W.card(this) {
+        val week = BadDay.weekStart(java.time.LocalDate.now())
+        addView(W.label(context, "Desafios da semana", "3 desafios por semana (de segunda a domingo). Os que " +
+            "completares dão pontos extra no domingo às ${Challenges.PAY_MINUTE / 60}:00. Na semana seguinte há outros."))
+        for ((c, n) in Habits.progress(context, prefs, week)) {
+            val done = n >= c.target
+            addView(Ui.row(context, 8).apply {
+                addView(Ui.text(context, (if (done) "✓ " else "") + c.title, 16f, if (done) Ui.OK else Ui.TEXT),
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                addView(Ui.text(context, "${n.coerceAtMost(c.target)}/${c.target} · +${c.points}", 14f, Ui.MUTED))
+            })
+            addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
+                max = c.target; progress = n.coerceAtMost(c.target); trackCornerRadius = Ui.dp(context, 4)
+                trackThickness = Ui.dp(context, 6)
+                if (done) setIndicatorColor(Ui.OK)
+                layoutParams = LinearLayout.LayoutParams(-1, -2)
+            })
+        }
+    }
+
     private fun progressSection(page: LinearLayout) {
+        page.addView(challengesCard())
         val lv = Levels.of(prefs.totalPoints)
         page.addView(W.card(this, highlight = true) {
             addView(W.label(context, "Nível", HELP_LEVEL))
@@ -1106,8 +1125,25 @@ class MainActivity : AppCompatActivity() {
         val today = java.time.LocalDate.now()
         val todays = prefs.occurrencesOn(today)
         val doneN = todays.count { prefs.isDone(it, today) }
+        // As 3 coisas mais importantes de hoje (escolhidas ontem à noite).
+        val plan = prefs.plan3Today()
+        if (plan.isNotEmpty()) page.addView(W.card(this) {
+            addView(W.label(context, "O mais importante hoje"))
+            plan.forEachIndexed { i, s ->
+                addView(com.google.android.material.checkbox.MaterialCheckBox(context).apply {
+                    text = s; textSize = 17f; isChecked = prefs.plan3Done(i)
+                    setTextColor(if (isChecked) Ui.MUTED else Ui.TEXT)
+                    setOnCheckedChangeListener { _, v ->
+                        val pts = Habits.setPlanDone(context, i, v)
+                        if (pts > 0) toast("⭐ +$pts pontos")
+                        render()
+                    }
+                })
+            }
+        })
         page.addView(W.card(this, highlight = true) {
             addView(W.label(context, "Hoje", HELP_MISSIONS))
+            if (prefs.badToday) addView(W.body(context, "Dia mau: hoje as metas estão a metade. Faz o que conseguires.", muted = true))
             if (todays.isEmpty()) {
                 addView(W.big(context, "Dia livre 🎉", size = 34f))
             } else {
@@ -1127,6 +1163,23 @@ class MainActivity : AppCompatActivity() {
             addView(W.button(context, "Estou a fazer outra coisa", R.drawable.ic_timer, outlined = true) {
                 startActivity(DoActivity.intent(context, ""))
             })
+            if (!prefs.badToday && prefs.canUseBadDay()) addView(Ui.text(context, "Dia mau?", 14f, Ui.MUTED).apply {
+                setPadding(0, Ui.dp(context, 6), 0, Ui.dp(context, 2))
+                setOnClickListener { badDayDialog() }
+            })
+        })
+        // Água: só uma linha e um botão.
+        if (prefs.waterOn) page.addView(W.card(this) {
+            addView(Ui.row(context, 8).apply {
+                gravity = Gravity.CENTER_VERTICAL
+                addView(Ui.text(context, "💧 Água: ${prefs.waterToday} de ${Water.GOAL} copos", 16f), LinearLayout.LayoutParams(0, -2, 1f))
+                addView(W.button(context, "+1 copo", outlined = true) {
+                    val pts = prefs.addWater()
+                    Habits.cancelWater(context)
+                    if (pts > 0) toast("💧 +$pts pontos")
+                    render()
+                })
+            })
         })
         // Tarefas com prazo (uma vez só). As de hoje e as atrasadas já estão na lista de cima.
         page.addView(W.label(this, "Tarefas com prazo", HELP_TODO))
@@ -1143,6 +1196,25 @@ class MainActivity : AppCompatActivity() {
         if (all.isEmpty()) page.addView(W.body(this, "Ainda não tens missões. Carrega em \"Nova missão\".", muted = true))
         for (m in all) page.addView(missionCard(m))
         return page
+    }
+
+    /** Dia mau: uma vez por semana, sem justificar. */
+    private fun badDayDialog() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Hoje é um dia mau?")
+            .setMessage("Podes usar uma vez por semana, sem explicar porquê. Só hoje:\n\n" +
+                "• Duolingo: metade dos minutos\n" +
+                "• Missões: metade chega para o prémio, e o ecrã inteiro não aparece\n" +
+                "• As sequências não se perdem\n\n" +
+                "O bloqueio das apps fica igual.")
+            .setPositiveButton("Sim, hoje é dia mau") { _, _ ->
+                prefs.useBadDay()
+                BlockService.refreshOverdue()
+                toast("Ok. Hoje vai com calma. 💛")
+                render()
+            }
+            .setNegativeButton("Afinal não", null)
+            .show()
     }
 
     /** Uma tarefa com prazo que ainda não chegou: acabar já, começar com tempo, ou tocar para mudar. */
@@ -1545,6 +1617,26 @@ class MainActivity : AppCompatActivity() {
     private fun tomorrowNote(key: String, label: (Int) -> String): String? =
         prefs.pending(key)?.let { "Amanhã passa a: ${label(it)}" }
 
+    /** Os sites das apps bloqueadas também fechados no navegador (VPN só dentro do telemóvel). */
+    private fun webCard(): View = W.card(this) {
+        val on = prefs.webBlock
+        addView(W.switchRow(context, "Também no navegador", on, help = HELP_WEB) { v ->
+            if (v) startActivity(Intent(context, WebBlockActivity::class.java))
+            else { prefs.webBlock = false; render() }
+        })
+        val pend = prefs.pending("webBlock")
+        addView(W.body(context, when {
+            on && pend == 0 -> "Desliga amanhã."
+            !on -> "Desligado: o instagram.com e os outros ainda abrem no navegador."
+            WebBlock.problem(context) == "vpn" -> "Ligado, mas a VPN caiu: o navegador fica fechado até voltar. Toca no botão para ligar."
+            WebBlock.problem(context) == "dns" -> "O DNS privado tem um nome: muda-o para Automático, senão os sites não fecham."
+            else -> "Ligado ✓"
+        }, muted = true))
+        if (on && !WebBlockVpn.running) addView(W.button(context, "Ligar outra vez", outlined = true) {
+            startActivity(Intent(context, WebBlockActivity::class.java))
+        })
+    }
+
     /** Máximo de minutos seguidos nas apps marcadas, com pausa obrigatória. */
     private fun sessionCard(): View = W.card(this) {
         val limit = prefs.sessionLimit
@@ -1596,6 +1688,7 @@ class MainActivity : AppCompatActivity() {
             if (prefs.resisted > 0) addView(W.body(context, "🛡️ Já resististe ${prefs.resisted} vezes", muted = true))
         })
         page.addView(sessionCard())
+        page.addView(webCard())
         page.addView(W.label(this, "Apps bloqueadas", "Escolhe as apps a bloquear. Juntar uma app é imediato.\n\n" +
             "Tirar uma app da lista só conta passadas 24 horas, para não dar para desbloquear por impulso.\n\n" +
             "Das 11:00 às 22:00 abrem enquanto tiveres minutos (e o Duolingo feito). Das 22:00 às 11:00 ficam sempre fechadas."))
@@ -1899,6 +1992,13 @@ class MainActivity : AppCompatActivity() {
                         "carregares em Feito (ou até à hora de deitar).", muted = true).apply { textSize = 13f })
                 })
                 page.addView(W.card(this) {
+                    addView(W.switchRow(context, "Lembretes de água", prefs.waterOn, help = "De ${Water.EVERY_MIN} em " +
+                        "${Water.EVERY_MIN} minutos, desde que acordas até 1 h antes de deitar, até chegares a ${Water.GOAL} " +
+                        "copos. Cada copo dá +${Water.POINTS} pontos (\"Bebi\" no aviso ou \"+1 copo\" nas Missões).") {
+                        prefs.waterOn = it; if (!it) Habits.cancelWater(context); render()
+                    })
+                })
+                page.addView(W.card(this) {
                     addView(W.title(context, "Ecrã inteiro se não fizeres", HELP_COVER))
                     addView(W.body(context, if (prefs.coverDelay < 0) "Desligado." else
                         "Uma missão por fazer tapa o telemóvel ${Overdue.delayText(prefs.coverDelay).lowercase()} " +
@@ -2130,6 +2230,12 @@ class MainActivity : AppCompatActivity() {
         const val HELP_MINDFUL = "Antes de abrir uma app bloqueada com os teus minutos, esperas 10 segundos, vês " +
             "quanto já gastaste hoje e uma frase para pensares duas vezes. Se desistires, conta para a medalha Resistente. " +
             "Depois de entrares, só volta a aparecer se saíres da app mais de 3 minutos."
+        private const val HELP_WEB = "Fecha no navegador (Chrome, Samsung Internet…) os sites das apps que tens bloqueadas: " +
+            "instagram.com, facebook.com, tiktok.com. No navegador ficam sempre fechados; para usar, abre a app, que conta os minutos.\n\n" +
+            "Como funciona: uma VPN que fica só dentro do telemóvel e só vê os nomes dos sites (o DNS). O resto da internet " +
+            "não passa pela app e nada é enviado para lado nenhum. O Android pede autorização uma vez.\n\n" +
+            "Se a VPN for desligada (ou outra VPN a substituir), o navegador fica fechado até a voltares a ligar. " +
+            "Desligar aqui só conta amanhã."
         private const val HELP_TODO = "Tarefas para fazer uma vez, com prazo: hoje, amanhã, esta semana (até domingo), " +
             "este mês ou um dia à escolha.\n\n" +
             "Até ao prazo: um aviso por dia, à hora que escolheste (\"Fazes hoje?\"). No dia do prazo (e depois, se " +

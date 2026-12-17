@@ -5,10 +5,11 @@ import java.time.LocalDate
 /** Contas das sequências de dias (sem dependências do Android, para dar para testar). */
 object Streaks {
     /** Dias seguidos até hoje. Se hoje ainda não conta, a sequência de ontem continua viva. */
-    fun current(days: Set<LocalDate>, today: LocalDate = LocalDate.now()): Int {
-        var d = if (today in days) today else today.minusDays(1)
+    fun current(days: Set<LocalDate>, today: LocalDate = LocalDate.now(), skip: Set<LocalDate> = emptySet()): Int {
+        // [skip]: dias maus (não contam, mas também não partem a sequência)
+        var d = if (today in days || today in skip) today else today.minusDays(1)
         var n = 0
-        while (d in days) { n++; d = d.minusDays(1) }
+        while (d in days || d in skip) { if (d in days) n++; d = d.minusDays(1) }
         return n
     }
 

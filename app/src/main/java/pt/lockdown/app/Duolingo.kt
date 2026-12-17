@@ -61,6 +61,6 @@ object Duolingo {
     /** Já cumpriste o Duolingo de hoje (ou está desligado)? */
     fun done(ctx: Context): Boolean {
         val p = Prefs(ctx)
-        return !p.duolingoOn || minutesToday(ctx) >= p.duolingoMinutes
+        return !p.duolingoOn || minutesToday(ctx) >= p.duolingoGoal
     }
 }

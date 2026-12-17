@@ -48,7 +48,7 @@ data class StatusData(
             val week = (6 downTo 0).map { today.minusDays(it.toLong()) }
             val pt = java.util.Locale.forLanguageTag("pt-PT")
             val occ = p.occurrencesOn(today)
-            val duo = if (p.duolingoOn) (if (duoDone) p.duolingoMinutes else Duolingo.minutesToday(ctx)) else null
+            val duo = if (p.duolingoOn) (if (duoDone) p.duolingoGoal else Duolingo.minutesToday(ctx)) else null
             return StatusData(
                 workoutStreak = p.workoutStreak,
                 wakeStreak = p.wakeStreak,
@@ -60,7 +60,7 @@ data class StatusData(
                 missionsDone = occ.count { p.isDone(it, today) },
                 missionsTotal = occ.size,
                 duoMinutes = duo,
-                duoNeed = p.duolingoMinutes,
+                duoNeed = p.duolingoGoal,
                 bankMin = p.bankMs / 60_000L,
                 paused = p.paused,
                 level = Levels.of(p.totalPoints).level,

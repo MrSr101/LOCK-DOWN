@@ -72,6 +72,11 @@ Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Miss
 - Emergência: a pessoa de confiança tem um código no autenticador dela; com o código, tudo pausa 1 hora.
 - Definições: Permissões, Emergência, Treino (exercícios, Duolingo, profundidade dos agachamentos), Missões (avisos),
   Atualizações (a app atualiza-se sozinha do GitHub), Ligações, Limpeza (apps que não usa), Assistente (chave Gemini).
+- Também: sites do Instagram/Facebook/TikTok fechados no navegador (Bloquear › Também no navegador); água (aviso de
+  90 em 90 min, +5 por copo até 8); "As 3 de amanhã" (às 22:00 escolhe as 3 coisas mais importantes, aparecem no
+  alarme, +30 cada); desafios da semana (Treino › Progresso, pontos ao domingo às 20:00); "Apetece-me comer"
+  (botão na notificação: copo de água, 10 min, fome ou tédio, +20); dia mau (1x/semana em Missões: metas a metade,
+  sequências não se perdem).
 - Mudar regras: apertar conta já; aliviar ou desligar só conta no dia seguinte.
 - Este assistente: botão redondo em baixo; marca coisas só depois de ele carregar em "Confirmar"; guarda uma pequena
   memória de preferências que ele vê e apaga em "Memória"; o microfone só ouve enquanto o botão está carregado.

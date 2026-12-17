@@ -89,6 +89,10 @@ class BlockService : Service() {
             .setOnlyAlertOnce(true)
             .setShowWhen(false)
             .setDeleteIntent(Sticky.onDelete(this, Sticky.STATUS)) // tiraste-a? volta daqui a 5 s
+            // Um botão pequeno, sempre à mão: "Apetece-me comer" abre logo o ecrã da pausa.
+            .addAction(Notification.Action.Builder(android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_timer),
+                "Apetece-me comer", PendingIntent.getActivity(this, 77, Intent(this, CravingActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build())
         if (!art) return b.setStyle(Notification.BigTextStyle().bigText("$text\n${data.nudge}")).build()
         try {
             // Largura útil de uma notificação: o ecrã menos as margens.
@@ -146,6 +150,7 @@ class BlockService : Service() {
                 } catch (_: Exception) {}
                 try { flushUsed() } catch (_: Exception) {}
                 try { Reminders.tick(this@BlockService) } catch (_: Exception) {}
+                try { webWatch() } catch (_: Exception) {}
                 try { Gamify.checkMedals(this@BlockService) } catch (_: Exception) {}
                 try { refreshStatus() } catch (_: Exception) {}
                 try { permissionNag(now) } catch (_: Exception) {}
@@ -180,6 +185,7 @@ class BlockService : Service() {
         if (foreground == Duolingo.PACKAGE && Morning.inFirstStep(prefs.wokeAt, now)) FirstStep.duolingoOpened(this)
         val blocked = prefs.effectiveBlocked(now)
         val duoDone = if (foreground in blocked) duolingoDoneCached(now) else true
+        currentForeground = foreground
         val fg = foreground?.takeIf { it != homePkg }
         var verdict = BlockRules.decide(fg, blocked, t.hour, t.minute, prefs.bankMs, prefs.paused, duoDone,
             focus = prefs.focusActive, focusAllowed = prefs.focusAllowed, passMs = fg?.let { prefs.passMs(it) } ?: 0L,
@@ -190,6 +196,9 @@ class BlockService : Service() {
             verdict = BlockRules.Verdict.MISSION
             target = foreground
         }
+        // Bloqueio de sites ligado mas sem funcionar (VPN desligada, DNS privado com nome): o navegador fica fechado.
+        if (verdict == BlockRules.Verdict.ALLOWED && fg != null && !prefs.paused && prefs.webBlock &&
+            (!WebBlockVpn.running || webDnsBypass) && fg in WebBlock.browsers(this)) verdict = BlockRules.Verdict.WEB
         // Pausa obrigatória depois de X minutos seguidos nas apps marcadas (mesmo com minutos no banco).
         if ((verdict == BlockRules.Verdict.SPENDING || verdict == BlockRules.Verdict.PASS) &&
             prefs.sessionLimit > 0 && Session.onBreak(prefs.session, now)) verdict = BlockRules.Verdict.BREAK
@@ -223,7 +232,7 @@ class BlockService : Service() {
         when (verdict) {
             BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO,
             BlockRules.Verdict.FOCUS, BlockRules.Verdict.CLOCK, BlockRules.Verdict.MINDFUL,
-            BlockRules.Verdict.BREAK, BlockRules.Verdict.MISSION -> cover(target!!, verdict, now)
+            BlockRules.Verdict.BREAK, BlockRules.Verdict.MISSION, BlockRules.Verdict.WEB -> cover(target!!, verdict, now)
             else -> {
                 // O ecrã de bloqueio acabou de abrir mas ainda não se desenhou: a camada fica mais um pouco.
                 val opening = foreground == packageName && !BlockActivity.drawn && now - lastLaunch < 2_000L
@@ -247,6 +256,16 @@ class BlockService : Service() {
             Warnings.notify(this, "⏸️ Pausa de ${prefs.sessionBreak} min",
                 "Estiveste $limit min seguidos nas apps. Voltam a abrir às ${clock(step.state.breakUntil)}.")
         }
+    }
+
+    @Volatile private var webDnsBypass = false
+
+    /** Mantém o bloqueio de sites como deve estar (liga de novo se caiu; desliga se o desligaste ontem). */
+    private fun webWatch() {
+        val on = Prefs(this).webBlock
+        if (on && !WebBlockVpn.running) WebBlock.start(this)
+        if (!on && WebBlockVpn.running) WebBlock.stop(this)
+        webDnsBypass = on && WebBlock.privateDnsName(this) != null
     }
 
     private var overdueAt = 0L
@@ -430,6 +449,8 @@ class BlockService : Service() {
         const val NOTIF_ID = 2
 
         @Volatile private var instance: BlockService? = null
+        /** A app que está à frente agora (para o bloqueio de sites saber se é um navegador). */
+        @Volatile var currentForeground: String? = null
         @Volatile private var suppressUntil = 0L
 
         /** Apps em que já passaste a pausa consciente (e quando as usaste pela última vez). */
@@ -462,7 +483,7 @@ class BlockService : Service() {
         /** A missão mais antiga por fazer que já devia tapar o ecrã (ou null). */
         fun overdueNow(p: Prefs): Occ? {
             val delay = p.coverDelay
-            if (delay < 0 || p.paused || p.focusActive) return null
+            if (delay < 0 || p.paused || p.focusActive || p.badToday) return null
             val dt = java.time.LocalDateTime.now()
             val today = dt.toLocalDate()
             val nowMin = dt.hour * 60 + dt.minute

@@ -75,6 +75,14 @@ class AlarmActivity : Activity() {
                 })
             }, LinearLayout.LayoutParams(-1, -2))
         }
+        // As 3 coisas mais importantes de hoje (escolhidas ontem à noite).
+        val plan = prefs.plan3Today()
+        if (plan.isNotEmpty() && !practice && AlarmService.currentMode == AlarmService.MODE_ALARM) {
+            root.addView(Ui.card(this).apply {
+                addView(Ui.text(context, "Hoje, o mais importante", 13f, Ui.MUTED))
+                plan.forEachIndexed { i, s -> addView(Ui.text(context, "${i + 1}. $s", 18f, Ui.TEXT)) }
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
         root.addView(body, LinearLayout.LayoutParams(-1, -2))
         if (!intent.getBooleanExtra(EXTRA_SQUAT_TEST, false)) {

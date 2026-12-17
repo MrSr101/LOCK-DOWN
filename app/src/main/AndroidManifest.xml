@@ -61,6 +61,12 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- Navegadores (para fechar os sites das apps bloqueadas) -->
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <category android:name="android.intent.category.BROWSABLE" />
+            <data android:scheme="https" />
+        </intent>
         <!-- Para mostrar a lista de apps que podes bloquear -->
         <intent>
             <action android:name="android.intent.action.MAIN" />
@@ -189,6 +195,41 @@
         <receiver
             android:name=".StickyReceiver"
             android:exported="false" />
+
+        <!-- Bloqueio de sites: VPN só dentro do telemóvel, só para o DNS -->
+        <service
+            android:name=".WebBlockVpn"
+            android:exported="true"
+            android:permission="android.permission.BIND_VPN_SERVICE">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.net.VpnService.SUPPORTS_ALWAYS_ON"
+                android:value="true" />
+        </service>
+
+        <receiver
+            android:name=".WaterReceiver"
+            android:exported="false" />
+
+        <activity
+            android:name=".CravingActivity"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="pt.lockdown.app.comer"
+            android:excludeFromRecents="true" />
+
+        <activity
+            android:name=".NightPlanActivity"
+            android:exported="false"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".WebBlockActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <receiver
             android:name=".LockWidget"
