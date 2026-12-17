@@ -71,7 +71,9 @@ class BlockService : Service() {
         val title = "🔥 ${p.workoutStreak} dias a treinar  ·  ☀️ ${p.wakeStreak} a acordar à primeira"
         val mins = p.bankMs / 60_000L
         val duo = if (p.duolingoOn) (if (duoDone) "  ·  🦉 ✅" else "  ·  🦉 por fazer") else ""
-        val text = (if (p.trainedToday) "Hoje: ✅ treino feito" else "Hoje: ⏳ ainda não treinaste") + duo +
+        val todays = p.missionsOn()
+        val missions = if (todays.isEmpty()) "" else "  ·  📋 ${todays.count { p.isDone(it.id) }}/${todays.size} missões"
+        val text = (if (p.trainedToday) "Hoje: ✅ treino feito" else "Hoje: ⏳ ainda não treinaste") + duo + missions +
             "  ·  $mins min de apps" + if (p.paused) "  ·  pausa de emergência" else ""
         lastStatusText = title + text
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
@@ -100,7 +102,9 @@ class BlockService : Service() {
             if (now - lastWatchdog > 30_000) {
                 lastWatchdog = now
                 Scheduler.scheduleWatchdog(this@BlockService)
-                duolingoDoneCached(now)
+                if (duolingoDoneCached(now)) Prefs(this@BlockService).markDuolingo()
+                flushUsed()
+                try { Reminders.tick(this@BlockService) } catch (_: Exception) {}
                 refreshStatus()
             }
             if (now - lastHealth > 15 * 60_000L) {
@@ -136,6 +140,7 @@ class BlockService : Service() {
             val spent = (now - lastSpend).coerceIn(0L, 2_000L)
             val before = prefs.bankMs
             prefs.bankMs = before - spent
+            pendingUsed += spent
             Warnings.bankWarning(before, prefs.bankMs)?.let { m ->
                 val msg = "Os teus minutos acabam daqui a ${Warnings.text(m)}"
                 Warnings.notify(this, "⏳ $msg", "Depois as apps bloqueadas fecham. Treina para ganhar mais.")
@@ -149,6 +154,15 @@ class BlockService : Service() {
                 showOverlay(foreground!!, verdict)
             else -> hideOverlay()
         }
+    }
+
+    private var pendingUsed = 0L
+
+    /** Guarda o tempo gasto nas apps bloqueadas (para o resumo da semana). */
+    private fun flushUsed() {
+        if (pendingUsed <= 0L) return
+        Prefs(this).addDay("used", java.time.LocalDate.now(), pendingUsed)
+        pendingUsed = 0L
     }
 
     /** De 15 em 15 minutos vai ver se há treinos novos no Health Connect. */
@@ -266,6 +280,7 @@ class BlockService : Service() {
     }
 
     override fun onDestroy() {
+        flushUsed()
         handler.removeCallbacks(loop)
         scope.cancel()
         hideOverlay()

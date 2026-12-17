@@ -1,0 +1,202 @@
+package pt.lockdown.app
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.graphics.drawable.Icon
+import java.time.DayOfWeek
+import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
+import java.time.ZoneId
+
+/**
+ * Avisos ao longo do dia: missões, hora de deitar e resumo da semana ao domingo.
+ * Corre de 30 em 30 s no serviço e também com um alarme exato para a próxima hora marcada.
+ */
+object Reminders {
+    private const val CH_MISSIONS = "missoes"
+    private const val CH_BED = "deitar"
+    private const val CH_SUMMARY = "resumo"
+    private const val ID_BED = 60
+    private const val ID_MORNING = 61
+    private const val ID_SUMMARY = 62
+    private const val ID_MISSION_BASE = 300
+
+    fun missionNotifId(id: Int) = ID_MISSION_BASE + id
+
+    private fun nm(ctx: Context) = ctx.getSystemService(NotificationManager::class.java)
+
+    private fun channels(ctx: Context) {
+        val nm = nm(ctx)
+        if (nm.getNotificationChannel(CH_MISSIONS) != null) return
+        nm.createNotificationChannel(NotificationChannel(CH_MISSIONS, "Missões", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_BED, "Hora de deitar", NotificationManager.IMPORTANCE_HIGH))
+        nm.createNotificationChannel(NotificationChannel(CH_SUMMARY, "Resumo da semana", NotificationManager.IMPORTANCE_DEFAULT))
+    }
+
+    @Synchronized
+    fun tick(ctx: Context) {
+        channels(ctx)
+        val p = Prefs(ctx)
+        val now = LocalDateTime.now()
+        try { bedtime(ctx, p, now) } catch (_: Exception) {}
+        try { missions(ctx, p, now) } catch (_: Exception) {}
+        scheduleNext(ctx)
+    }
+
+    // ---------- Hora de deitar ----------
+
+    private fun bedtime(ctx: Context, p: Prefs, now: LocalDateTime) {
+        val bed = Night.bedMinute(p)
+        val night = if (p.bedtimeOn) Plan.nightOf(now, bed) else null
+        if (night == null) { Night.dndOff(ctx); return }
+        val since = Plan.minutesSinceBed(now.hour * 60 + now.minute, bed) ?: return
+        Night.dndOn(ctx, night)
+        val nagging = since < Plan.BED_NAG_MINUTES
+        if (nagging && night !in p.chargedNights) {
+            if (Night.plugged(ctx)) {
+                p.markCharged(night)
+                val n = p.nightStreak
+                notify(ctx, ID_BED, CH_BED, "🌙 Boa noite!",
+                    "🔌 A carregar longe da cama." + if (n > 1) " $n noites seguidas." else "",
+                    open(ctx, MainActivity.TAB_DESPERTAR, 2), silent = true, timeoutMs = 20 * 60_000L)
+            } else if (System.currentTimeMillis() - p.lastBedReminder >= Plan.BED_NAG_EVERY_MS) {
+                p.lastBedReminder = System.currentTimeMillis()
+                notify(ctx, ID_BED, CH_BED, "🌙 Hora de deitar",
+                    "Põe o telemóvel a carregar longe da cama 🔌. Volto a lembrar daqui a 10 min.",
+                    open(ctx, MainActivity.TAB_DESPERTAR, 2))
+            }
+        }
+        if (nagging && night.dayOfWeek == DayOfWeek.SUNDAY && p.summarySent != night.toString()) {
+            p.summarySent = night.toString()
+            weekly(ctx)
+        }
+    }
+
+    fun weekly(ctx: Context) {
+        channels(ctx)
+        val s = Summary.compute(ctx)
+        notify(ctx, ID_SUMMARY, CH_SUMMARY, "📊 Resumo da semana", s.lines().joinToString("\n"),
+            open(ctx, MainActivity.TAB_DESPERTAR, 2))
+    }
+
+    // ---------- Missões ----------
+
+    private fun missions(ctx: Context, p: Prefs, now: LocalDateTime) {
+        val today = now.toLocalDate()
+        val nowMin = now.hour * 60 + now.minute
+        if (nowMin >= Plan.MORNING && p.morningSent != today.toString()) morning(ctx)
+        for (m in p.missionsOn(today)) {
+            if (p.isDone(m.id, today)) { nm(ctx).cancel(missionNotifId(m.id)); continue }
+            val due = Plan.slotsDue(m.minuteOfDay, nowMin)
+            if (due > p.remindersSent(m.id)) {
+                p.setRemindersSent(m.id, due)
+                missionNotification(ctx, m, today, first = due == 1)
+            }
+        }
+    }
+
+    /** De manhã (ao desligar o alarme, ou às 11:00): a lista de missões de hoje. */
+    fun morning(ctx: Context) {
+        channels(ctx)
+        val p = Prefs(ctx)
+        val today = LocalDate.now()
+        p.morningSent = today.toString()
+        val list = p.missionsOn(today).filter { !p.isDone(it.id, today) }
+        if (list.isEmpty()) return
+        notify(ctx, ID_MORNING, CH_MISSIONS, "📋 Missões de hoje (${list.size})",
+            list.joinToString("\n") { "• %02d:%02d  %s".format(it.hour, it.minute, it.name) },
+            open(ctx, MainActivity.TAB_MISSOES, 0))
+    }
+
+    private fun missionNotification(ctx: Context, m: Mission, day: LocalDate, first: Boolean) {
+        val done = PendingIntent.getBroadcast(ctx, missionNotifId(m.id),
+            Intent(ctx, MissionReceiver::class.java).putExtra(MissionReceiver.EXTRA_ID, m.id)
+                .putExtra(MissionReceiver.EXTRA_DAY, day.toString()),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val hour = "%02d:%02d".format(m.hour, m.minute)
+        val n = Notification.Builder(ctx, CH_MISSIONS)
+            .setSmallIcon(R.drawable.ic_check)
+            .setContentTitle("✅ ${m.name}")
+            .setContentText(if (first) "Está na hora ($hour). Carrega em Feito quando acabares."
+                else "Ainda por fazer (era para as $hour). Já está?")
+            .setContentIntent(open(ctx, MainActivity.TAB_MISSOES, 0))
+            .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), "Feito", done).build())
+            .setAutoCancel(true)
+            .build()
+        try { nm(ctx).notify(missionNotifId(m.id), n) } catch (_: SecurityException) {}
+    }
+
+    // ---------- Comum ----------
+
+    private fun open(ctx: Context, tab: Int, section: Int): PendingIntent =
+        PendingIntent.getActivity(ctx, 20 + tab * 10 + section,
+            Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, tab)
+                .putExtra(MainActivity.EXTRA_SECTION, section)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+
+    private fun notify(ctx: Context, id: Int, channel: String, title: String, text: String, open: PendingIntent,
+                       silent: Boolean = false, timeoutMs: Long = 0L) {
+        val b = Notification.Builder(ctx, channel)
+            .setSmallIcon(R.drawable.ic_alarm)
+            .setContentTitle(title)
+            .setContentText(text.lineSequence().first())
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .setSilent(silent)
+        if (timeoutMs > 0) b.setTimeoutAfter(timeoutMs)
+        try { nm(ctx).notify(id, b.build()) } catch (_: SecurityException) {}
+    }
+
+    /** Marca um alarme exato para o próximo aviso (missão, hora de deitar ou 11:00). */
+    fun scheduleNext(ctx: Context) {
+        val p = Prefs(ctx)
+        val now = LocalDateTime.now()
+        val today = now.toLocalDate()
+        val nowMin = now.hour * 60 + now.minute
+        val c = mutableListOf<LocalDateTime>()
+        if (p.bedtimeOn) {
+            var bed = today.atTime(p.bedHour, p.bedMinute)
+            if (!bed.isAfter(now)) bed = bed.plusDays(1)
+            c += bed
+            val since = Plan.minutesSinceBed(nowMin, Night.bedMinute(p))
+            val night = Plan.nightOf(now, Night.bedMinute(p))
+            if (since != null && since < Plan.BED_NAG_MINUTES && night !in p.chargedNights) {
+                c += Instant.ofEpochMilli(p.lastBedReminder + Plan.BED_NAG_EVERY_MS)
+                    .atZone(ZoneId.systemDefault()).toLocalDateTime().coerceAtLeast(now.plusMinutes(1))
+            }
+        }
+        for (m in p.missionsOn(today)) {
+            if (p.isDone(m.id, today)) continue
+            Plan.nextSlot(m.minuteOfDay, nowMin)?.let { c += today.atTime(it / 60, it % 60) }
+        }
+        for (m in p.missionsOn(today.plusDays(1))) c += today.plusDays(1).atTime(m.hour, m.minute)
+        c += if (nowMin < Plan.MORNING) today.atTime(11, 0) else today.plusDays(1).atTime(11, 0)
+        val at = c.filter { it.isAfter(now) }.minOrNull() ?: return
+        Scheduler.scheduleReminders(ctx, at.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli())
+    }
+}
+
+/** Botão "Feito" nas notificações das missões. */
+class MissionReceiver : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) {
+        val id = intent.getIntExtra(EXTRA_ID, -1)
+        if (id < 0) return
+        val day = intent.getStringExtra(EXTRA_DAY)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
+        Prefs(ctx).setDone(id, day, true)
+        ctx.getSystemService(NotificationManager::class.java).cancel(Reminders.missionNotifId(id))
+        try { BlockService.start(ctx) } catch (_: Exception) {} // atualiza a notificação permanente
+    }
+
+    companion object {
+        const val EXTRA_ID = "id"
+        const val EXTRA_DAY = "day"
+    }
+}

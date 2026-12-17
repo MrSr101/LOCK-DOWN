@@ -12,8 +12,13 @@ android {
         minSdk = 31
         targetSdk = 36
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
-        versionName = "0.2"
+        versionName = "0.3"
+        // O S25 FE (e quase todos os telemóveis recentes) é arm64: assim a app fica mais pequena.
+        ndk { abiFilters += "arm64-v8a" }
     }
+
+    // O modelo que reconhece os objetos da foto tem de ficar sem compressão.
+    androidResources { noCompress += "tflite" }
 
     // A chave vem de variáveis de ambiente (segredos do GitHub). Sem elas, usa a chave de depuração.
     val keystorePath = System.getenv("LOCKDOWN_KEYSTORE")
@@ -54,5 +59,10 @@ dependencies {
     implementation("androidx.health.connect:connect-client:1.1.0")
     implementation("com.google.android.gms:play-services-location:21.3.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    // Desafio da foto: câmara dentro da app (nada é gravado) e um modelo que compara objetos.
+    implementation("androidx.camera:camera-camera2:1.4.2")
+    implementation("androidx.camera:camera-lifecycle:1.4.2")
+    implementation("androidx.camera:camera-view:1.4.2")
+    implementation("com.google.mediapipe:tasks-vision:0.10.14")
     testImplementation("junit:junit:4.13.2")
 }

@@ -33,6 +33,8 @@ object AlarmState {
     /** Desafios desta vez e quantos já fizeste (sobrevive a o ecrã ser recriado). */
     var queue: List<String> = emptyList()
     var done = 0
+    /** Objeto escolhido para o desafio da foto deste alarme. */
+    var photoId = -1
 
     /** Chamado (na linha principal) quando a confirmação de acordado passa a alarme a sério. */
     var onModeChanged: (() -> Unit)? = null

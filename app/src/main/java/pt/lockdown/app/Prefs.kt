@@ -28,6 +28,44 @@ data class AlarmDef(
     }
 }
 
+/**
+ * Uma missão (tarefa do dia). Dias: 1 = segunda … 7 = domingo.
+ * Sem dias, é só para o dia [once] (aaaa-mm-dd).
+ */
+data class Mission(
+    val id: Int,
+    val name: String,
+    val days: Set<Int>,
+    val hour: Int,
+    val minute: Int,
+    val once: String = "",
+) {
+    fun dueOn(d: LocalDate) = if (days.isEmpty()) once == d.toString() else d.dayOfWeek.value in days
+    val minuteOfDay get() = hour * 60 + minute
+
+    fun encode() = listOf(id, name.replace("|", " ").replace(";", " "), days.sorted().joinToString(","),
+        hour, minute, once).joinToString("|")
+
+    companion object {
+        fun decode(s: String): Mission? {
+            val f = s.split('|')
+            if (f.size < 6) return null
+            return Mission(
+                f[0].toIntOrNull() ?: return null, f[1],
+                f[2].split(',').mapNotNull { it.toIntOrNull() }.toSet(),
+                f[3].toIntOrNull() ?: return null, f[4].toIntOrNull() ?: return null, f[5],
+            )
+        }
+
+        /** As missões que o David pediu, para começar. */
+        val DEFAULTS = listOf(
+            Mission(1, "Levar os irmãos", setOf(1, 2, 3, 4, 5), 8, 0),
+            Mission(2, "Limpar a cozinha", (1..7).toSet(), 19, 0),
+            Mission(3, "Levar o lixo", (1..7).toSet(), 21, 0),
+        )
+    }
+}
+
 /** Um período que já deu pontos (ginásio, treino caseiro, treino do relógio). */
 data class Credit(val start: Long, val end: Long, val points: Int)
 
@@ -90,6 +128,11 @@ class Prefs(ctx: Context) {
     var types: Set<String>
         get() = (str("types") ?: DEFAULT_TYPES).split(',').filter { it in ALL_TYPES }.toSet()
         set(v) = put("types", v.joinToString(","))
+
+    /** Desafio da foto: tirar foto a um objeto autorizado (fora do quarto). */
+    var photoOn: Boolean
+        get() = bool("photoOn", false)
+        set(v) = put("photoOn", v)
 
     var squatsOn: Boolean
         get() = bool("squatsOn", true)
@@ -165,6 +208,7 @@ class Prefs(ctx: Context) {
         put("pointsDay", today)
         put("pointsToday", before + points)
         put("totalPoints", totalPoints + points)
+        addDay("pts", LocalDate.now(), points.toLong())
     }
     val pointsToday: Int
         get() = if (str("pointsDay") == today()) int("pointsToday", 0) else 0
@@ -343,6 +387,123 @@ class Prefs(ctx: Context) {
     fun loseWakeToday() = saveDates("wakeDays", wakeDays - LocalDate.now())
 
     private fun today() = LocalDate.now().toString()
+
+    private fun addDate(key: String, d: LocalDate) { if (d !in dates(key)) saveDates(key, dates(key) + d) }
+
+    // ---------- Registos por dia (resumo semanal) ----------
+
+    /** Valores por dia (pontos, tempo nas apps bloqueadas…), guardados ~70 dias. */
+    fun dayLog(key: String): Map<LocalDate, Long> =
+        (str("log:$key") ?: "").split(',').mapNotNull {
+            val f = it.split('=')
+            if (f.size != 2) null else runCatching { LocalDate.parse(f[0]) to f[1].toLong() }.getOrNull()
+        }.toMap()
+
+    fun addDay(key: String, day: LocalDate, v: Long) {
+        if (v == 0L) return
+        val m = dayLog(key).toMutableMap()
+        m[day] = (m[day] ?: 0L) + v
+        val cut = LocalDate.now().minusDays(70)
+        put("log:$key", m.filterKeys { it >= cut }.entries.joinToString(",") { "${it.key}=${it.value}" })
+    }
+
+    /** Dias em que o Duolingo ficou feito. */
+    val duolingoDays: Set<LocalDate> get() = dates("duoDays")
+    fun markDuolingo() = addDate("duoDays", LocalDate.now())
+
+    /** Antes do LOCK Down: tempo médio por semana nas apps bloqueadas (-1 = ainda não calculado). */
+    var baselineWeekMs: Long
+        get() = long("baselineWeekMs", -1L)
+        set(v) = put("baselineWeekMs", v)
+
+    // ---------- Missões ----------
+
+    var missions: List<Mission>
+        get() {
+            val raw = str("missions") ?: return Mission.DEFAULTS
+            return if (raw.isBlank()) emptyList() else raw.split(';').mapNotNull { Mission.decode(it) }
+        }
+        set(v) = put("missions", v.joinToString(";") { it.encode() })
+
+    fun saveMission(m: Mission) {
+        val list = missions.toMutableList()
+        val i = list.indexOfFirst { it.id == m.id }
+        if (i >= 0) list[i] = m else list.add(m)
+        // missões "só hoje" de dias que já passaram saem da lista
+        val today = LocalDate.now().toString()
+        missions = list.filter { it.days.isNotEmpty() || it.once >= today }.sortedBy { it.minuteOfDay }
+    }
+
+    fun deleteMission(id: Int) { missions = missions.filter { it.id != id } }
+    fun newMissionId() = (missions.maxOfOrNull { it.id } ?: 0) + 1
+
+    fun missionsOn(d: LocalDate = LocalDate.now()) = missions.filter { it.dueOn(d) }.sortedBy { it.minuteOfDay }
+
+    private val doneSet: Set<String> get() = p.getStringSet("missionsDone", emptySet()) ?: emptySet()
+
+    fun isDone(id: Int, d: LocalDate = LocalDate.now()) = "$id@$d" in doneSet
+
+    fun setDone(id: Int, d: LocalDate, done: Boolean) {
+        val cut = LocalDate.now().minusDays(70).toString()
+        val keep = doneSet.filter { it.substringAfter('@') >= cut }.toMutableSet()
+        if (done) keep.add("$id@$d") else keep.remove("$id@$d")
+        p.edit().putStringSet("missionsDone", keep).apply()
+    }
+
+    /** Quantos avisos de cada missão já saíram hoje. */
+    fun remindersSent(id: Int): Int =
+        if (str("mFiredDay") == today()) (str("mFired") ?: "").split(',')
+            .firstOrNull { it.startsWith("$id=") }?.substringAfter('=')?.toIntOrNull() ?: 0 else 0
+
+    fun setRemindersSent(id: Int, n: Int) {
+        val cur = if (str("mFiredDay") == today()) (str("mFired") ?: "").split(',').filter { it.isNotBlank() } else emptyList()
+        put("mFiredDay", today())
+        put("mFired", (cur.filterNot { it.startsWith("$id=") } + "$id=$n").joinToString(","))
+    }
+
+    /** Dia em que já saiu o aviso da manhã com as missões. */
+    var morningSent: String?
+        get() = str("morningSent")
+        set(v) = put("morningSent", v)
+
+    // ---------- Final do dia (hora de deitar) ----------
+
+    var bedtimeOn: Boolean
+        get() = bool("bedtimeOn", true)
+        set(v) = put("bedtimeOn", v)
+    var bedHour: Int
+        get() = int("bedHour", 23)
+        set(v) = put("bedHour", v)
+    var bedMinute: Int
+        get() = int("bedMinute", 0)
+        set(v) = put("bedMinute", v)
+
+    /** Ligar o "Não incomodar" à hora de deitar (até desligares o alarme). */
+    var dndOn: Boolean
+        get() = bool("dndOn", false)
+        set(v) = put("dndOn", v)
+    var dndByUs: Boolean
+        get() = bool("dndByUs", false)
+        set(v) = put("dndByUs", v)
+    var dndNight: String?
+        get() = str("dndNight")
+        set(v) = put("dndNight", v)
+
+    var lastBedReminder: Long
+        get() = long("lastBedReminder")
+        set(v) = put("lastBedReminder", v)
+    var summarySent: String?
+        get() = str("summarySent")
+        set(v) = put("summarySent", v)
+
+    /** Noites em que o telemóvel ficou a carregar à hora de deitar (dia em que começou a noite). */
+    val chargedNights: Set<LocalDate> get() = dates("chargedNights")
+    fun markCharged(night: LocalDate) {
+        addDate("chargedNights", night)
+        put("bestNightStreak", bestNightStreak)
+    }
+    val nightStreak get() = Streaks.current(chargedNights)
+    val bestNightStreak get() = maxOf(Streaks.best(chargedNights), int("bestNightStreak", 0))
 
     companion object {
         const val CONTAS = "contas"

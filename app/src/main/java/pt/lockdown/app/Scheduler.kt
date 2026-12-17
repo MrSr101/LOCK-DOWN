@@ -12,6 +12,7 @@ object Scheduler {
     private const val REQ_RETRY = 1
     private const val REQ_CHECKIN = 2
     private const val REQ_WATCHDOG = 3
+    private const val REQ_REMINDERS = 4
     private const val REQ_ALARM_BASE = 1000
 
     /** Próxima hora de alarme depois de [now], ou null se não houver dias escolhidos. */
@@ -100,6 +101,11 @@ object Scheduler {
     fun scheduleWatchdog(ctx: Context, delayMs: Long = 90_000L) {
         val op = pending(ctx, REQ_WATCHDOG, AlarmReceiver.MODE_WATCHDOG)!!
         exact(ctx, System.currentTimeMillis() + delayMs, op)
+    }
+
+    /** Próximo aviso de missões / hora de deitar (ver [Reminders]). */
+    fun scheduleReminders(ctx: Context, at: Long) {
+        exact(ctx, at, pending(ctx, REQ_REMINDERS, AlarmReceiver.MODE_REMINDERS)!!)
     }
 
     private fun exact(ctx: Context, at: Long, op: PendingIntent) {

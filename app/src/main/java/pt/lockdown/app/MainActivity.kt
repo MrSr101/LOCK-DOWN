@@ -65,6 +65,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         prefs = Prefs(this)
         tab = savedInstanceState?.getInt("tab") ?: intent.getIntExtra(EXTRA_TAB, TAB_TREINO)
+        if (savedInstanceState == null) openSection(intent)
 
         header = Ui.text(this, "", 28f, bold = true).apply {
             setPadding(Ui.dp(context, 20), Ui.dp(context, 12), Ui.dp(context, 20), Ui.dp(context, 4))
@@ -74,8 +75,9 @@ class MainActivity : AppCompatActivity() {
             labelVisibilityMode = NavigationBarView.LABEL_VISIBILITY_LABELED
             menu.add(Menu.NONE, TAB_DESPERTAR, 0, "Despertar").setIcon(R.drawable.ic_alarm)
             menu.add(Menu.NONE, TAB_BLOQUEAR, 1, "Bloquear").setIcon(R.drawable.ic_lock)
-            menu.add(Menu.NONE, TAB_TREINO, 2, "Treino").setIcon(R.drawable.ic_fitness_center)
-            menu.add(Menu.NONE, TAB_DEFINICOES, 3, "Definições").setIcon(R.drawable.ic_settings)
+            menu.add(Menu.NONE, TAB_MISSOES, 2, "Missões").setIcon(R.drawable.ic_task_alt)
+            menu.add(Menu.NONE, TAB_TREINO, 3, "Treino").setIcon(R.drawable.ic_fitness_center)
+            menu.add(Menu.NONE, TAB_DEFINICOES, 4, "Definições").setIcon(R.drawable.ic_settings)
             selectedItemId = tab
             setOnItemSelectedListener { item -> tab = item.itemId; render(); true }
         }
@@ -97,6 +99,21 @@ class MainActivity : AppCompatActivity() {
             checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQ_NOTIF)
         }
+    }
+
+    /** Uma notificação pode abrir um separador (e sub-separador) certo. */
+    private fun openSection(i: Intent) {
+        val section = i.getIntExtra(EXTRA_SECTION, -1)
+        if (section >= 0 && i.getIntExtra(EXTRA_TAB, 0) == TAB_DESPERTAR) alarmSection = section
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val t = intent.getIntExtra(EXTRA_TAB, 0)
+        openSection(intent)
+        if (t != 0) { tab = t; nav.selectedItemId = t }
+        render()
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -132,6 +149,7 @@ class MainActivity : AppCompatActivity() {
         val (title, content) = when (tab) {
             TAB_DESPERTAR -> "Despertar" to alarmTab()
             TAB_BLOQUEAR -> "Bloquear" to blockTab()
+            TAB_MISSOES -> "Missões" to missionsTab()
             TAB_DEFINICOES -> "Definições" to settingsTab()
             else -> "LOCK Down" to trainingTab()
         }
@@ -139,11 +157,16 @@ class MainActivity : AppCompatActivity() {
         val scroll = ScrollView(this).apply { addView(content); isFillViewport = true }
         container.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         scroll.post { scroll.scrollTo(0, scrollY) }
-        if (tab == TAB_DESPERTAR && alarmSection == 0) {
+        val fab: Pair<String, () -> Unit>? = when {
+            tab == TAB_DESPERTAR && alarmSection == 0 -> "Novo despertador" to { editAlarm(null) }
+            tab == TAB_MISSOES -> "Nova missão" to { editMission(null) }
+            else -> null
+        }
+        if (fab != null) {
             container.addView(ExtendedFloatingActionButton(this).apply {
-                text = "Novo despertador"
+                text = fab.first
                 setIconResource(R.drawable.ic_add)
-                setOnClickListener { editAlarm(null) }
+                setOnClickListener { fab.second() }
             }, FrameLayout.LayoutParams(-2, -2, Gravity.BOTTOM or Gravity.END).apply {
                 val m = Ui.dp(this@MainActivity, 16); setMargins(m, m, m, m)
             })
@@ -381,20 +404,24 @@ class MainActivity : AppCompatActivity() {
     // Despertar
     // =====================================================================
 
-    private var alarmSection = 0 // 0 = despertadores, 1 = desafios
+    private var alarmSection = 0 // 0 = despertadores, 1 = desafios, 2 = final do dia
 
     private fun alarmTab(): View {
         val page = W.page(this)
-        page.addView(subTabs(listOf("Despertadores", "Desafios"), alarmSection) { alarmSection = it },
+        page.addView(subTabs(listOf("Despertadores", "Desafios", "Final do dia"), alarmSection) { alarmSection = it },
             LinearLayout.LayoutParams(-1, -2))
-        if (alarmSection == 0) alarmsSection(page) else challengesSection(page)
+        when (alarmSection) {
+            0 -> alarmsSection(page)
+            1 -> challengesSection(page)
+            else -> nightSection(page)
+        }
         return page
     }
 
     /** Pequenos separadores dentro de um separador (Despertar e Definições). */
     private fun subTabs(names: List<String>, selected: Int, onSelect: (Int) -> Unit) =
         com.google.android.material.tabs.TabLayout(this).apply {
-            tabMode = if (names.size > 2) com.google.android.material.tabs.TabLayout.MODE_SCROLLABLE
+            tabMode = if (names.size > 3) com.google.android.material.tabs.TabLayout.MODE_SCROLLABLE
             else com.google.android.material.tabs.TabLayout.MODE_FIXED
             setBackgroundColor(Ui.BG)
             for (t in names) addTab(newTab().setText(t))
@@ -470,6 +497,19 @@ class MainActivity : AppCompatActivity() {
                     setOnCheckedChangeListener { _, v -> prefs.types = if (v) prefs.types + k else prefs.types - k }
                 })
             })
+            val nObj = PhotoStore(context).objects.size
+            addView(W.switchRow(context, "Foto de um objeto fora do quarto", prefs.photoOn, help = HELP_PHOTO) { v ->
+                prefs.photoOn = v
+                if (v && nObj == 0) startActivity(Intent(context, PhotoObjectsActivity::class.java))
+                render()
+            })
+            if (prefs.photoOn) {
+                if (!PhotoStore.hasCamera(context)) addView(W.statusDot(context, false, "Falta autorizar a câmara"))
+                else if (nObj == 0) addView(W.statusDot(context, false, "Ainda não escolheste objetos"))
+                addView(W.button(context, "Objetos autorizados ($nObj)", outlined = true) {
+                    startActivity(Intent(context, PhotoObjectsActivity::class.java))
+                })
+            }
             addView(W.switchRow(context, "Confirmar que continuo acordado", prefs.checkInOn,
                 help = "${prefs.checkInMinutes} min depois de desligares o alarme, aparece uma conta rápida. " +
                     "Tens ${AlarmService.CHECKIN_SECONDS} segundos para responder. Se não respondes, o alarme volta a " +
@@ -483,6 +523,174 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(this, AlarmActivity::class.java)
                 .putExtra(AlarmActivity.EXTRA_SQUAT_TEST, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         })
+    }
+
+    // ---------- Final do dia ----------
+
+    private fun nightSection(page: LinearLayout) {
+        val bed = "%02d:%02d".format(prefs.bedHour, prefs.bedMinute)
+        val night = Plan.nightOf(LocalDateTime.now(), Night.bedMinute(prefs))
+        page.addView(W.card(this, highlight = true) {
+            addView(W.label(context, "Hora de deitar", HELP_BED))
+            addView(W.big(context, bed, if (prefs.bedtimeOn) Ui.TEXT else Ui.MUTED).apply { setOnClickListener { pickBedtime() } })
+            addView(W.body(context, when {
+                !prefs.bedtimeOn -> "Lembrete desligado."
+                night != null && night in prefs.chargedNights -> "🔌 Esta noite já está a carregar. Boa noite!"
+                night != null -> "🌙 Já é hora: põe o telemóvel a carregar longe da cama."
+                else -> "Às $bed: telemóvel a carregar longe da cama 🔌"
+            }, muted = true))
+            addView(Ui.row(context, 4).apply {
+                addView(W.stat(context, "🌙 ${prefs.nightStreak}", "noites seguidas"))
+                addView(W.stat(context, "${prefs.bestNightStreak}", "recorde"))
+            })
+        })
+        page.addView(W.card(this) {
+            addView(W.switchRow(context, "Lembrar de pôr a carregar", prefs.bedtimeOn, help = HELP_BED) {
+                prefs.bedtimeOn = it; Reminders.scheduleNext(context); render()
+            })
+            addView(W.button(context, "Mudar hora de deitar", R.drawable.ic_timer, outlined = true) { pickBedtime() })
+            addView(W.switchRow(context, "Não incomodar durante a noite", prefs.dndOn, help = HELP_DND) { v ->
+                prefs.dndOn = v
+                if (v && !Night.hasDndAccess(context)) tryStart { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+                render()
+            })
+            if (prefs.dndOn && !Night.hasDndAccess(context)) {
+                addView(W.statusDot(context, false, "Falta autorizar o Não incomodar"))
+                addView(W.button(context, "Permitir") {
+                    tryStart { startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)) }
+                })
+            }
+        })
+        val s = Summary.compute(this)
+        page.addView(W.card(this) {
+            addView(W.title(context, "Resumo da semana", "De segunda-feira até hoje. Ao domingo, à hora de deitar, " +
+                "recebes este resumo numa notificação.\n\n\"Poupaste\" compara com o tempo que passavas nas apps " +
+                "bloqueadas nos dias antes de instalares o LOCK Down."))
+            addView(W.body(context, "Desde segunda, ${s.start.format(DateTimeFormatter.ofPattern("d MMM", pt))}", muted = true))
+            for (line in s.lines()) addView(W.body(context, line))
+        })
+    }
+
+    private fun pickBedtime() {
+        val picker = MaterialTimePicker.Builder()
+            .setTimeFormat(TimeFormat.CLOCK_24H).setHour(prefs.bedHour).setMinute(prefs.bedMinute)
+            .setTitleText("Hora de deitar").build()
+        picker.addOnPositiveButtonClickListener {
+            prefs.bedHour = picker.hour; prefs.bedMinute = picker.minute
+            Reminders.scheduleNext(this); render()
+        }
+        picker.show(supportFragmentManager, "deitar")
+    }
+
+    // =====================================================================
+    // Missões
+    // =====================================================================
+
+    private fun missionsTab(): View {
+        val page = W.page(this)
+        val today = java.time.LocalDate.now()
+        val todays = prefs.missionsOn(today)
+        val doneN = todays.count { prefs.isDone(it.id, today) }
+        page.addView(W.card(this, highlight = true) {
+            addView(W.label(context, "Hoje", HELP_MISSIONS))
+            if (todays.isEmpty()) {
+                addView(W.big(context, "Dia livre 🎉", size = 34f))
+            } else {
+                val all = doneN == todays.size
+                addView(W.big(context, "$doneN de ${todays.size}", if (all) Ui.OK else Ui.TEXT, 40f))
+                addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
+                    max = todays.size; progress = doneN; trackCornerRadius = Ui.dp(context, 4)
+                    trackThickness = Ui.dp(context, 8)
+                    layoutParams = LinearLayout.LayoutParams(-1, -2)
+                })
+                for (m in todays) addView(missionCheckRow(m, today))
+                if (all) addView(W.body(context, "Tudo feito! 💪", muted = true))
+            }
+        })
+        page.addView(W.label(this, "Todas as missões"))
+        val all = prefs.missions
+        if (all.isEmpty()) page.addView(W.body(this, "Ainda não tens missões. Carrega em \"Nova missão\".", muted = true))
+        for (m in all) page.addView(missionCard(m))
+        return page
+    }
+
+    private fun missionCheckRow(m: Mission, day: java.time.LocalDate): View = Ui.row(this, 8).apply {
+        val done = prefs.isDone(m.id, day)
+        val box = com.google.android.material.checkbox.MaterialCheckBox(context).apply {
+            isChecked = done
+            setOnCheckedChangeListener { _, v ->
+                prefs.setDone(m.id, day, v)
+                if (v) getSystemService(NotificationManager::class.java).cancel(Reminders.missionNotifId(m.id))
+                BlockService.start(context)
+                render()
+            }
+        }
+        addView(box)
+        addView(Ui.text(context, m.name, 17f, if (done) Ui.MUTED else Ui.TEXT, bold = !done).apply {
+            if (done) paintFlags = paintFlags or android.graphics.Paint.STRIKE_THRU_TEXT_FLAG
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        addView(Ui.text(context, "%02d:%02d".format(m.hour, m.minute), 14f, Ui.MUTED))
+        setOnClickListener { box.toggle() }
+    }
+
+    private fun missionDays(m: Mission) = if (m.days.isEmpty()) "Só hoje" else daysText(m.days)
+
+    private fun missionCard(m: Mission) = W.card(this) {
+        addView(Ui.text(context, m.name, 20f, bold = true))
+        addView(Ui.text(context, "⏰ %02d:%02d · %s".format(m.hour, m.minute, missionDays(m)), 14f, Ui.MUTED))
+    }.apply { setOnClickListener { editMission(m) } }
+
+    private fun editMission(existing: Mission?) {
+        var m = existing ?: Mission(prefs.newMissionId(), "", (1..7).toSet(), 18, 0)
+        val view = Ui.column(this, 14).apply {
+            val pad = Ui.dp(context, 24); setPadding(pad, Ui.dp(context, 8), pad, 0)
+        }
+        val til = TextInputLayout(this).apply { hint = "O que é preciso fazer" }
+        val name = TextInputEditText(til.context).apply {
+            setText(m.name); inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        }
+        til.addView(name)
+        view.addView(til, LinearLayout.LayoutParams(-1, -2))
+        val time = Ui.text(this, "⏰ %02d:%02d".format(m.hour, m.minute), 34f, bold = true).apply {
+            gravity = Gravity.CENTER
+            setOnClickListener {
+                val picker = MaterialTimePicker.Builder()
+                    .setTimeFormat(TimeFormat.CLOCK_24H).setHour(m.hour).setMinute(m.minute)
+                    .setTitleText("Hora do aviso").build()
+                picker.addOnPositiveButtonClickListener {
+                    m = m.copy(hour = picker.hour, minute = picker.minute)
+                    text = "⏰ %02d:%02d".format(m.hour, m.minute)
+                }
+                picker.show(supportFragmentManager, "missao")
+            }
+        }
+        view.addView(time, LinearLayout.LayoutParams(-1, -2))
+        view.addView(Ui.text(this, "Toca na hora para mudar. Sem dias escolhidos, é só para hoje.", 13f, Ui.MUTED)
+            .apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+        view.addView(ChipGroup(this).apply {
+            for (d in 1..7) addView(Chip(context).apply {
+                text = java.time.DayOfWeek.of(d).getDisplayName(TextStyle.SHORT, pt).take(3)
+                isCheckable = true; isChecked = d in m.days
+                setOnCheckedChangeListener { _, v -> m = m.copy(days = if (v) m.days + d else m.days - d) }
+            })
+        })
+        val b = MaterialAlertDialogBuilder(this)
+            .setTitle(if (existing == null) "Nova missão" else "Missão")
+            .setView(view)
+            .setPositiveButton("Guardar") { _, _ ->
+                val n = name.text?.toString()?.trim().orEmpty()
+                if (n.isEmpty()) { toast("Escreve o nome da missão."); return@setPositiveButton }
+                val once = if (m.days.isEmpty()) java.time.LocalDate.now().toString() else ""
+                prefs.saveMission(m.copy(name = n, once = once))
+                Reminders.scheduleNext(this); render()
+            }
+            .setNegativeButton("Cancelar", null)
+        if (existing != null) b.setNeutralButton("Apagar") { _, _ ->
+            prefs.deleteMission(existing.id)
+            getSystemService(NotificationManager::class.java).cancel(Reminders.missionNotifId(existing.id))
+            render()
+        }
+        b.show()
     }
 
     /** "7 h 32 min", "45 min" ou "2 dias e 3 h". */
@@ -841,6 +1049,13 @@ class MainActivity : AppCompatActivity() {
                 @Suppress("BatteryLife")
                 startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
             },
+        ) + listOfNotNull(
+            if (prefs.photoOn) Triple("Câmara (desafio da foto)", PhotoStore.hasCamera(context)) {
+                requestPermissions(arrayOf(Manifest.permission.CAMERA), REQ_CAMERA)
+            } else null,
+            if (prefs.dndOn) Triple("Não incomodar à noite", Night.hasDndAccess(context)) {
+                startActivity(Intent(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS))
+            } else null,
         )
         for ((label, ok, fix) in rows) {
             addView(Ui.row(context, 10).apply {
@@ -870,6 +1085,7 @@ class MainActivity : AppCompatActivity() {
         when (requestCode) {
             REQ_LOCATION -> if (Gym.hasForeground(this)) saveGym()
             REQ_BG_LOCATION -> { Gym.register(this); render() }
+            REQ_CAMERA -> render()
         }
     }
 
@@ -879,10 +1095,27 @@ class MainActivity : AppCompatActivity() {
         const val TAB_BLOQUEAR = 2
         const val TAB_TREINO = 3
         const val TAB_DEFINICOES = 4
+        const val TAB_MISSOES = 5
+        const val EXTRA_SECTION = "section"
+        private const val REQ_CAMERA = 14
         private const val REQ_NOTIF = 10
         private const val REQ_HEALTH = 11
         private const val REQ_LOCATION = 12
         private const val REQ_BG_LOCATION = 13
+        private const val HELP_MISSIONS = "As tuas tarefas, cada uma com os dias da semana em que conta.\n\n" +
+            "À hora marcada recebes um aviso com o botão Feito. Se ainda não estiver feita, volto a lembrar de 2 em 2 " +
+            "horas (até às 22:00). De manhã, quando desligas o alarme, aparece a lista do dia.\n\n" +
+            "Toca numa missão para mudar o nome, a hora ou os dias."
+        private const val HELP_BED = "À hora de deitar peço para pores o telemóvel a carregar longe da cama e volto a " +
+            "lembrar de 10 em 10 minutos (durante 2 horas) até o ligares ao carregador. Cada noite a carregar conta " +
+            "para a sequência 🌙.\n\nAo domingo, à mesma hora, chega o resumo da semana."
+        private const val HELP_DND = "Liga o \"Não incomodar\" à hora de deitar e desliga-o quando desligas o alarme " +
+            "de manhã (ou às 11:00). Os alarmes tocam na mesma, e as pessoas que marcaste como prioritárias no " +
+            "telemóvel continuam a conseguir ligar.\n\nPrecisa de autorização (uma vez)."
+        private const val HELP_PHOTO = "No fim dos desafios tens de ir até um dos objetos que autorizaste (ex.: " +
+            "lavatório, cafeteira) e tirar-lhe uma foto. Assim tens mesmo de sair do quarto.\n\n" +
+            "A foto não fica guardada, nem na galeria: a app compara-a e esquece-a. Dos objetos só guarda uns " +
+            "números que os descrevem, nunca as fotos."
         private const val HELP_BANK = "Ganhas minutos a treinar: 1 kcal = 1 ponto e 10 pontos = 1 minuto. Não há máximo.\n\n" +
             "Os minutos só se gastam enquanto usas as apps bloqueadas. Das 22:00 às 11:00 ficam sempre fechadas, " +
             "mesmo com minutos."

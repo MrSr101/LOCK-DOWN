@@ -18,6 +18,7 @@ import pt.lockdown.app.desafios.Challenge
 import pt.lockdown.app.desafios.MathChallenge
 import pt.lockdown.app.desafios.MemoryChallenge
 import pt.lockdown.app.desafios.OrderChallenge
+import pt.lockdown.app.desafios.PhotoChallenge
 import pt.lockdown.app.desafios.PhraseChallenge
 import pt.lockdown.app.desafios.SquatChallenge
 import pt.lockdown.app.desafios.quickCheck
@@ -103,6 +104,8 @@ class AlarmActivity : Activity() {
             if (bag.isEmpty()) bag = types.shuffled().toMutableList()
             q.add(bag.removeAt(0))
         }
+        // A foto fica para o fim: obriga a sair do quarto já acordado.
+        if (PhotoStore.ready(this)) q.add(PHOTO)
         if (q.isEmpty()) q.add(Prefs.CONTAS)
         return q
     }
@@ -110,7 +113,7 @@ class AlarmActivity : Activity() {
     private fun showNext() {
         current?.dispose()
         current = null
-        if (AlarmState.queue.isEmpty()) { AlarmState.queue = buildQueue(); AlarmState.done = 0 }
+        if (AlarmState.queue.isEmpty()) { AlarmState.queue = buildQueue(); AlarmState.done = 0; AlarmState.photoId = -1 }
         val q = AlarmState.queue
         if (AlarmState.done >= q.size) { allDone(); return }
         val kind = q[AlarmState.done]
@@ -121,6 +124,7 @@ class AlarmActivity : Activity() {
             Prefs.FRASE -> PhraseChallenge(this, d)
             Prefs.ORDEM -> OrderChallenge(this, d)
             "check" -> quickCheck(this)
+            PHOTO -> photoObject()?.let { PhotoChallenge(this, d, it) } ?: MathChallenge(this, d)
             else -> MathChallenge(this, d)
         }
         c.onDone = { AlarmState.done++; showNext() }
@@ -135,6 +139,14 @@ class AlarmActivity : Activity() {
         body.addView(c.createView())
     }
 
+    /** O mesmo objeto até acabares (mesmo que o ecrã seja recriado). */
+    private fun photoObject(): PhotoObject? {
+        if (!PhotoStore.hasCamera(this)) return null
+        val list = PhotoStore(this).objects.filter { it.refs.isNotEmpty() }
+        if (list.isEmpty()) return null
+        return list.firstOrNull { it.id == AlarmState.photoId } ?: list.random().also { AlarmState.photoId = it.id }
+    }
+
     private fun reps() = when {
         squatTest -> 5
         else -> prefs.squatReps
@@ -145,7 +157,11 @@ class AlarmActivity : Activity() {
         var streak = 0
         if (!practice) {
             if (prefs.squatsOn) prefs.totalSquats += prefs.squatReps
-            if (mode == AlarmService.MODE_ALARM) streak = prefs.recordWake()
+            if (mode == AlarmService.MODE_ALARM) {
+                streak = prefs.recordWake()
+                Night.dndOff(this) // bom dia: o "Não incomodar" da noite desliga-se
+                Reminders.morning(this) // lista das missões de hoje
+            }
             AlarmService.stop(this)
             if (mode == AlarmService.MODE_ALARM) Scheduler.scheduleCheckIn(this)
         }
@@ -214,5 +230,6 @@ class AlarmActivity : Activity() {
     companion object {
         const val EXTRA_SQUAT_TEST = "squatTest"
         const val EXTRA_WORKOUT = "workout"
+        const val PHOTO = "foto"
     }
 }

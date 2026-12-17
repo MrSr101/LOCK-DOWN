@@ -38,6 +38,13 @@
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
 
+    <!-- Desafio da foto: a câmara só é usada dentro da app e as imagens não são gravadas. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+
+    <!-- Hora de deitar: ligar o "Não incomodar" durante a noite. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+
     <!-- Para mostrar o nome das apps bloqueadas -->
     <queries>
         <package android:name="com.google.android.apps.healthdata" />
@@ -118,6 +125,14 @@
         </activity-alias>
 
         <!-- Proteção contra "Forçar paragem" e desinstalar -->
+        <activity
+            android:name=".PhotoObjectsActivity"
+            android:exported="false" />
+
+        <receiver
+            android:name=".MissionReceiver"
+            android:exported="false" />
+
         <receiver
             android:name=".AdminReceiver"
             android:exported="true"

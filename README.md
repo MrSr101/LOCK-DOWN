@@ -5,7 +5,7 @@ e um bloqueio de Instagram, Facebook e TikTok que só abre com minutos ganhos a 
 
 ## O que faz
 
-A app tem 4 separadores: **Despertar**, **Bloquear**, **Treino** e **Definições**.
+A app tem 5 separadores: **Despertar**, **Bloquear**, **Missões**, **Treino** e **Definições**.
 
 **Despertar**
 - Vários despertadores, cada um com hora, dias e nome.
@@ -16,6 +16,16 @@ A app tem 4 separadores: **Despertar**, **Bloquear**, **Treino** e **Definiçõe
 - Se saíres do ecrã do alarme, volta em 1–2 s. Se parares a app em "Apps ativas" ou reiniciares, volta a tocar
   em ~1 minuto e os desafios recomeçam.
 - **Confirmação de acordado**: X minutos depois, uma conta rápida em 60 s, ou o alarme volta.
+- **Desafio da foto** (opcional): no fim, tirar uma foto a um objeto que autorizaste (ex.: lavatório, cafeteira).
+  A câmara funciona dentro da app; a foto não é gravada nem vai para a galeria. De cada objeto só ficam números
+  que o descrevem (modelo MobileNet V3 do MediaPipe, Apache 2.0, que corre no telemóvel sem internet).
+- **Final do dia**: à hora de deitar (23:00 por defeito) pede para pores o telemóvel a carregar longe da cama,
+  de 10 em 10 min até o ligares; pode ligar o "Não incomodar" até desligares o alarme. Mostra o resumo da semana,
+  que chega também numa notificação ao domingo.
+
+**Missões**
+- Tarefas com hora e dias da semana (vêm "Levar os irmãos", "Limpar a cozinha" e "Levar o lixo").
+- Aviso à hora marcada com botão "Feito"; se não estiver feita, volta a lembrar de 2 em 2 h até às 22:00.
 
 **Bloquear**
 - Escolhes qualquer app (Instagram, Facebook e TikTok vêm marcadas). Juntar é imediato; tirar só conta passadas 24 h.
@@ -27,7 +37,6 @@ A app tem 4 separadores: **Despertar**, **Bloquear**, **Treino** e **Definiçõe
   o início e o fim e, quando a Fitbit sincronizar, vai buscar as calorias desse período ao Health Connect.
 - **Treinos do relógio** (Samsung Health, Fitbit/Google Health) contam sozinhos. Entradas manuais não contam.
 - **Ginásio**: 20+ min no local guardado = 5 pontos por minuto (até 300 por visita).
-- **Treino rápido** sem relógio: 20 agachamentos contados pelo telemóvel = 15 min.
 - O mesmo período nunca conta duas vezes.
 
 **Emergência**
@@ -67,7 +76,7 @@ menu ⋮ (canto superior direito) › **Permitir definições restritas**, e ten
 
 ## Como está feito
 
-- Kotlin, sem bibliotecas externas. Ecrãs construídos em código (`Ui.kt`).
+- Kotlin, com Material 3, Health Connect, CameraX e MediaPipe. Ecrãs construídos em código (`Ui.kt`, `Widgets.kt`).
 - `AlarmService` toca e vigia; `AlarmActivity` mostra os desafios; `desafios/SquatDetector.kt` conta os
   agachamentos (com testes em `app/src/test`).
 - `BlockService` lê a app em primeiro plano com o Acesso de utilização e tapa-a com uma janela por cima.
