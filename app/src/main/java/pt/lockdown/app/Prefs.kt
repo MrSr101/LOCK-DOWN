@@ -953,7 +953,8 @@ class Prefs(ctx: Context) {
     /** Chave grátis do Google AI Studio, só neste telemóvel. */
     var geminiKey: String
         get() = str("geminiKey").orEmpty()
-        set(v) = put("geminiKey", v.trim())
+        // Sem espaços, mudanças de linha nem aspas que venham agarradas ao colar.
+        set(v) = put("geminiKey", v.filterNot { it.isWhitespace() }.trim('"', '\''))
     var geminiModel: String?
         get() = str("geminiModel")
         set(v) = put("geminiModel", v)
