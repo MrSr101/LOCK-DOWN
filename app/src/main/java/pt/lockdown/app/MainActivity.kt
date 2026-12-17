@@ -177,9 +177,11 @@ class MainActivity : AppCompatActivity() {
             addView(Ui.row(context, 4).apply {
                 addView(W.stat(context, "${prefs.pointsToday}", "pontos hoje"))
                 addView(W.stat(context, "${prefs.workoutsToday}", "treinos hoje"))
-                addView(W.stat(context, "${prefs.wakeStreak}🔥", "dias a acordar"))
+                addView(W.stat(context, "${prefs.totalPoints}", "pontos no total"))
             })
         })
+
+        page.addView(streaksCard())
 
         // Treino caseiro
         val pending = prefs.pendingWorkouts.size
@@ -249,26 +251,78 @@ class MainActivity : AppCompatActivity() {
             })
         })
 
-        // Treino rápido sem relógio
-        page.addView(W.card(this) {
-            addView(W.title(context, "Treino rápido"))
-            addView(W.body(context, "Sem relógio: ${prefs.earnReps} agachamentos contados pelo telemóvel = " +
-                "+${prefs.earnMinutes} min.", muted = true))
-            addView(W.button(context, "Fazer agora", outlined = true) {
-                startActivity(Intent(context, AlarmActivity::class.java)
-                    .putExtra(AlarmActivity.EXTRA_WORKOUT, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            })
-        })
-
-        page.addView(W.card(this) {
-            addView(W.title(context, "Recordes"))
-            addView(Ui.row(context, 4).apply {
-                addView(W.stat(context, "${prefs.bestStreak}", "melhor sequência"))
-                addView(W.stat(context, "${prefs.totalPoints}", "pontos no total"))
-                addView(W.stat(context, "${prefs.totalSquats}", "agachamentos"))
-            })
-        })
         return page
+    }
+
+    // ---------- Sequências ----------
+
+    private var streakView = 0 // 0 = treino, 1 = acordar
+
+    private fun streaksCard(): View = W.card(this) {
+        addView(W.title(context, "Sequências"))
+        // escolher qual ver
+        addView(MaterialButtonToggleGroup(context).apply {
+            isSingleSelection = true; isSelectionRequired = true
+            listOf("🔥 Treino", "☀️ Acordar à primeira").forEachIndexed { i, s ->
+                addView(MaterialButton(context, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply {
+                    id = 700 + i; text = s; isAllCaps = false
+                }, LinearLayout.LayoutParams(0, -2, 1f))
+            }
+            check(700 + streakView)
+            addOnButtonCheckedListener { _, id, checked -> if (checked && id - 700 != streakView) { streakView = id - 700; render() } }
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+        })
+        val training = streakView == 0
+        val days = if (training) prefs.workoutDays else prefs.wakeDays
+        val cur = if (training) prefs.workoutStreak else prefs.wakeStreak
+        val best = if (training) prefs.bestWorkoutStreak else prefs.bestWakeStreak
+        val today = java.time.LocalDate.now()
+        val doneToday = today in days
+
+        addView(Ui.row(context, 12).apply {
+            addView(Ui.text(context, if (training) "🔥" else "☀️", 44f))
+            val col = Ui.column(context, 0)
+            col.addView(Ui.text(context, "$cur ${if (cur == 1) "dia" else "dias"}", 36f, bold = true))
+            col.addView(Ui.text(context, "Recorde: $best", 14f, Ui.MUTED))
+            addView(col, LinearLayout.LayoutParams(0, -2, 1f))
+        })
+        val next = Streaks.nextMilestone(cur)
+        addView(com.google.android.material.progressindicator.LinearProgressIndicator(context).apply {
+            max = next; progress = cur; trackCornerRadius = Ui.dp(context, 4)
+            trackThickness = Ui.dp(context, 8)
+            layoutParams = LinearLayout.LayoutParams(-1, -2)
+        })
+        addView(W.body(context, when {
+            training && doneToday -> "Hoje já está ✅. Faltam ${next - cur} dias para a meta de $next 🏅"
+            training && cur > 0 -> "Treina hoje para não perder os $cur dias! Meta: $next"
+            training -> "Faz um treino hoje para começar a sequência."
+            doneToday -> "Acordaste à primeira hoje ✅. Faltam ${next - cur} para a meta de $next 🏅"
+            cur > 0 -> "Amanhã, levanta-te à primeira para chegar a ${cur + 1}."
+            else -> "Desliga o alarme e passa a confirmação para começar."
+        }, muted = true))
+
+        // últimos 14 dias
+        val strip = Ui.row(context, 4)
+        for (i in 13 downTo 0) {
+            val d = today.minusDays(i.toLong())
+            val on = d in days
+            strip.addView(Ui.column(context, 2).apply {
+                gravity = Gravity.CENTER_HORIZONTAL
+                addView(View(context).apply {
+                    background = Ui.round(if (on) (if (training) Ui.ACCENT else Ui.OK) else Ui.CARD2, Ui.dp(context, 10).toFloat())
+                    if (d == today) foreground = android.graphics.drawable.GradientDrawable().apply {
+                        cornerRadius = Ui.dp(context, 10).toFloat(); setStroke(Ui.dp(context, 2), Ui.TEXT)
+                    }
+                }, LinearLayout.LayoutParams(-1, Ui.dp(context, 22)))
+                addView(Ui.text(context, d.dayOfWeek.getDisplayName(TextStyle.NARROW, pt), 11f, Ui.MUTED)
+                    .apply { gravity = Gravity.CENTER }, LinearLayout.LayoutParams(-1, -2))
+                setOnClickListener {
+                    Toast.makeText(context, d.format(DateTimeFormatter.ofPattern("d MMM", pt)) +
+                        if (on) (if (training) ": treinaste 💪" else ": acordaste à primeira ☀️") else ": nada", Toast.LENGTH_SHORT).show()
+                }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
+        addView(strip, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun refreshHealthState() {
@@ -614,10 +668,7 @@ class MainActivity : AppCompatActivity() {
             addView(W.stepper(context, "Abdominais", "${prefs.sitUps}", { prefs.sitUps -= 10; render() }, { prefs.sitUps += 10; render() }))
             addView(W.stepper(context, "Agachamentos", "${prefs.homeSquats}",
                 { prefs.homeSquats -= 10; render() }, { prefs.homeSquats += 10; render() }))
-            addView(W.body(context, "Treino rápido (sem relógio)"))
-            addView(W.stepper(context, "Agachamentos", "${prefs.earnReps}", { prefs.earnReps -= 5; render() }, { prefs.earnReps += 5; render() }))
-            addView(W.stepper(context, "Minutos ganhos", "${prefs.earnMinutes}",
-                { prefs.earnMinutes -= 5; render() }, { prefs.earnMinutes += 5; render() }))
+            addView(W.body(context, "Agachamentos do alarme"))
             addView(W.stepper(context, "Profundidade mínima", "${prefs.squatDepthCm} cm",
                 { prefs.squatDepthCm -= 5; render() }, { prefs.squatDepthCm += 5; render() }))
             addView(W.body(context, "Se os agachamentos não contarem bem, baixa a profundidade e usa \"Testar agachamentos\" " +
@@ -657,6 +708,9 @@ class MainActivity : AppCompatActivity() {
         val nm = getSystemService(NotificationManager::class.java)
         val pm = getSystemService(PowerManager::class.java)
         val rows = listOf(
+            Triple("Proteção: sem \"Forçar paragem\" nem desinstalar", Protection.isActive(context)) {
+                startActivity(Protection.enableIntent(context))
+            },
             Triple("Notificações", nm.areNotificationsEnabled()) {
                 startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
             },

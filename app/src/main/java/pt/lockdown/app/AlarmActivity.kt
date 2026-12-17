@@ -128,7 +128,6 @@ class AlarmActivity : Activity() {
         current = c
         header.text = when {
             squatTest -> "Teste: 5 agachamentos"
-            workout -> "Treino: ${prefs.earnReps} agachamentos = ${prefs.earnMinutes} minutos"
             kind == "check" -> "Ainda estás acordado? Resolve isto em ${AlarmService.CHECKIN_SECONDS} s"
             else -> "Desafio ${AlarmState.done + 1} de ${q.size} · ${c.title}"
         }
@@ -138,15 +137,12 @@ class AlarmActivity : Activity() {
 
     private fun reps() = when {
         squatTest -> 5
-        workout -> prefs.earnReps
         else -> prefs.squatReps
     }
 
     private fun allDone() {
         val mode = AlarmService.currentMode
         var streak = 0
-        var bank = 0
-        if (workout) bank = prefs.recordSquatWorkout(reps())
         if (!practice) {
             if (prefs.squatsOn) prefs.totalSquats += prefs.squatReps
             if (mode == AlarmService.MODE_ALARM) streak = prefs.recordWake()
@@ -160,8 +156,6 @@ class AlarmActivity : Activity() {
         val streakText = if (streak > 1) "\n🔥 $streak dias seguidos a acordar à primeira." else ""
         val msg = when {
             squatTest -> "Teste feito. Se contou mal, ajusta a profundidade nas definições."
-            workout -> "Boa! +${prefs.earnMinutes} min. Saldo: $bank min (gasta-se só enquanto usas as apps)." +
-                "\n💪 ${prefs.workoutsToday} treino(s) hoje."
             mode == AlarmService.MODE_CHECKIN -> "Boa, estás acordado."
             mode == AlarmService.MODE_ALARM && prefs.checkInOn ->
                 "Bom dia! Daqui a ${prefs.checkInMinutes} minutos pergunto se continuas acordado.$streakText"

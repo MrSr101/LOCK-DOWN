@@ -171,14 +171,6 @@ class Prefs(ctx: Context) {
     val totalPoints: Int
         get() = int("totalPoints", 0)
 
-    /** Treino rápido de agachamentos dentro da app (para quem não tem relógio). */
-    var earnReps: Int
-        get() = int("earnReps", 20)
-        set(v) = put("earnReps", v.coerceIn(5, 100))
-    var earnMinutes: Int
-        get() = int("earnMinutes", 15)
-        set(v) = put("earnMinutes", v.coerceIn(5, 30))
-
     // ---------- Treino caseiro ----------
 
     var boxingMinutes: Int
@@ -283,38 +275,43 @@ class Prefs(ctx: Context) {
         get() = int("totalSquats", 0)
         set(v) = put("totalSquats", v)
 
-    var wakeStreak: Int
-        get() {
-            val last = str("lastWakeDay") ?: return 0
-            return if (LocalDate.parse(last) >= LocalDate.now().minusDays(1)) int("wakeStreak", 0) else 0
-        }
-        private set(v) = put("wakeStreak", v)
-    var bestStreak: Int
-        get() = int("bestStreak", 0)
-        private set(v) = put("bestStreak", v)
+    private fun dates(key: String): Set<LocalDate> =
+        (p.getStringSet(key, emptySet()) ?: emptySet()).mapNotNull { runCatching { LocalDate.parse(it) }.getOrNull() }.toSet()
+
+    private fun saveDates(key: String, v: Set<LocalDate>) {
+        val keep = v.filter { it >= LocalDate.now().minusDays(400) }.map { it.toString() }.toSet()
+        p.edit().putStringSet(key, keep).apply()
+    }
+
+    /** Dias em que treinaste (treino caseiro, relógio ou ginásio). */
+    val workoutDays: Set<LocalDate> get() = dates("workoutDays")
+
+    /** Dias em que acordaste à primeira (desligaste o alarme e passaste a confirmação). */
+    val wakeDays: Set<LocalDate> get() = dates("wakeDays")
+
+    val workoutStreak get() = Streaks.current(workoutDays)
+    val wakeStreak get() = Streaks.current(wakeDays)
+    val bestWorkoutStreak get() = maxOf(Streaks.best(workoutDays), int("bestWorkoutStreak", 0))
+    val bestWakeStreak get() = maxOf(Streaks.best(wakeDays), int("bestWakeStreak", 0))
+    val trainedToday get() = LocalDate.now() in workoutDays
+
+    /** Regista um treino acabado a [endMillis]. */
+    fun markWorkout(endMillis: Long) {
+        val day = java.time.Instant.ofEpochMilli(endMillis).atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+        if (day == LocalDate.now()) workoutsToday = workoutsToday + 1
+        saveDates("workoutDays", workoutDays + day)
+        put("bestWorkoutStreak", bestWorkoutStreak)
+    }
 
     /** Regista que acordaste com o alarme hoje e devolve a sequência de dias. */
     fun recordWake(): Int {
-        val today = LocalDate.now()
-        val last = str("lastWakeDay")?.let { LocalDate.parse(it) }
-        val streak = when (last) {
-            today -> wakeStreak
-            today.minusDays(1) -> wakeStreak + 1
-            else -> 1
-        }
-        put("lastWakeDay", today.toString())
-        wakeStreak = streak
-        if (streak > bestStreak) bestStreak = streak
-        return streak
+        saveDates("wakeDays", wakeDays + LocalDate.now())
+        put("bestWakeStreak", bestWakeStreak)
+        return wakeStreak
     }
 
-    /** Regista o treino rápido de agachamentos e devolve o novo saldo, em minutos. */
-    fun recordSquatWorkout(reps: Int): Int {
-        workoutsToday = workoutsToday + 1
-        totalSquats += reps
-        addPoints(earnMinutes * 10)
-        return (bankMs / 60_000L).toInt()
-    }
+    /** Voltaste a adormecer (não respondeste à confirmação): hoje já não conta como "à primeira". */
+    fun loseWakeToday() = saveDates("wakeDays", wakeDays - LocalDate.now())
 
     private fun today() = LocalDate.now().toString()
 

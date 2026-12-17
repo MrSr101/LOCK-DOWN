@@ -117,6 +117,19 @@
             </intent-filter>
         </activity-alias>
 
+        <!-- Proteção contra "Forçar paragem" e desinstalar -->
+        <receiver
+            android:name=".AdminReceiver"
+            android:exported="true"
+            android:permission="android.permission.BIND_DEVICE_ADMIN">
+            <meta-data
+                android:name="android.app.device_admin"
+                android:resource="@xml/device_admin" />
+            <intent-filter>
+                <action android:name="android.app.action.DEVICE_ADMIN_ENABLED" />
+            </intent-filter>
+        </receiver>
+
         <receiver
             android:name=".UpdateReceiver"
             android:exported="false" />

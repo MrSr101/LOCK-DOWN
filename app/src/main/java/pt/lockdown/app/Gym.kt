@@ -107,7 +107,7 @@ class GymReceiver : BroadcastReceiver() {
                 if (pts > 0) {
                     p.addCredit(start, now, pts)
                     p.addPoints(pts)
-                    p.workoutsToday = p.workoutsToday + 1
+                    p.markWorkout(now)
                     Notify.points(ctx, "Ginásio: $minutes min", "+$pts pontos = +${pts / 10} min de apps. Boa! 💪")
                 }
             }

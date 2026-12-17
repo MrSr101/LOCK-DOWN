@@ -48,29 +48,58 @@ class BlockService : Service() {
         super.onCreate()
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Bloqueio ativo", NotificationManager.IMPORTANCE_MIN)
+            NotificationChannel(CHANNEL, "Sequências e bloqueio", NotificationManager.IMPORTANCE_LOW).apply {
+                setShowBadge(false)
+            }
         )
-        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(this, CHANNEL)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("Bloqueio ativo")
-            .setContentText("Apps bloqueadas: só abrem com minutos ganhos, nunca das 22:00 às 11:00")
-            .setContentIntent(open)
-            .setOngoing(true)
-            .build()
-        startForeground(NOTIF_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        nm.deleteNotificationChannel("bloqueio") // canal antigo
+        startForeground(NOTIF_ID, statusNotification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         lastQuery = System.currentTimeMillis() - 60_000
         handler.post(loop)
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        refreshStatus()
+        return START_STICKY
+    }
+
+    private var lastStatusText = ""
+
+    /** Notificação permanente: sequências e se já treinaste hoje. */
+    private fun statusNotification(): Notification {
+        val p = Prefs(this)
+        val title = "🔥 ${p.workoutStreak} dias a treinar  ·  ☀️ ${p.wakeStreak} a acordar à primeira"
+        val mins = p.bankMs / 60_000L
+        val text = (if (p.trainedToday) "Hoje: ✅ treino feito" else "Hoje: ⏳ ainda não treinaste") +
+            "  ·  $mins min de apps" + if (p.paused) "  ·  pausa de emergência" else ""
+        lastStatusText = title + text
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
+        return Notification.Builder(this, CHANNEL)
+            .setSmallIcon(R.drawable.ic_local_fire_department)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(false)
+            .build()
+    }
+
+    private fun refreshStatus() {
+        val n = statusNotification()
+        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, n)
+    }
 
     private val loop = object : Runnable {
         override fun run() {
             val on = getSystemService(PowerManager::class.java).isInteractive
             if (on) try { check() } catch (_: Exception) {}
             val now = System.currentTimeMillis()
-            if (now - lastWatchdog > 30_000) { lastWatchdog = now; Scheduler.scheduleWatchdog(this@BlockService) }
+            if (now - lastWatchdog > 30_000) {
+                lastWatchdog = now
+                Scheduler.scheduleWatchdog(this@BlockService)
+                refreshStatus()
+            }
             if (now - lastHealth > 15 * 60_000L) {
                 lastHealth = now
                 syncHealth()
@@ -153,13 +182,12 @@ class BlockService : Service() {
                     .apply { gravity = Gravity.CENTER })
             } else {
                 addView(Ui.text(ctx, "Sem minutos para $name", 26f, bold = true).apply { gravity = Gravity.CENTER })
-                addView(Ui.text(ctx, "${p.earnReps} agachamentos = ${p.earnMinutes} minutos. Bora?", 18f, Ui.TEXT)
+                addView(Ui.text(ctx, "Faz o treino caseiro ou vai ao ginásio para ganhar minutos. Bora? 💪", 18f, Ui.TEXT)
                     .apply { gravity = Gravity.CENTER })
                 addView(Ui.button(ctx, "Treinar agora") {
                     hideOverlay()
                     suppressUntil = System.currentTimeMillis() + 4_000L
-                    startActivity(Intent(ctx, AlarmActivity::class.java)
-                        .putExtra(AlarmActivity.EXTRA_WORKOUT, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                    startActivity(Intent(ctx, WorkoutActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
             }
             addView(Ui.button(ctx, "Sair", primary = false) { goHome() },
@@ -206,7 +234,7 @@ class BlockService : Service() {
     }
 
     companion object {
-        const val CHANNEL = "bloqueio"
+        const val CHANNEL = "estado"
         const val NOTIF_ID = 2
 
         fun start(ctx: Context) {

@@ -120,6 +120,7 @@ class AlarmService : Service() {
     private fun escalate() {
         currentMode = MODE_ALARM
         Prefs(this).ringingMode = MODE_ALARM
+        Prefs(this).loseWakeToday() // voltaste a adormecer: hoje não conta para a sequência
         AlarmState.queue = emptyList()
         AlarmState.done = 0
         startedAt = SystemClock.elapsedRealtime()

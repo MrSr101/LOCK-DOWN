@@ -71,7 +71,7 @@ object HealthSync {
             val already = prefs.creditedOverlapping(from, to)
             val points = (kcal - already).coerceAtLeast(0)
             if (points > 0) { prefs.addPoints(points); prefs.addCredit(from, to, points) }
-            prefs.workoutsToday = prefs.workoutsToday + 1
+            prefs.markWorkout(to)
             result += Workout(s.title ?: "Treino", kcal, points)
         }
         prefs.healthProcessed = done
@@ -121,7 +121,7 @@ object HealthSync {
             val kcal = kcalBetween(client, start, end)
             val points = (kcal - prefs.creditedOverlapping(w.start, w.end)).coerceAtLeast(0)
             if (points > 0) { prefs.addPoints(points); prefs.addCredit(w.start, w.end, points) }
-            prefs.workoutsToday = prefs.workoutsToday + 1
+            prefs.markWorkout(w.end)
             prefs.totalSquats += prefs.homeSquats
             result += Workout("Treino caseiro", kcal, points)
         }
