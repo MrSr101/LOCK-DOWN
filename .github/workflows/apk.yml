@@ -53,6 +53,7 @@ jobs:
           chmod +x gradlew
           ./gradlew --no-daemon testDebugUnitTest assembleRelease
           cp app/build/outputs/apk/release/app-release.apk LOCK-Down.apk
+          echo "$GITHUB_RUN_NUMBER" > versao.txt
 
       - uses: actions/upload-artifact@v4
         with:
@@ -66,6 +67,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release delete ultima --yes --cleanup-tag || true
-          gh release create ultima LOCK-Down.apk \
+          gh release create ultima LOCK-Down.apk versao.txt \
             --title "LOCK Down (última versão)" \
             --notes "Compilado a partir de ${GITHUB_SHA::7}. Abre este link no telemóvel e toca em LOCK-Down.apk para instalar."

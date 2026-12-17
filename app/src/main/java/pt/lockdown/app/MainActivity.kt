@@ -116,7 +116,10 @@ class MainActivity : AppCompatActivity() {
         Gym.register(this)
         render()
         refreshHealthState()
+        scope.launch { if (Updater.check(this@MainActivity, force = false) is Updater.Result.Installing) toast("A atualizar o LOCK Down…") }
     }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
     override fun onDestroy() {
         scope.cancel()
@@ -616,10 +619,27 @@ class MainActivity : AppCompatActivity() {
         page.addView(W.label(this, "Sobre"))
         page.addView(W.card(this) {
             val v = try { packageManager.getPackageInfo(packageName, 0).versionName } catch (_: Exception) { "?" }
-            addView(W.body(context, "LOCK Down $v"))
-            addView(W.body(context, "Para atualizar, abre o link da última versão no telemóvel e instala por cima.", muted = true))
-            addView(W.button(context, "Abrir página da última versão", outlined = true) {
-                tryStart { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASE_URL))) }
+            addView(W.body(context, "LOCK Down $v (${Updater.currentVersion(context)})"))
+            if (!Updater.canInstall(context)) {
+                addView(W.statusDot(context, false, "Atualizar sozinha"))
+                addView(W.body(context, "Permite que o LOCK Down instale apps para se atualizar sozinho.", muted = true))
+                addView(W.button(context, "Permitir") {
+                    tryStart { startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))) }
+                })
+            } else {
+                addView(W.statusDot(context, true, "Atualiza sozinha (verifica de 6 em 6 h)"))
+            }
+            addView(W.button(context, "Procurar atualização agora", outlined = true) {
+                toast("A procurar…")
+                scope.launch {
+                    toast(when (val r = Updater.check(this@MainActivity, force = true)) {
+                        Updater.Result.UpToDate -> "Já tens a versão mais recente."
+                        Updater.Result.NoPermission -> "Falta permitir instalar apps (botão acima)."
+                        is Updater.Result.Installing -> "A instalar a versão ${r.version}…"
+                        is Updater.Result.Failed -> "Não consegui: ${r.why}"
+                        Updater.Result.Skipped -> "Agora não (há um alarme a tocar)."
+                    })
+                }
             })
         })
         return page
@@ -644,6 +664,9 @@ class MainActivity : AppCompatActivity() {
             Triple("Alarme em ecrã inteiro", Build.VERSION.SDK_INT < 34 || nm.canUseFullScreenIntent()) {
                 if (Build.VERSION.SDK_INT >= 34) startActivity(
                     Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:$packageName")))
+            },
+            Triple("Instalar atualizações", Updater.canInstall(context)) {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
             },
             Triple("Bateria sem restrições", pm.isIgnoringBatteryOptimizations(packageName)) {
                 @Suppress("BatteryLife")

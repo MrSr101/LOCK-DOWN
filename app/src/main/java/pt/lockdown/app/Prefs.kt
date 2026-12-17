@@ -270,6 +270,10 @@ class Prefs(ctx: Context) {
         set(v) = put("pausedUntil", v)
     val paused get() = System.currentTimeMillis() < pausedUntil
 
+    var lastUpdateCheck: Long
+        get() = long("lastUpdateCheck")
+        set(v) = put("lastUpdateCheck", v)
+
     // ---------- Sequências (motivação) ----------
 
     var workoutsToday: Int

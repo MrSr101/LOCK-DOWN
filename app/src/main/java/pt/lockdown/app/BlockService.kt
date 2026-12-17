@@ -71,7 +71,11 @@ class BlockService : Service() {
             if (on) try { check() } catch (_: Exception) {}
             val now = System.currentTimeMillis()
             if (now - lastWatchdog > 30_000) { lastWatchdog = now; Scheduler.scheduleWatchdog(this@BlockService) }
-            if (now - lastHealth > 15 * 60_000L) { lastHealth = now; syncHealth() }
+            if (now - lastHealth > 15 * 60_000L) {
+                lastHealth = now
+                syncHealth()
+                scope.launch { Updater.check(this@BlockService, force = false) }
+            }
             handler.postDelayed(this, if (on) 600L else 3000L)
         }
     }
