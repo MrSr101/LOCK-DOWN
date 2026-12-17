@@ -24,7 +24,16 @@ jobs:
       - uses: actions/cache@v4
         with:
           path: ~/.android/debug.keystore
-          key: lockdown-debug-keystore-v1
+          key: lockdown-debug-keystore-v2
+
+      - name: Chave de depuração fixa
+        run: |
+          mkdir -p ~/.android
+          if [ ! -f ~/.android/debug.keystore ]; then
+            keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android \
+              -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 20000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          echo "ANDROID_USER_HOME=$HOME/.android" >> "$GITHUB_ENV"
 
       # Assinatura fixa: assim cada versão nova instala por cima da anterior sem perder as definições.
       # Se os segredos não existirem, usa a chave de depuração (e aí pode ser preciso desinstalar antes de atualizar).
