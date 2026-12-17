@@ -85,8 +85,6 @@ class SquatChallenge(
         val av = ax * ux + ay * uy + az * uz
         val hx = ax - av * ux; val hy = ay - av * uy; val hz = az - av * uz
         val ah = sqrt(hx * hx + hy * hy + hz * hz)
-        // Mexer-se conta como atividade: o alarme fica em silêncio enquanto fazes agachamentos.
-        if (kotlin.math.abs(av) > 0.8f) AlarmState.lastInteraction = System.currentTimeMillis()
         val fb = detector.add(e.timestamp / 1e9, av, ah, gyro)
         bar.progress = ((-detector.height) / 0.5 * 100).toInt().coerceIn(0, 100)
         if (fb != null) show(fb)
@@ -102,7 +100,8 @@ class SquatChallenge(
             SquatDetector.Feedback.SIDEWAYS -> "Movimento de lado não conta"
             SquatDetector.Feedback.ROTATING -> "Segura o telemóvel firme, sem o rodar"
         }
-        if (fb != SquatDetector.Feedback.REP) onMistake()
+        // Só um agachamento que conta mantém o silêncio (se carregaste em "Silenciar"); abanar não cala o alarme.
+        if (fb == SquatDetector.Feedback.REP) AlarmState.lastInteraction = System.currentTimeMillis() else onMistake()
         count.text = "${detector.reps} / $target"
         if (detector.reps >= target && !finished) {
             finished = true

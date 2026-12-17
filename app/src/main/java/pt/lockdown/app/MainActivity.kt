@@ -228,7 +228,6 @@ class MainActivity : AppCompatActivity() {
         })
 
         page.addView(streaksCard())
-        page.addView(focusCard())
 
         if (prefs.duolingoOn) page.addView(W.card(this) {
             val mins = Duolingo.minutesToday(context)
@@ -496,7 +495,8 @@ class MainActivity : AppCompatActivity() {
     private fun challengesSection(page: LinearLayout) {
         page.addView(W.card(this) {
             addView(W.title(context, "Para desligar o alarme", "O alarme só pára depois de fazeres todos os desafios.\n\n" +
-                "Enquanto resolves, fica em silêncio. Se parares 10 segundos, volta a tocar."))
+                "Para o calar, carrega em \"Silenciar\" (o botão aparece num sítio diferente de cada vez). Fica calado " +
+                "enquanto resolves ou fazes agachamentos; se parares 10 segundos, volta a tocar. Abanar o telemóvel não o cala."))
             addView(W.body(context, "Dificuldade").also {
                 W.addHelp(it, "Dificuldade", "Fácil: somas, 3 casas de memória, números até 9.\n\n" +
                     "Médio: multiplicações, 5 casas de memória, números até 16.\n\n" +
@@ -1175,6 +1175,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun blockTab(): View {
         val page = W.page(this)
+        page.addView(focusCard())
         val t = LocalTime.now()
         val night = BlockRules.isBlockedTime(t.hour, t.minute)
         val ready = BlockService.hasUsageAccess(this) && Settings.canDrawOverlays(this)

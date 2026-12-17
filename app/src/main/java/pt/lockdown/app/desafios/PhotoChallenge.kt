@@ -1,10 +1,6 @@
 package pt.lockdown.app.desafios
 
 import android.content.Context
-import android.hardware.Sensor
-import android.hardware.SensorEvent
-import android.hardware.SensorEventListener
-import android.hardware.SensorManager
 import android.view.Gravity
 import android.view.View
 import android.widget.FrameLayout
@@ -14,18 +10,16 @@ import pt.lockdown.app.CameraFeed
 import pt.lockdown.app.PhotoMatch
 import pt.lockdown.app.PhotoObject
 import pt.lockdown.app.Ui
-import kotlin.math.sqrt
 
 /**
  * Ir até um objeto autorizado (ex.: lavatório, cafeteira) e tirar-lhe uma foto.
  * A foto só existe na memória enquanto é comparada: não fica guardada.
  */
 class PhotoChallenge(ctx: Context, difficulty: Int, private val obj: PhotoObject) :
-    Challenge(ctx, difficulty), SensorEventListener {
+    Challenge(ctx, difficulty) {
     override val title = "Foto"
 
     private var feed: CameraFeed? = null
-    private val sm = ctx.getSystemService(SensorManager::class.java)
     private var finished = false
     private var busy = false
     private var fails = 0
@@ -83,20 +77,10 @@ class PhotoChallenge(ctx: Context, difficulty: Int, private val obj: PhotoObject
         col.addView(shoot, LinearLayout.LayoutParams(-1, Ui.dp(ctx, 60)))
         f.onError = { skip(status, "Não consegui abrir a câmara.") }
         f.start()
-        // Andar com o telemóvel na mão conta como "estar a fazer o desafio" (o alarme fica calado).
-        sm.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)?.let { sm.registerListener(this, it, SensorManager.SENSOR_DELAY_UI) }
         return col
     }
 
-    override fun onSensorChanged(e: SensorEvent) {
-        val a = sqrt(e.values[0] * e.values[0] + e.values[1] * e.values[1] + e.values[2] * e.values[2])
-        if (a > 0.8f) AlarmState.lastInteraction = System.currentTimeMillis()
-    }
-
-    override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
-
     override fun dispose() {
-        sm.unregisterListener(this)
         feed?.stop()
         feed = null
     }

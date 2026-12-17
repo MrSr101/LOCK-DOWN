@@ -97,7 +97,7 @@ object Gamify {
         nm.createNotificationChannel(NotificationChannel(CH_FOCUS, "Modo foco", NotificationManager.IMPORTANCE_LOW))
         val p = Prefs(ctx)
         val open = PendingIntent.getActivity(ctx, 71, Intent(ctx, MainActivity::class.java)
-            .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TREINO), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+            .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_BLOQUEAR), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = Notification.Builder(ctx, CH_FOCUS)
             .setSmallIcon(R.drawable.ic_timer)
             .setContentTitle("🎯 Modo foco · +${Focus.points(p.focusMinutes)} pontos no fim")

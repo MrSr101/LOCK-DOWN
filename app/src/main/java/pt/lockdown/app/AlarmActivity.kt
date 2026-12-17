@@ -36,6 +36,8 @@ class AlarmActivity : Activity() {
     private lateinit var header: TextView
     private lateinit var clock: TextView
     private lateinit var body: FrameLayout
+    private lateinit var frame: FrameLayout
+    private lateinit var silence: android.widget.Button
     private var current: Challenge? = null
     /** Teste dos agachamentos: não há alarme a tocar e podes sair quando quiseres. */
     private var squatTest = false
@@ -72,11 +74,20 @@ class AlarmActivity : Activity() {
                 setOnClickListener { startActivity(android.content.Intent(context, EmergencyActivity::class.java)) }
             }, LinearLayout.LayoutParams(-1, -2))
         }
-        setContentView(ScrollView(this).apply {
+        frame = FrameLayout(this)
+        frame.addView(ScrollView(this).apply {
             isFillViewport = true
             setBackgroundColor(Ui.BG)
             addView(root)
-        })
+        }, FrameLayout.LayoutParams(-1, -1))
+        // Botão "Silenciar": a única maneira de calar o alarme; muda de sítio sempre que volta a tocar.
+        silence = Ui.button(this, "🔇  Silenciar") {
+            AlarmState.silenced = true
+            AlarmState.lastInteraction = System.currentTimeMillis()
+            placeSilence()
+        }.apply { textSize = 18f; elevation = Ui.dp(context, 8).toFloat(); visibility = View.GONE }
+        frame.addView(silence, FrameLayout.LayoutParams(-2, Ui.dp(this, 64), Gravity.TOP or Gravity.START))
+        setContentView(frame)
         tickClock()
 
         if (practice) {
@@ -85,8 +96,29 @@ class AlarmActivity : Activity() {
         } else if (AlarmService.currentMode == null) {
             finish(); return // nada a tocar
         }
-        AlarmState.onModeChanged = { AlarmState.queue = emptyList(); AlarmState.done = 0; showNext() }
+        AlarmState.onModeChanged = { AlarmState.queue = emptyList(); AlarmState.done = 0; showNext(); placeSilence() }
+        AlarmState.onRingAgain = { placeSilence() }
         showNext()
+        placeSilence()
+    }
+
+    /** Mostra o botão "Silenciar" num sítio ao calhas (enquanto o alarme toca), ou esconde-o. */
+    private fun placeSilence() {
+        val ringing = !practice && AlarmService.currentMode == AlarmService.MODE_ALARM && !AlarmState.silenced
+        silence.visibility = if (ringing) View.VISIBLE else View.GONE
+        if (!ringing) return
+        if (frame.width == 0) { frame.post { placeSilence() }; return }
+        silence.measure(View.MeasureSpec.UNSPECIFIED,
+            View.MeasureSpec.makeMeasureSpec(Ui.dp(this, 64), View.MeasureSpec.EXACTLY))
+        val bars = frame.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemBars())
+        val pad = Ui.dp(this, 12)
+        val minX = pad + (bars?.left ?: 0)
+        val maxX = frame.width - silence.measuredWidth - pad - (bars?.right ?: 0)
+        val minY = pad + (bars?.top ?: 0)
+        val maxY = frame.height - silence.measuredHeight - pad - (bars?.bottom ?: 0)
+        val r = java.util.Random()
+        silence.translationX = (minX + r.nextInt((maxX - minX).coerceAtLeast(0) + 1)).toFloat()
+        silence.translationY = (minY + r.nextInt((maxY - minY).coerceAtLeast(0) + 1)).toFloat()
     }
 
     private fun tickClock() {
@@ -168,6 +200,8 @@ class AlarmActivity : Activity() {
         }
         AlarmState.queue = emptyList()
         AlarmState.done = 0
+        AlarmState.silenced = false
+        silence.visibility = View.GONE
         body.removeAllViews()
         header.text = ""
         val streakText = if (streak > 1) "\n🔥 $streak dias seguidos a acordar à primeira." else ""
@@ -254,6 +288,7 @@ class AlarmActivity : Activity() {
     override fun onDestroy() {
         current?.dispose()
         AlarmState.onModeChanged = null
+        AlarmState.onRingAgain = null
         if (Build.VERSION.SDK_INT >= 33 && !practice) onBackInvokedDispatcher.unregisterOnBackInvokedCallback(backBlocker)
         super.onDestroy()
     }

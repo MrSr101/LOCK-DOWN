@@ -29,6 +29,10 @@ object AlarmState {
     @Volatile var activityVisible = false
     @Volatile var lastInteraction = 0L
     @Volatile var emergencyOpen = false
+    /** Carregaste em "Silenciar": fica calado enquanto mexeres no ecrã (ou fizeres agachamentos). */
+    @Volatile var silenced = false
+    /** Chamado (na linha principal) quando o alarme volta a tocar depois do silêncio: o botão muda de sítio. */
+    var onRingAgain: (() -> Unit)? = null
 
     /** Desafios desta vez e quantos já fizeste (sobrevive a o ecrã ser recriado). */
     var queue: List<String> = emptyList()
@@ -90,6 +94,7 @@ class AlarmService : Service() {
         }
         startedAt = SystemClock.elapsedRealtime()
         silent = false
+        AlarmState.silenced = false
         AlarmState.lastInteraction = 0L
         if (mode == MODE_CHECKIN) {
             checkInDeadline = startedAt + CHECKIN_SECONDS * 1000L
@@ -137,12 +142,16 @@ class AlarmService : Service() {
     private var silent = false
 
     /**
-     * Enquanto mexes no ecrã ou te mexes (agachamentos), o alarme fica em silêncio.
-     * Ao fim de 10 segundos sem atividade volta a tocar, e o volume sobe outra vez até ao máximo.
+     * Só o botão "Silenciar" cala o alarme (abanar o telemóvel não). Fica calado enquanto mexes no ecrã ou
+     * fazes agachamentos; ao fim de 10 segundos sem nada volta a tocar, o volume sobe outra vez e o botão muda de sítio.
      */
     private fun updateVolume(now: Long) {
         val idleMs = System.currentTimeMillis() - AlarmState.lastInteraction
-        val shouldBeSilent = idleMs < SILENCE_MS
+        if (AlarmState.silenced && idleMs >= SILENCE_MS) {
+            AlarmState.silenced = false
+            AlarmState.onRingAgain?.invoke()
+        }
+        val shouldBeSilent = AlarmState.silenced
         if (shouldBeSilent != silent) {
             silent = shouldBeSilent
             if (silent) vibrator?.cancel() else { vibrate(gentle = false); startedAt = now }

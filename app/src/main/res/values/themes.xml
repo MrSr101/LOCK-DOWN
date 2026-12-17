@@ -25,4 +25,10 @@
         <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
     </style>
+
+    <!-- Ecrã de bloqueio: sem ecrã de arranque nem animação (a camada rápida já tapa a app) -->
+    <style name="Theme.LockDown.Block" parent="Theme.LockDown">
+        <item name="android:windowDisablePreview">true</item>
+        <item name="android:windowAnimationStyle">@null</item>
+    </style>
 </resources>

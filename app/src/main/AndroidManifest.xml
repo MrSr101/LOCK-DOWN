@@ -92,6 +92,16 @@
             android:windowSoftInputMode="adjustResize"
             tools:ignore="DiscouragedApi,LockedOrientationActivity" />
 
+        <!-- Ecrã de bloqueio: por cima da app fechada, fora das apps recentes -->
+        <activity
+            android:name=".BlockActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:noHistory="false"
+            android:taskAffinity="pt.lockdown.app.bloqueio"
+            android:theme="@style/Theme.LockDown.Block" />
+
         <activity
             android:name=".WorkoutActivity"
             android:exported="false"

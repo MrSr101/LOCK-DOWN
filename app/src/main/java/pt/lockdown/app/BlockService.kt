@@ -18,10 +18,8 @@ import android.os.Looper
 import android.os.PowerManager
 import android.os.Process
 import android.provider.Settings
-import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
-import android.widget.LinearLayout
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import java.time.LocalTime
@@ -37,7 +35,6 @@ class BlockService : Service() {
     private var overlay: View? = null
     private var lastWatchdog = 0L
     private var lastSpend = 0L
-    private var suppressUntil = 0L
     private var lastHealth = 0L
     private val scope = kotlinx.coroutines.MainScope()
     private var overlayVerdict: BlockRules.Verdict? = null
@@ -60,6 +57,7 @@ class BlockService : Service() {
                 android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
         } catch (_: Exception) { null }
         lastQuery = System.currentTimeMillis() - 60_000
+        instance = this
         handler.post(loop)
     }
 
@@ -156,7 +154,8 @@ class BlockService : Service() {
                 syncHealth()
                 scope.launch { try { Updater.check(this@BlockService, force = false) } catch (_: Exception) {} }
             }
-            handler.postDelayed(this, if (on) 600L else 5000L)
+            // 0,3 s com o ecrã ligado: a app fechada quase não chega a aparecer.
+            handler.postDelayed(this, if (on) 300L else 5000L)
         }
     }
 
@@ -208,65 +207,51 @@ class BlockService : Service() {
         if (now < suppressUntil) return
         when (verdict) {
             BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO,
-            BlockRules.Verdict.FOCUS, BlockRules.Verdict.CLOCK -> showOverlay(fg!!, verdict)
-            BlockRules.Verdict.MINDFUL -> showPause(fg!!)
-            else -> hideOverlay()
+            BlockRules.Verdict.FOCUS, BlockRules.Verdict.CLOCK, BlockRules.Verdict.MINDFUL -> cover(fg!!, verdict, now)
+            else -> {
+                // O ecrã de bloqueio acabou de abrir mas ainda não se desenhou: a camada fica mais um pouco.
+                val opening = foreground == packageName && !BlockActivity.drawn && now - lastLaunch < 2_000L
+                if (!opening) hideOverlay()
+            }
         }
     }
 
-    /** Apps em que já passaste a pausa consciente (e quando as usaste pela última vez). */
-    private val mindfulOk = mutableMapOf<String, Long>()
     private var overlayPkg: String? = null
+    private var lastLaunch = 0L
+    private var lastLaunchKey = ""
 
-    /** Ecrã da pausa consciente: 10 s, quanto já gastaste hoje e uma frase para pensares. */
-    private fun showPause(pkg: String) {
-        if (overlay != null && overlayVerdict == BlockRules.Verdict.MINDFUL && overlayPkg == pkg) return
-        hideOverlay()
-        if (!Settings.canDrawOverlays(this)) return
-        val ctx = this
-        val p = Prefs(this)
-        val name = try {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-        } catch (_: Exception) { "esta app" }
-        val today = java.time.LocalDate.now()
-        val usedToday = (p.dayLog("used")[today] ?: 0L) + pendingUsed
-        val occ = p.occurrencesOn(today)
-        val duoLeft = if (p.duolingoOn) (p.duolingoMinutes - Duolingo.minutesToday(this)).coerceAtLeast(0) else 0
-        val phrase = Mindful.phrases(p.trainedToday, occ.count { !p.isDone(it, today) }, duoLeft).first()
-        lateinit var open: android.widget.Button
-        val col = Ui.column(this, 20).apply {
-            gravity = Gravity.CENTER
-            setBackgroundColor(Ui.BG)
-            val pad = Ui.dp(ctx, 32); setPadding(pad, pad, pad, pad)
-            addView(Ui.text(ctx, "🤔", 64f).apply { gravity = Gravity.CENTER })
-            addView(Ui.text(ctx, phrase, 26f, bold = true).apply { gravity = Gravity.CENTER })
-            addView(Ui.text(ctx, "Hoje já gastaste ${Summary.duration(usedToday)} nas apps bloqueadas. " +
-                "Tens ${p.bankMs / 60_000L} min.", 17f, Ui.MUTED).apply { gravity = Gravity.CENTER })
-            addView(Ui.button(ctx, "Desistir 💪") {
-                p.resisted = p.resisted + 1
-                hideOverlay()
-                goHome()
-                android.widget.Toast.makeText(ctx, "Boa! Já resististe ${p.resisted} vezes.", android.widget.Toast.LENGTH_SHORT).show()
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            open = Ui.button(ctx, "Abrir $name (${Mindful.SECONDS})", primary = false) {
-                mindfulOk[pkg] = System.currentTimeMillis()
-                lastSpend = System.currentTimeMillis()
-                hideOverlay()
-            }.apply { isEnabled = false; alpha = 0.5f }
-            addView(open, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+    /** A camada rápida: tira-se a si própria (a app fica por baixo). */
+    private val overlayHost = object : BlockScreen.Host {
+        override fun dismiss() = hideOverlay()
+        override fun reveal(pkg: String) {
+            lastSpend = System.currentTimeMillis()
+            hideOverlay()
         }
-        if (!addOverlay(col, BlockRules.Verdict.MINDFUL)) return
-        overlayPkg = pkg
-        var left = Mindful.SECONDS
-        val tick = object : Runnable {
-            override fun run() {
-                if (overlay !== col) return
-                left--
-                if (left > 0) { open.text = "Abrir $name ($left)"; handler.postDelayed(this, 1000) }
-                else { open.text = "Abrir $name mesmo assim"; open.isEnabled = true; open.alpha = 1f }
+    }
+
+    /**
+     * Tapa a app fechada. Primeiro a camada rápida (aparece logo), depois o ecrã a sério
+     * ([BlockActivity]): a app fica em pausa e o ecrã parece do próprio telemóvel.
+     */
+    private fun cover(pkg: String, verdict: BlockRules.Verdict, now: Long) {
+        if (!Settings.canDrawOverlays(this)) { goHome(); return }
+        if (BlockActivity.visible) return
+        if (!(overlay != null && overlayVerdict == verdict && overlayPkg == pkg)) {
+            hideOverlay()
+            if (verdict == BlockRules.Verdict.MINDFUL) {
+                // Nova pausa: os 10 segundos contam a partir de agora.
+                val st = pauseStart[pkg]
+                if (st == null || now - st > 30_000L) pauseStart[pkg] = now
             }
+            val view = try { BlockScreen.view(this, pkg, verdict, overlayHost) } catch (_: Exception) { null }
+            if (view != null && addOverlay(view, verdict)) overlayPkg = pkg
         }
-        handler.postDelayed(tick, 1000)
+        val key = "$pkg/$verdict"
+        if (key != lastLaunchKey || now - lastLaunch > 3_000L) {
+            lastLaunch = now
+            lastLaunchKey = key
+            BlockActivity.open(this, pkg, verdict)
+        }
     }
 
     private fun addOverlay(view: View, verdict: BlockRules.Verdict): Boolean {
@@ -276,7 +261,11 @@ class BlockService : Service() {
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.OPAQUE
-        )
+        ).apply {
+            // Tapa o ecrã todo, também por baixo das barras de cima e de baixo.
+            fitInsetsTypes = 0
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
         return try {
             getSystemService(WindowManager::class.java).addView(view, lp)
             overlay = view
@@ -285,7 +274,7 @@ class BlockService : Service() {
         } catch (_: Exception) { goHome(); false }
     }
 
-    private var pendingUsed = 0L
+    @Volatile private var pendingUsed = 0L
 
     /** Guarda o tempo gasto nas apps bloqueadas (para o resumo da semana). */
     private fun flushUsed() {
@@ -364,88 +353,7 @@ class BlockService : Service() {
         return duoDone
     }
 
-    private fun goHome() {
-        try {
-            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        } catch (_: Exception) {}
-    }
-
-    private fun showOverlay(pkg: String, verdict: BlockRules.Verdict) {
-        if (overlay != null && overlayVerdict == verdict && overlayPkg == pkg) return
-        hideOverlay()
-        if (!Settings.canDrawOverlays(this)) { goHome(); return }
-        val name = try {
-            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
-        } catch (_: Exception) { "Esta app" }
-        val p = Prefs(this)
-        val ctx = this
-        val col = Ui.column(this, 20).apply {
-            gravity = Gravity.CENTER
-            setBackgroundColor(Ui.BG)
-            val pad = Ui.dp(ctx, 32); setPadding(pad, pad, pad, pad)
-            addView(Ui.text(ctx, "🔒", 64f).apply { gravity = Gravity.CENTER })
-            if (verdict == BlockRules.Verdict.FOCUS) {
-                val left = ((p.focusUntil - System.currentTimeMillis()) / 60_000L) + 1
-                addView(Ui.text(ctx, "🎯 Modo foco", 26f, bold = true).apply { gravity = Gravity.CENTER })
-                addView(Ui.text(ctx, "Faltam $left min. No fim ganhas ${Focus.points(p.focusMinutes)} pontos. " +
-                    "Volta ao que estavas a fazer!", 18f, Ui.TEXT).apply { gravity = Gravity.CENTER })
-                addView(Ui.button(ctx, "Voltar ao LOCK Down") {
-                    hideOverlay()
-                    suppressUntil = System.currentTimeMillis() + 2_000L
-                    startActivity(Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TREINO)
-                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            } else if (verdict == BlockRules.Verdict.CLOCK) {
-                addView(Ui.text(ctx, "A hora está em manual ⏰", 26f, bold = true).apply { gravity = Gravity.CENTER })
-                addView(Ui.text(ctx, "Com a data e hora à mão, $name fica fechado. Liga \"Data e hora automáticas\" " +
-                    "(e o fuso horário automático) e volta a abrir.", 18f, Ui.TEXT).apply { gravity = Gravity.CENTER })
-                addView(Ui.button(ctx, "Abrir data e hora") {
-                    hideOverlay()
-                    suppressUntil = System.currentTimeMillis() + 4_000L
-                    try {
-                        startActivity(Intent(Settings.ACTION_DATE_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    } catch (_: Exception) {}
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            } else if (verdict == BlockRules.Verdict.NIGHT) {
-                addView(Ui.text(ctx, "$name está fechado", 26f, bold = true).apply { gravity = Gravity.CENTER })
-                addView(Ui.text(ctx, "Das 22:00 às 11:00 não abre, nem com minutos. Vai descansar 🙂", 17f, Ui.MUTED)
-                    .apply { gravity = Gravity.CENTER })
-            } else if (verdict == BlockRules.Verdict.NEED_DUOLINGO) {
-                addView(Ui.text(ctx, "Primeiro o Duolingo 🦉", 26f, bold = true).apply { gravity = Gravity.CENTER })
-                addView(Ui.text(ctx, "Hoje já fizeste ${Duolingo.minutesToday(ctx)} de ${p.duolingoMinutes} min. " +
-                    "Acaba e $name abre (se tiveres minutos).", 18f, Ui.TEXT).apply { gravity = Gravity.CENTER })
-                addView(Ui.button(ctx, "Abrir Duolingo") {
-                    hideOverlay()
-                    suppressUntil = System.currentTimeMillis() + 4_000L
-                    Duolingo.open(ctx)
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            } else {
-                addView(Ui.text(ctx, "Sem minutos para $name", 26f, bold = true).apply { gravity = Gravity.CENTER })
-                addView(Ui.text(ctx, "Faz o treino caseiro ou vai ao ginásio para ganhar minutos. Bora? 💪", 18f, Ui.TEXT)
-                    .apply { gravity = Gravity.CENTER })
-                addView(Ui.button(ctx, "Treinar agora") {
-                    hideOverlay()
-                    suppressUntil = System.currentTimeMillis() + 4_000L
-                    startActivity(Intent(ctx, WorkoutActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            }
-            addView(Ui.button(ctx, "Sair", primary = false) { goHome() },
-                LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-            addView(Ui.text(ctx, "Emergência", 14f, Ui.MUTED).apply {
-                gravity = Gravity.CENTER
-                setPadding(0, Ui.dp(ctx, 16), 0, 0)
-                setOnClickListener {
-                    hideOverlay()
-                    suppressUntil = System.currentTimeMillis() + 4_000L
-                    startActivity(Intent(ctx, EmergencyActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }
-            }, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
-        }
-        if (addOverlay(col, verdict)) overlayPkg = pkg
-        // À noite manda logo para o ecrã inicial; de dia deixa-te escolher treinar.
-        if (verdict == BlockRules.Verdict.NIGHT) handler.postDelayed({ goHome() }, 1500)
-    }
+    private fun goHome() = BlockScreen.goHome(this)
 
     private fun hideOverlay() {
         overlay?.let {
@@ -457,6 +365,7 @@ class BlockService : Service() {
     }
 
     override fun onDestroy() {
+        if (instance === this) instance = null
         flushUsed()
         handler.removeCallbacks(loop)
         scope.cancel()
@@ -467,6 +376,30 @@ class BlockService : Service() {
     companion object {
         const val CHANNEL = "estado"
         const val NOTIF_ID = 2
+
+        @Volatile private var instance: BlockService? = null
+        @Volatile private var suppressUntil = 0L
+
+        /** Apps em que já passaste a pausa consciente (e quando as usaste pela última vez). */
+        val mindfulOk = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        /** Quando começou a pausa consciente de cada app (a contagem não recomeça ao trocar de ecrã). */
+        val pauseStart = java.util.concurrent.ConcurrentHashMap<String, Long>()
+
+        /** Não tapa nada durante [ms] (a caminho do treino, do Duolingo, das definições…). */
+        fun suppress(ms: Long) { suppressUntil = System.currentTimeMillis() + ms }
+
+        /** A camada rápida está à vista. */
+        fun coverUp() = instance?.overlay != null
+
+        /** O ecrã de bloqueio já se desenhou: a camada rápida pode sair. */
+        fun coverReady() {
+            val s = instance ?: return
+            s.handler.post { s.hideOverlay() }
+        }
+
+        /** Tempo gasto hoje nas apps bloqueadas (inclui o que ainda não foi guardado). */
+        fun usedToday(ctx: Context): Long =
+            (Prefs(ctx).dayLog("used")[java.time.LocalDate.now()] ?: 0L) + (instance?.pendingUsed ?: 0L)
 
         fun start(ctx: Context) {
             try {
