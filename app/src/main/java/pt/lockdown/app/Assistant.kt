@@ -328,13 +328,15 @@ $GUIDE
      * Se pedir funções que mudam coisas, pára e devolve-as para o David confirmar. [history] fica com as mensagens novas.
      */
     suspend fun ask(act: Activity, history: JSONArray, notes: MutableList<String> = mutableListOf()): Turn {
+        // Uma mensagem tem no máximo 50 s, com todas as voltas ao Gemini juntas.
+        val until = System.currentTimeMillis() + 50_000L
         repeat(5) {
             val body = JSONObject()
                 .put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", rules(ChatStore(act).memory)))))
                 .put("contents", history)
                 .put("tools", TOOLS)
                 .put("generationConfig", JSONObject().put("temperature", 0.4))
-            val reply = withContext(Dispatchers.IO) { Gemini.call(act, body) }
+            val reply = withContext(Dispatchers.IO) { Gemini.call(act, body, until) }
             val content = reply.content ?: return Turn(reply.error ?: "Algo falhou.", null, notes)
             if (!content.has("role")) content.put("role", "model")
             history.put(content)
@@ -618,10 +620,31 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
         val wait = bubble("…", false)
         history = ChatStore.trim(history)
         history.put(Gemini.userText(text))
+        // Nunca "…" para sempre: mostra os segundos e, ao fim de 60 s, desiste e liberta a caixa.
+        val started = System.currentTimeMillis()
+        var over = false
+        val tick = object : Runnable {
+            override fun run() {
+                if (over) return
+                val s = (System.currentTimeMillis() - started) / 1000
+                if (s >= 60) {
+                    over = true
+                    list.removeView(wait)
+                    history = ChatStore.trim(store.history)
+                    handle(Assistant.Turn("O Gemini não respondeu a tempo. Tenta outra vez daqui a um bocado.", null, emptyList()))
+                    return
+                }
+                if (s >= 3) wait.text = "A pensar… $s s"
+                wait.postDelayed(this, 1000)
+            }
+        }
+        wait.postDelayed(tick, 1000)
         scope.launch {
             val turn = try { Assistant.ask(this@AssistantActivity, history) } catch (_: Exception) {
                 Assistant.Turn("Algo falhou. Tenta outra vez.", null, emptyList())
             }
+            if (over) return@launch
+            over = true
             list.removeView(wait)
             handle(turn)
         }

@@ -25,14 +25,13 @@ object Gemini {
     private fun busy(code: Int) = code == 500 || code == 502 || code == 503 || code == 504
 
     /** Faz o pedido (chamar fora da linha principal). [body] no formato generateContent. */
-    fun call(ctx: Context, body: JSONObject): Reply {
+    fun call(ctx: Context, body: JSONObject, until: Long = System.currentTimeMillis() + DEADLINE_MS): Reply {
         val p = Prefs(ctx)
         val key = p.geminiKey
         if (key.isBlank()) return Reply(null, "Falta a chave Gemini (Definições › Assistente).")
         val known = p.geminiModel
         val models = listOfNotNull(known) + MODELS.filter { it != known }
         val bytes = body.toString().toByteArray()
-        val until = System.currentTimeMillis() + DEADLINE_MS
         var last: String? = null
         for (m in models) {
             // Chave no cabeçalho; se a Google recusar o tipo de chave (as novas "AQ."), tenta como ?key=.
