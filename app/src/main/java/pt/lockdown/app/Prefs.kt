@@ -350,6 +350,10 @@ class Prefs(ctx: Context) {
         set(v) = put("lastCodeSent", v)
 
     /** Até quando está tudo em pausa por emergência. */
+    /** Códigos de emergência errados desde o último SMS. */
+    var codeTries: Int
+        get() = int("codeTries", 0)
+        set(v) = put("codeTries", v)
     var pausedUntil: Long
         get() = long("pausedUntil")
         set(v) = put("pausedUntil", v)

@@ -145,6 +145,7 @@ class BlockService : Service() {
                 try { Reminders.tick(this@BlockService) } catch (_: Exception) {}
                 try { Gamify.checkMedals(this@BlockService) } catch (_: Exception) {}
                 try { refreshStatus() } catch (_: Exception) {}
+                try { permissionNag(now) } catch (_: Exception) {}
             }
             if (now - lastHealth > 15 * 60_000L) {
                 lastHealth = now
@@ -313,6 +314,19 @@ class BlockService : Service() {
         val n = prefs.effectiveBlocked().size
         Warnings.notify(this, "🌙 As apps fecham daqui a ${Warnings.text(m)}",
             "Às 22:00 fecham $n apps até às 11:00, mesmo com minutos.")
+    }
+
+    private var lastNag = 0L
+
+    /** Sem Acesso de utilização ou sem sobreposição o bloqueio não funciona: avisa de 30 em 30 min. */
+    private fun permissionNag(now: Long) {
+        val usage = hasUsageAccess(this)
+        val over = Settings.canDrawOverlays(this)
+        if ((usage && over) || Prefs(this).paused || now - lastNag < 30 * 60_000L) return
+        lastNag = now
+        Warnings.notify(this, "⚠️ O bloqueio está desligado",
+            "Falta ${if (!usage) "o Acesso de utilização" else "a permissão de aparecer por cima"}. " +
+                "Toca e devolve-a em Definições › Permissões.")
     }
 
     private var clockCheckedAt = 0L

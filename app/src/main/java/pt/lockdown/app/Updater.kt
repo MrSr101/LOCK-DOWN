@@ -67,7 +67,7 @@ object Updater {
             if (!canInstall(ctx)) return@withContext Result.NoPermission
             val apk = File(ctx.cacheDir, "atualizacao.apk")
             open(BASE + "LOCK-Down.apk").inputStream.use { input -> apk.outputStream().use { input.copyTo(it) } }
-            install(ctx, apk)
+            try { install(ctx, apk) } finally { apk.delete() } // a sessão já tem uma cópia: não ocupa 17 MB à toa
             Result.Installing(remote)
         } catch (e: Exception) {
             Result.Failed(e.message ?: e.javaClass.simpleName)

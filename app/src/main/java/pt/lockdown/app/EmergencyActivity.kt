@@ -87,7 +87,8 @@ class EmergencyActivity : Activity() {
                     page.postDelayed({ finish() }, 2500)
                 }
             } else {
-                til.error = "Código errado ou expirado"
+                til.error = if (prefs.codeHash == null) "Código já não vale (expirou ou erraste ${Emergency.MAX_TRIES} vezes). Pede outro."
+                    else "Código errado (${Emergency.MAX_TRIES - prefs.codeTries} tentativas)"
             }
         })
         page.addView(W.button(this, "Voltar", outlined = true) { finish() })

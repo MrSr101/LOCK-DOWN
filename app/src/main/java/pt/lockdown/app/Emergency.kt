@@ -16,6 +16,8 @@ object Emergency {
     const val PAUSE_MS = 60 * 60_000L
     private const val CODE_VALID_MS = 30 * 60_000L
     private const val RESEND_WAIT_MS = 5 * 60_000L
+    /** Ao 5.º código errado, o código deixa de valer (para não dar para experimentar todos). */
+    const val MAX_TRIES = 5
 
     fun newCode(): String = (0 until 6).map { SecureRandom().nextInt(10) }.joinToString("")
 
@@ -50,6 +52,7 @@ object Emergency {
             sms.sendMultipartTextMessage(number, null, sms.divideMessage(text), null, null)
             p.codeHash = hash(code)
             p.codeExpires = now + CODE_VALID_MS
+            p.codeTries = 0
             p.lastCodeSent = now
             Result.Sent
         } catch (e: Exception) {
@@ -62,7 +65,11 @@ object Emergency {
         val p = Prefs(ctx)
         val h = p.codeHash ?: return false
         if (System.currentTimeMillis() > p.codeExpires) return false
-        if (hash(code) != h) return false
+        if (hash(code) != h) {
+            p.codeTries = p.codeTries + 1
+            if (p.codeTries >= MAX_TRIES) { p.codeHash = null; p.codeExpires = 0L }
+            return false
+        }
         p.codeHash = null
         p.codeExpires = 0L
         return true
