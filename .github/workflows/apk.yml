@@ -2,6 +2,7 @@ name: Compilar APK
 
 on:
   push:
+    branches-ignore: [smoke]
   workflow_dispatch:
 
 permissions:
