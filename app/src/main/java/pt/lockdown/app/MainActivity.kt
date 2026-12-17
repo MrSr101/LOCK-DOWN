@@ -267,14 +267,16 @@ class MainActivity : AppCompatActivity() {
 
         // Leitura: páginas + resumo verificado
         page.addView(W.card(this) {
-            val book = BookStore(context).book
+            val books = BookStore(context).books
             addView(W.title(context, "📖 Leitura", "Lê e ganha ${Reading.POINTS_PER_PAGE} pontos por página (até " +
                 "${Reading.MAX_PAGES_DAY} páginas por dia).\n\nDepois de leres, dizes até que página chegaste e resumes essa " +
                 "parte. O resumo tem de ser a sério: português, com o tamanho certo para as páginas, sem repetições, sem " +
-                "copiar a sinopse e a falar do livro. Com a chave Gemini (Definições › Assistente), a IA também confirma."))
-            addView(W.body(context, book?.let { "${it.title} · página ${it.page}" + if (it.pages > 0) " de ${it.pages}" else "" }
-                ?: "Ainda sem livro.", muted = book == null))
-            addView(W.button(context, if (book == null) "Escolher livro" else "Registar leitura", R.drawable.ic_check) {
+                "copiar a sinopse e a falar do livro. Com a chave Gemini (Definições › Assistente), a IA também confirma, " +
+                "sabendo o livro, a edição e as páginas.\n\nPodes ler vários livros ao mesmo tempo."))
+            addView(W.body(context, if (books.isEmpty()) "Ainda sem livro." else books.take(3).joinToString("\n") {
+                "${it.title} · página ${it.page}" + if (it.pages > 0) " de ${it.pages}" else "" } +
+                if (books.size > 3) "\n+${books.size - 3} livros" else "", muted = books.isEmpty()))
+            addView(W.button(context, if (books.isEmpty()) "Escolher livro" else "Registar leitura", R.drawable.ic_check) {
                 startActivity(Intent(context, ReadingActivity::class.java))
             })
         })

@@ -49,14 +49,15 @@ O LOCK Down é uma app Android para ajudar o David (tem PHDA) a acordar, a fazer
 Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Missões, Treino (Pontos | Loja | Progresso), Definições.
 - Pontos: 1 kcal de treino = 1 ponto; 10 pontos = 1 minuto nas apps bloqueadas. Fontes: Health Connect/Fitbit, treino caseiro,
   ginásio (5 pts/min, 20 min a 3 h, máx. 300), missões (+50 cada, às vezes a dobrar, passos +20, a tempo +30, todas do dia +1000),
-  modo foco (3 pts/min, só se acabar), leitura (20 pts/página com resumo verificado, máx. 100 páginas/dia), primeiro passo
+  modo foco (3 pts/min, só se acabar), leitura (20 pts/página com resumo verificado pela IA com o livro, a edição e as
+  páginas; vários livros ao mesmo tempo; máx. 100 páginas/dia no total), primeiro passo
   (até 30 min depois do alarme: sair de casa +100, Duolingo +50), apps ligadas (ex.: Rota Curva, mota 300 pts/h).
   Perde 10 pontos por cada minuto a mais a desligar o alarme (depois de 3 min de folga).
 - Bloqueio: as apps escolhidas estão fechadas o dia todo; das 11:00 às 22:00 abrem enquanto houver minutos (e o Duolingo do dia
   feito); das 22:00 às 11:00 sempre fechadas. Tirar uma app da lista só conta 24 h depois. Pausa consciente de 10 s.
   Com a hora do telemóvel em manual, as apps ficam fechadas.
   Máximo seguido (Bloquear): no máximo 30 min seguidos nas apps (ajustável); depois fecham e há uma pausa obrigatória
-  (15 min por defeito), mesmo com minutos. Avisa 5 e 1 min antes. Só recomeça a conta depois de estar a pausa toda fora.
+  (30 min por defeito), mesmo com minutos. Avisa 5 e 1 min antes. Só recomeça a conta depois de estar a pausa toda fora.
 - Alarme: agachamentos (acelerómetro) + desafios (contas, memória, frase, números por ordem) + foto opcional de um objeto.
   Só o botão "Silenciar" (muda de sítio) cala o alarme; volta a tocar após 10 s sem mexer. Luz ao acordar 10 min antes.
   Frase para amanhã no Despertar. Confirmação de acordado X min depois.
@@ -163,7 +164,7 @@ $GUIDE
                         .put("pontos_hoje", p.pointsToday).put("nivel", Levels.of(p.totalPoints).level)
                         .put("proximo_alarme", next?.format(DateTimeFormatter.ofPattern("dd/MM HH:mm")) ?: "nenhum")
                         .put("duolingo", if (p.duolingoOn) "${Duolingo.minutesToday(act)} de ${p.duolingoMinutes} min hoje" else "desligado")
-                        .put("livro", BookStore(act).book?.let { "${it.title} (página ${it.page})" } ?: "nenhum")
+                        .put("livros", JSONArray(BookStore(act).books.map { "${it.title} (página ${it.page})" }))
                         .put("hora_manual", !Gamify.autoClock(act))
                         .put("missoes_hoje", JSONArray(p.occurrencesOn(today).map { o ->
                             JSONObject().put("nome", o.mission.name).put("hora", o.time).put("feita", p.isDone(o, today))

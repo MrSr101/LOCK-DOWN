@@ -7,10 +7,10 @@ package pt.lockdown.app
  */
 object Session {
     const val LIMIT_DEFAULT = 30
-    const val BREAK_DEFAULT = 15
+    const val BREAK_DEFAULT = 30
     /** Opções do limite (0 = sem limite) e da pausa, em minutos. */
     val LIMITS = listOf(15, 20, 30, 45, 60, 0)
-    val BREAKS = listOf(5, 10, 15, 20, 30)
+    val BREAKS = listOf(10, 15, 20, 30, 45, 60)
     /** Avisos antes da pausa (minutos que faltam). */
     val WARN_AT = listOf(5, 1)
 
