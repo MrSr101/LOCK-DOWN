@@ -5,30 +5,34 @@ e um bloqueio de Instagram, Facebook e TikTok que só abre com minutos ganhos a 
 
 ## O que faz
 
-**Despertador**
-- Toca à hora certa mesmo com o telemóvel bloqueado ou em poupança de energia (alarme exato do Android).
-- Aparece em ecrã inteiro por cima do ecrã de bloqueio. Os botões de volume e o "voltar" não fazem nada.
-- Só pára depois dos desafios: primeiro **agachamentos** (contados pelo acelerómetro), depois contas,
-  memória, escrever uma frase ou tocar nos números por ordem.
-- O som sobe aos poucos, baixa enquanto estás a resolver e volta a subir se parares.
-- Se saíres do ecrã do alarme, ele volta a abrir em 1–2 segundos.
-- Se parares a app em "Apps ativas" ou reiniciares o telemóvel, o alarme volta a tocar em cerca de 1 minuto
-  e os desafios começam do zero.
-- **Confirmação de acordado**: 10 minutos depois de desligares, a app vibra e pede uma conta rápida.
-  Se não responderes em 60 segundos, o alarme volta com todos os desafios.
+A app tem 4 separadores: **Despertar**, **Bloquear**, **Treino** e **Definições**.
 
-**Agachamentos e batota**
-- Segura o telemóvel junto ao peito com as duas mãos.
-- Conta quando o telemóvel desce pelo menos 25 cm e volta a subir (podes ajustar).
-- Não conta: abanar o telemóvel, movimentos curtos, demasiado rápidos, de lado ou a rodar o telemóvel.
-- Não distingue um agachamento de baixares e subires o braço 25 cm devagar. Isso é batota consciente 🙂
+**Despertar**
+- Vários despertadores, cada um com hora, dias e nome.
+- Toca à hora certa mesmo com o telemóvel bloqueado (alarme exato), em ecrã inteiro por cima do ecrã de bloqueio.
+- Só pára depois dos desafios: primeiro **agachamentos** (contados pelo acelerómetro), depois contas, memória,
+  frase ou números por ordem. A dificuldade muda o tamanho dos desafios de ecrã.
+- Enquanto resolves (ou te mexes nos agachamentos) fica em silêncio; 10 s parado e volta a tocar alto.
+- Se saíres do ecrã do alarme, volta em 1–2 s. Se parares a app em "Apps ativas" ou reiniciares, volta a tocar
+  em ~1 minuto e os desafios recomeçam.
+- **Confirmação de acordado**: X minutos depois, uma conta rápida em 60 s, ou o alarme volta.
 
-**Bloqueio**
-- Instagram, Facebook e TikTok (e as versões Lite) estão sempre fechados.
-- Das 11:00 às 22:00 abrem enquanto tiveres minutos: cada treino (20 agachamentos) dá 15 minutos.
-  Os minutos só se gastam enquanto usas essas apps. Máximo de 60 minutos guardados.
-- Das 22:00 às 11:00 não abrem, nem com minutos.
-- Não há botão para desligar. Se pararem o serviço, volta sozinho em cerca de 1,5 minutos.
+**Bloquear**
+- Escolhes qualquer app (Instagram, Facebook e TikTok vêm marcadas). Juntar é imediato; tirar só conta passadas 24 h.
+- Das 11:00 às 22:00 as apps escolhidas só abrem enquanto tiveres minutos. Das 22:00 às 11:00 não abrem.
+- Definições, telefone e o próprio LOCK Down nunca são bloqueados.
+
+**Treino (pontos: 1 kcal = 1 ponto, 10 pontos = 1 minuto, sem máximo)**
+- **Treino caseiro** (10 min shadow boxing, 100 flexões, 50 abdominais, 100 agachamentos, ajustável): a app marca
+  o início e o fim e, quando a Fitbit sincronizar, vai buscar as calorias desse período ao Health Connect.
+- **Treinos do relógio** (Samsung Health, Fitbit/Google Health) contam sozinhos. Entradas manuais não contam.
+- **Ginásio**: 20+ min no local guardado = 5 pontos por minuto (até 300 por visita).
+- **Treino rápido** sem relógio: 20 agachamentos contados pelo telemóvel = 15 min.
+- O mesmo período nunca conta duas vezes.
+
+**Emergência**
+- Escolhes uma pessoa de confiança. O botão "Emergência" envia-lhe um código por SMS (tu não o vês).
+  Com o código, o alarme pára e o bloqueio fica em pausa 1 hora. Mudar de pessoa também precisa de código.
 
 ## Instalar no telemóvel (sem PC)
 
@@ -40,6 +44,7 @@ e um bloqueio de Instagram, Facebook e TikTok que só abre com minutos ganhos a 
    **Apps que nunca entram em suspensão** › adiciona o LOCK Down.
 
 Para atualizar, repete os passos 1 a 3: a versão nova instala por cima e mantém as definições.
+(Exceção: da 0.1 para a 0.2 é preciso desinstalar a 0.1 primeiro, porque a assinatura mudou.)
 
 Se ao ativar o "Acesso de utilização" aparecer "Definição restrita": Definições › Aplicações › LOCK Down ›
 menu ⋮ (canto superior direito) › **Permitir definições restritas**, e tenta outra vez.
@@ -57,7 +62,8 @@ menu ⋮ (canto superior direito) › **Permitir definições restritas**, e ten
   voltam sozinhos depois de "Parar" em Apps ativas, mas **não** depois de "Forçar paragem" nas Definições da app:
   o Android apaga os alarmes dessa app e só voltam quando abrires o LOCK Down outra vez (nem o despertador
   do dia seguinte toca).
-- O bloqueio só cobre as apps. Instagram ou TikTok no browser não são bloqueados.
+- O bloqueio só cobre as apps. Instagram ou TikTok no browser não são bloqueados (podes bloquear o próprio browser).
+- A Fitbit só passa dados ao telemóvel quando sincroniza: os pontos do treino caseiro podem demorar.
 
 ## Como está feito
 
