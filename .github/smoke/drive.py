@@ -75,14 +75,27 @@ def close_dialogs():
             return
 
 
+SCREEN = [0, 0]
+
+
+def screen():
+    """Tamanho do ecrã do emulador (os gestos com números fixos caíam fora do ecrã)."""
+    if SCREEN[0] == 0:
+        m = re.search(r"(\d+)x(\d+)", sh("wm", "size"))
+        SCREEN[:] = [int(m.group(1)), int(m.group(2))] if m else [1080, 2400]
+    return SCREEN
+
+
 def swipe_up():
-    sh("input", "swipe", "540", "1700", "540", "700", "350")
+    w, h = screen()
+    sh("input", "swipe", str(w // 2), str(int(h * 0.72)), str(w // 2), str(int(h * 0.30)), "350")
     time.sleep(1)
 
 
 def swipe_top():
+    w, h = screen()
     for _ in range(4):
-        sh("input", "swipe", "540", "700", "540", "1900", "200")
+        sh("input", "swipe", str(w // 2), str(int(h * 0.30)), str(w // 2), str(int(h * 0.80)), "200")
     time.sleep(1)
 
 
@@ -516,11 +529,47 @@ def diagnostics():
     print("Está tudo a funcionar?\n  " + "\n  ".join(rows), flush=True)
 
 
+def local_link():
+    """Rota Curva no mesmo telemóvel: chama a ligação do LOCK Down como a app dela faz (LockDown.java)."""
+    now = device_ms()
+    out = sh("content", "call", "--uri", "content://pt.lockdown.app.ligacoes", "--method", "atividade",
+             "--extra", "tipo:s:mota", "--extra", "id:s:local-teste", "--extra", f"inicio:l:{now - 90 * 60_000}",
+             "--extra", f"fim:l:{now - 60 * 60_000}", "--extra", "minutos:i:30")
+    st = sh("content", "call", "--uri", "content://pt.lockdown.app.ligacoes", "--method", "estado")
+    result("Ligação no mesmo telemóvel (como a Rota Curva): responde e fica à espera de aceitares",
+           "pendente" in out and "pendente" in st, f"atividade: {out.strip()[:160]} · estado: {st.strip()[:80]}")
+
+
+def language():
+    """Idioma inglês: o modelo é transferido no telemóvel e a app aparece traduzida."""
+    edit_prefs("bloqueio", {"idioma": ("string", "en")})
+    start(4, None, "en-definicoes")
+    seen = []
+    ok_gloss = ok_ml = False
+    for _ in range(18):  # até 3 min para transferir o idioma
+        seen = texts()
+        ok_gloss = "Settings" in seen
+        ok_ml = any(s.startswith("Is everything") or s.startswith("Everything") for s in seen)
+        if ok_gloss and ok_ml:
+            break
+        time.sleep(10)
+        start(4, None, "en-definicoes")
+    files = sh("ls", "-l", f"/data/data/{PKG}/files/idiomas/")
+    result("Idioma inglês: separadores e frases traduzidas", ok_gloss and ok_ml,
+           f"{' | '.join(seen)[:260]} · ficheiros: {files.strip()[:120]}")
+    for tab, s, label in [(3, 0, "en-treino"), (5, None, "en-missoes"), (1, 0, "en-despertar"), (2, None, "en-bloquear"),
+                          (4, 10, "en-idioma"), (3, 2, "en-progresso")]:
+        start(tab, s, label)
+        check("idioma › " + label)
+    edit_prefs("bloqueio", {"idioma": ("string", "pt")})
+
+
 def points_tests():
     # O ecrã inteiro das missões tapava o Duolingo falso: desligado só no teste.
     edit_prefs("bloqueio", {"coverDelay": ("int", -1)})
     for name, f in [("presente", gift), ("agua", water), ("loja", shop), ("ginasio", gym), ("leitura", reading),
-                    ("dispositivos", relay), ("temporizador", timer), ("duolingo", duolingo), ("relogio", health), ("diagnostico", diagnostics)]:
+                    ("dispositivos", relay), ("temporizador", timer), ("duolingo", duolingo), ("relogio", health), ("diagnostico", diagnostics),
+                    ("ligacao_local", local_link), ("idioma", language)]:
         print(f"== pontos: {name}", flush=True)
         try:
             f()
@@ -563,7 +612,7 @@ def main():
         (2, [None], "bloquear"),
         (3, [0, 1, 2], "treino"),
         (5, [None], "missoes"),
-        (4, list(range(0, 10)), "definicoes"),
+        (4, list(range(0, 11)), "definicoes"),
     ]
     for tab, sections, name in plan:
         for s in sections:
