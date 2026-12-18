@@ -50,10 +50,10 @@ object Tasks {
         val bonus = Reminders.setDone(ctx, key, day, done)
         // Tarefa com prazo feita: fica hoje na lista como feita (conta para o "X de Y") e sai amanhã.
         // Antes era apagada logo e deixava de contar (David, 18 dez).
-        val id = key.substringBefore(':').toIntOrNull()
+        val mId = key.substringBefore(':').toIntOrNull()
         if (done) {
             val minute = key.substringAfter(':').toIntOrNull()
-            p.missions.firstOrNull { it.id == id && it.isTodo }?.let { m ->
+            p.missions.firstOrNull { it.id == mId && it.isTodo }?.let { m ->
                 if (minute != null) try {
                     ctx.getSystemService(android.app.NotificationManager::class.java).cancel(Reminders.missionNotifId(Occ(m, minute)))
                 } catch (_: Exception) {}
@@ -62,7 +62,7 @@ object Tasks {
             }
         } else {
             // Desmarcaste: volta a ser uma tarefa por fazer, com o prazo que tinha.
-            p.missions.firstOrNull { it.id == id && it.finishedOn != null }?.let { m ->
+            p.missions.firstOrNull { it.id == mId && it.finishedOn != null }?.let { m ->
                 p.saveMission(m.copy(once = Deadline.encode(Deadline.finishedDue(m.once) ?: day)))
                 p.todosDone = (p.todosDone - 1).coerceAtLeast(0)
             }
