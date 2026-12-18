@@ -375,6 +375,16 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
+        // Apps boas: minutos de hoje (os pontos entram de 5 em 5 min; aqui também, ao abrir).
+        if (prefs.goodApps.isNotEmpty()) page.addView(W.card(this) {
+            try { GoodApps.credit(context) } catch (_: Exception) {}
+            val mins = GoodApps.creditedToday(prefs)
+            val max = GoodApps.MAX_MIN_PER_DAY
+            addView(W.title(context, "📚 Apps boas", HELP_GOOD))
+            addView(W.statusDot(context, mins >= max, "$mins de $max min hoje · +${mins * GoodApps.POINTS_PER_MIN} pontos"))
+            addView(bar("boas", mins, max))
+        })
+
         // Leitura: páginas + resumo verificado
         page.addView(W.card(this) {
             val books = BookStore(context).books
@@ -425,7 +435,25 @@ class MainActivity : AppCompatActivity() {
                 addView(W.body(context, "O Health Connect não está disponível neste telemóvel."))
             } else if (healthConnected) {
                 addView(W.statusDot(context, true, "Samsung Health / Fitbit ligados"))
+                if (HealthSync.mindfulnessSupported(context)) {
+                    if (mindConnected) addView(W.statusDot(context, true,
+                        "Meditação: ${HealthSync.mindToday(prefs)} de ${HealthSync.MIND_MAX_PER_DAY} min hoje"))
+                    else addView(W.button(context, "Ligar a meditação (Headspace, Calm)", outlined = true) { requestHealth() })
+                }
                 addView(W.button(context, "Atualizar agora", outlined = true) { syncHealth(true) })
+                // De que app veio cada treino (pedido do David, 18 dez).
+                val recent = prefs.recentWorkouts.reversed().take(5).mapNotNull { l ->
+                    val f = l.split('|'); if (f.size < 6) return@mapNotNull null
+                    val day = runCatching { java.time.Instant.ofEpochMilli(f[0].toLong()).atZone(java.time.ZoneId.systemDefault())
+                        .format(DateTimeFormatter.ofPattern("d/M HH:mm")) }.getOrDefault("")
+                    val what = when (f[5]) { "medita" -> "🧘 ${f[1]}"; else -> f[1] }
+                    val how = if (f[5] == "kcal") "" else " · ${f[4]} min"
+                    "$day · $what" + (if (f[2].isNotBlank()) " · ${f[2]}" else "") + how + " · +${f[3]}"
+                }
+                if (recent.isNotEmpty()) {
+                    addView(W.label(context, "Últimos"))
+                    addView(W.body(context, recent.joinToString("\n"), muted = true))
+                }
             } else {
                 addView(W.statusDot(context, false, "Samsung Health / Fitbit"))
                 addView(W.button(context, "Ligar") { requestHealth() })
@@ -687,6 +715,8 @@ class MainActivity : AppCompatActivity() {
             if (info != healthInfo) { healthInfo = info; if (tab == TAB_DEFINICOES) render() }
             val sleepOk = try { HealthSync.hasSleep(this@MainActivity) } catch (_: Exception) { false }
             if (sleepOk != sleepConnected) { sleepConnected = sleepOk; render() }
+            val mindOk = try { HealthSync.hasMindfulness(this@MainActivity) } catch (_: Exception) { false }
+            if (mindOk != mindConnected) { mindConnected = mindOk; render() }
             if (ok && prefs.healthSince == 0L) prefs.healthSince = System.currentTimeMillis()
             if (ok != healthConnected) { healthConnected = ok; render() }
             if (ok) syncHealth(showResult = false)
@@ -697,7 +727,7 @@ class MainActivity : AppCompatActivity() {
         val contract = PermissionController.createRequestPermissionResultContract()
         tryStart {
             startActivityForResult(contract.createIntent(this,
-                HealthSync.PERMISSIONS + HealthSync.BACKGROUND + HealthSync.SLEEP), REQ_HEALTH)
+                HealthSync.requested(this)), REQ_HEALTH)
         }
     }
 
@@ -1050,6 +1080,47 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Definições › Treino › Apps boas: as apps escolhidas e o botão para mudar. */
+    private fun goodAppsSection(): View {
+        val good = prefs.goodApps
+        val today = java.time.LocalDate.now()
+        return section("def:boas", "Apps boas",
+            if (good.isEmpty()) "Nenhuma" else "${good.size} · ${GoodApps.creditedToday(prefs)} de ${GoodApps.MAX_MIN_PER_DAY} min hoje",
+            HELP_GOOD) {
+            val blocked = prefs.blockedApps + prefs.effectiveBlocked()
+            for ((pkg, from) in good.entries.sortedBy { appName(it.key).lowercase() }) {
+                addView(W.statusDot(context, from <= today && pkg !in blocked, appName(pkg) + when {
+                    pkg in blocked -> " · bloqueada, não conta"
+                    from > today -> " · conta a partir de amanhã"
+                    else -> ""
+                }))
+            }
+            addView(W.button(context, if (good.isEmpty()) "Escolher apps" else "Mudar apps", R.drawable.ic_apps,
+                outlined = good.isNotEmpty()) { chooseGoodApps() })
+        }
+    }
+
+    private fun chooseGoodApps() = withApps { apps ->
+        val blocked = prefs.blockedApps + prefs.effectiveBlocked()
+        val sorted = apps.filter { it.pkg !in blocked && it.pkg != packageName }
+            .sortedWith(compareBy({ it.pkg !in GoodApps.SUGGESTED }, { it.name.lowercase() }))
+        val before = prefs.goodApps.keys
+        val chosen = before.toMutableSet()
+        TDialog(this)
+            .setTitle("Apps boas")
+            .setMultiChoiceItems(sorted.map { it.name }.toTypedArray(), sorted.map { it.pkg in chosen }.toBooleanArray()) { _, i, v ->
+                if (v) chosen += sorted[i].pkg else chosen -= sorted[i].pkg
+            }
+            .setPositiveButton("Guardar") { _, _ ->
+                for (pkg in chosen - before) GoodApps.add(prefs, pkg)
+                for (pkg in before - chosen) GoodApps.remove(prefs, pkg)
+                if ((chosen - before).isNotEmpty()) toast("As apps novas contam a partir de amanhã.")
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
     private fun chooseFocusApps() = withApps { apps ->
         val sorted = apps.sortedBy { it.name.lowercase() }
         val chosen = prefs.focusAllowed.toMutableSet()
@@ -1350,6 +1421,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private var sleepConnected = false
+    private var mindConnected = false
 
     /** Desafios da semana: 3 de cada vez, os pontos entram ao domingo à noite. */
     private fun challengesCard(): View = W.card(this) {
@@ -2781,6 +2853,7 @@ class MainActivity : AppCompatActivity() {
             }
             2 -> {
                 autoSections(page)
+                page.addView(goodAppsSection())
                 page.addView(section("def:caseiro", "Treino caseiro", "${prefs.boxingMinutes} min · ${prefs.pushUps} flexões",
                     "Os exercícios que aparecem no botão \"Começar treino\" do separador Treino. Mais exercício = mais " +
                         "calorias = mais pontos.") {
@@ -3031,7 +3104,14 @@ class MainActivity : AppCompatActivity() {
             "duas vezes.\n\nPara ligar outra app: docs/LIGACOES.md no GitHub do LOCK Down."
         private const val HELP_AUTO = "Samsung Health / Fitbit: os treinos que o relógio regista dão pontos sozinhos " +
             "(300 kcal = 300 pontos = 30 min). A app verifica de 15 em 15 min. Treinos escritos à mão não contam.\n\n" +
+            "Treinos de outras apps (Strava, Hevy, Garmin…) também contam. Sem calorias, dão ${HealthSync.POINTS_PER_MIN} " +
+            "pontos por minuto (de ${HealthSync.MIN_MINUTES} a ${HealthSync.MAX_MINUTES} min).\n\n" +
+            "Meditação (Headspace, Calm…): ${HealthSync.MIND_POINTS_PER_MIN} pontos por minuto, até " +
+            "${HealthSync.MIND_MAX_PER_DAY} min por dia.\n\n" +
             "Ginásio: guarda aqui o sítio quando lá estiveres. Depois, no Treino, ligas \"Estou no ginásio\" ao chegar."
+        private const val HELP_GOOD = "Escolhe apps que te fazem bem (ler, línguas, estudar). Cada minuto com uma delas " +
+            "aberta dá ${GoodApps.POINTS_PER_MIN} pontos, até ${GoodApps.MAX_MIN_PER_DAY} min por dia.\n\n" +
+            "Uma app nova só conta a partir de amanhã. Uma app bloqueada não conta."
         private const val HELP_GYM = "Liga quando chegares: confirmo pela localização que estás no ginásio e começo a contar.\n\n" +
             "Pelo menos 20 min dão 5 pontos por minuto (até 300 por visita). De 10 em 10 min confirmo que ainda lá estás; " +
             "se saíres sem desligar, acabo a contagem sozinho.\n\nSe o relógio também registar o treino, conta só o maior dos dois."

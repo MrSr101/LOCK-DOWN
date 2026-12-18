@@ -370,6 +370,28 @@ class Prefs(ctx: Context) {
     var healthProcessed: Set<String>
         get() = p.getStringSet("healthProcessed", emptySet()) ?: emptySet()
         set(v) = p.edit().putStringSet("healthProcessed", v.toList().takeLast(300).toSet()).apply()
+    /** Sessões de meditação do Health Connect já tratadas (ids). */
+    var mindProcessed: Set<String>
+        get() = p.getStringSet("meditaTratadas", emptySet()) ?: emptySet()
+        set(v) = p.edit().putStringSet("meditaTratadas", v.toList().takeLast(300).toSet()).apply()
+
+    /** Últimos treinos e meditações do Health Connect: "fim|título|app|pontos|minutos|como" (como: kcal, min, medita). */
+    var recentWorkouts: List<String>
+        get() = (str("treinosRecentes") ?: "").split('\n').filter { it.isNotEmpty() }
+        set(v) = put("treinosRecentes", v.takeLast(10).joinToString("\n"))
+
+    fun addRecentWorkout(end: Long, title: String, app: String?, points: Int, minutes: Int, how: String) {
+        val clean = { s: String -> s.replace('|', ' ').replace('\n', ' ').take(40) }
+        recentWorkouts = recentWorkouts + listOf(end, clean(title), clean(app ?: ""), points, minutes, how).joinToString("|")
+    }
+
+    /** Apps boas: pacote → dia a partir do qual conta. */
+    var goodApps: Map<String, LocalDate>
+        get() = (str("appsBoas") ?: "").split('\n').mapNotNull { l ->
+            val i = l.indexOf('|')
+            if (i <= 0) null else runCatching { l.substring(0, i) to LocalDate.parse(l.substring(i + 1)) }.getOrNull()
+        }.toMap()
+        set(v) = put("appsBoas", v.entries.joinToString("\n") { "${it.key}|${it.value}" })
 
     // ---------- Ginásio ----------
 

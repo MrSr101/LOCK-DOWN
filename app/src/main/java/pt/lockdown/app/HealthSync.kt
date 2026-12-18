@@ -1,10 +1,15 @@
+// Meditação: no connect-client 1.1.0 o MindfulnessSessionRecord ainda é experimental.
+@file:OptIn(androidx.health.connect.client.feature.ExperimentalMindfulnessSessionApi::class)
+
 package pt.lockdown.app
 
 import android.content.Context
 import androidx.health.connect.client.HealthConnectClient
+import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.MindfulnessSessionRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.metadata.Metadata
@@ -28,6 +33,35 @@ object HealthSync {
     const val BACKGROUND = HealthPermission.PERMISSION_READ_HEALTH_DATA_IN_BACKGROUND
     /** Sono (Fitbit / Samsung Health), para o "como acordaste". Pedido à parte: os treinos funcionam sem ele. */
     val SLEEP = HealthPermission.getReadPermission(SleepSessionRecord::class)
+    /** Meditação (Headspace, Calm…). Também à parte, e só onde o Health Connect já a suporta. */
+    val MINDFULNESS = HealthPermission.getReadPermission(MindfulnessSessionRecord::class)
+
+    fun mindfulnessSupported(ctx: Context): Boolean = available(ctx) && try {
+        HealthConnectClient.getOrCreate(ctx).features.getFeatureStatus(HealthConnectFeatures.FEATURE_MINDFULNESS_SESSION) ==
+            HealthConnectFeatures.FEATURE_STATUS_AVAILABLE
+    } catch (_: Exception) { false }
+
+    suspend fun hasMindfulness(ctx: Context): Boolean {
+        if (!mindfulnessSupported(ctx)) return false
+        return MINDFULNESS in HealthConnectClient.getOrCreate(ctx).permissionController.getGrantedPermissions()
+    }
+
+    /** O que pedir ao ligar: treinos, fundo, sono e (se der) meditação. */
+    fun requested(ctx: Context): Set<String> =
+        PERMISSIONS + BACKGROUND + SLEEP + (if (mindfulnessSupported(ctx)) setOf(MINDFULNESS) else emptySet())
+
+    // Treinos sem calorias (de apps como Strava ou Hevy, sem relógio): pontos por minuto, como o ginásio.
+    const val MIN_MINUTES = 10
+    const val POINTS_PER_MIN = 5
+    const val MAX_MINUTES = 60
+
+    // Meditação: pontos por minuto, até um máximo por dia.
+    const val MIND_MIN_MINUTES = 3
+    const val MIND_POINTS_PER_MIN = 5
+    const val MIND_MAX_PER_DAY = 30
+    /** Apps onde se escreve uma sessão à mão: essas entradas manuais não contam. */
+    private val HAND_APPS = setOf("com.google.android.apps.healthdata", "com.google.android.healthconnect.controller",
+        "com.android.healthconnect.controller", "com.sec.android.app.shealth", "com.google.android.apps.fitness")
 
     suspend fun hasSleep(ctx: Context): Boolean {
         if (!available(ctx)) return false
@@ -71,7 +105,19 @@ object HealthSync {
 
     private const val PENDING_MAX_MS = 24 * 60 * 60_000L
 
-    data class Workout(val title: String, val kcal: Int, val points: Int)
+    /** how: "kcal" (pelas calorias), "min" (por minuto, sem calorias) ou "medita". */
+    data class Workout(val title: String, val kcal: Int, val points: Int, val app: String? = null,
+                       val minutes: Int = 0, val how: String = "kcal") {
+        /** Título e texto da notificação. */
+        fun notice(): Pair<String, String> {
+            val from = app?.takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
+            return when (how) {
+                "medita" -> "🧘 $title: $minutes min$from" to "+$points pontos = +${points / 10} min de apps."
+                "min" -> "$title$from: $minutes min" to "+$points pontos ($POINTS_PER_MIN por minuto, sem calorias)."
+                else -> "$title$from: $kcal kcal" to "+$points pontos = +${points / 10} min de apps. Boa! 💪"
+            }
+        }
+    }
 
     fun available(ctx: Context) =
         HealthConnectClient.getSdkStatus(ctx) == HealthConnectClient.SDK_AVAILABLE
@@ -107,32 +153,47 @@ object HealthSync {
             ?.let { if (it > prefs.lastHealthWorkout) prefs.lastHealthWorkout = it }
         val done = prefs.healthProcessed.toMutableSet()
         val result = mutableListOf<Workout>()
+        var watch: Boolean? = null
         for (s in sessions) {
             val id = s.metadata.id
             if (id in done) continue
             if (s.endTime.isBefore(since)) continue
             if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) { done += id; continue }
 
+            val minutes = Duration.between(s.startTime, s.endTime).toMinutes().toInt()
+            val app = BlockScreen.appName(ctx, s.metadata.dataOrigin.packageName).takeIf { it != "Esta app" }
             val kcal = kcalBetween(client, s.startTime, s.endTime)
+            val earned: Int
+            val how: String
             if (kcal <= 0) {
-                // A Fitbit manda às vezes o treino antes das calorias: tenta outra vez (até 24 h depois do fim).
+                // Com relógio (há calorias dos últimos dias), a Fitbit às vezes manda o treino antes das calorias:
+                // tenta outra vez (até 24 h depois do fim). Sem relógio (só Strava, Hevy…), conta logo por minuto.
+                val w = watch ?: hasRecentCalories(client, now).also { watch = it }
                 val fresh = Duration.between(s.endTime, now) < Duration.ofMillis(PENDING_MAX_MS)
-                if (fresh && !hasDataUntil(client, s.endTime)) continue
+                if (w && fresh && !hasDataUntil(client, s.endTime)) continue
                 done += id
-                continue
+                if (minutes < MIN_MINUTES) continue
+                earned = minutes.coerceAtMost(MAX_MINUTES) * POINTS_PER_MIN
+                how = "min"
+            } else {
+                done += id
+                earned = kcal
+                how = "kcal"
             }
-            done += id
 
             // Se já recebeste pontos por esse período (ginásio, treino caseiro), só soma a diferença.
             val from = s.startTime.toEpochMilli(); val to = s.endTime.toEpochMilli()
             val already = prefs.creditedOverlapping(from, to)
-            val points = (kcal - already).coerceAtLeast(0)
+            val points = (earned - already).coerceAtLeast(0)
             if (points > 0) { prefs.addPoints(points); prefs.addCredit(from, to, points) }
             prefs.markWorkout(to)
-            result += Workout(s.title ?: "Treino", kcal, points)
+            val title = s.title ?: "Treino"
+            prefs.addRecentWorkout(to, title, app, points, minutes, how)
+            result += Workout(title, kcal, points, app, minutes, how)
         }
         prefs.healthProcessed = done
         result += verifyPending(ctx, client)
+        try { result += syncMindfulness(ctx, client, since, now) } catch (_: Exception) {}
         prefs.lastHealthSync = System.currentTimeMillis()
         try { storeSleep(ctx) } catch (_: Exception) {}
         return result
@@ -152,6 +213,50 @@ object HealthSync {
         return (active?.takeIf { it > 0 } ?: total?.let { it - minutes * REST_KCAL_PER_MIN } ?: 0.0)
             .coerceAtLeast(0.0).toInt()
     }
+
+    /** Há calorias de algum relógio nos últimos 3 dias? (sem relógio, um treino sem calorias conta logo por minuto) */
+    private suspend fun hasRecentCalories(client: HealthConnectClient, now: Instant): Boolean {
+        val range = TimeRangeFilter.between(now.minus(Duration.ofDays(3)), now)
+        return client.readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, range, pageSize = 1)).records.isNotEmpty() ||
+            client.readRecords(ReadRecordsRequest(ActiveCaloriesBurnedRecord::class, range, pageSize = 1)).records.isNotEmpty()
+    }
+
+    /**
+     * Meditação (pedido do David, 18 dez): sessões do Headspace, Calm… no Health Connect dão pontos por minuto,
+     * até [MIND_MAX_PER_DAY] min por dia. Sessões curtas ou escritas à mão não contam.
+     */
+    private suspend fun syncMindfulness(ctx: Context, client: HealthConnectClient, since: Instant, now: Instant): List<Workout> {
+        if (!mindfulnessSupported(ctx)) return emptyList()
+        if (MINDFULNESS !in client.permissionController.getGrantedPermissions()) return emptyList()
+        val prefs = Prefs(ctx)
+        val recs = client.readRecords(ReadRecordsRequest(MindfulnessSessionRecord::class, TimeRangeFilter.between(since, now))).records
+        val done = prefs.mindProcessed.toMutableSet()
+        val out = mutableListOf<Workout>()
+        for (r in recs.sortedBy { it.endTime }) {
+            val id = r.metadata.id
+            if (id in done) continue
+            done += id
+            val origin = r.metadata.dataOrigin.packageName
+            if (r.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY && origin in HAND_APPS) continue
+            val min = Duration.between(r.startTime, r.endTime).toMinutes().toInt()
+            if (min < MIND_MIN_MINUTES) continue
+            val day = r.endTime.atZone(java.time.ZoneId.systemDefault()).toLocalDate()
+            val used = (prefs.dayLog("medita")[day] ?: 0L).toInt()
+            val count = min.coerceAtMost(MIND_MAX_PER_DAY - used)
+            if (count <= 0) continue
+            prefs.setDay("medita", day, (used + count).toLong())
+            val pts = count * MIND_POINTS_PER_MIN
+            prefs.addPoints(pts)
+            val app = BlockScreen.appName(ctx, origin).takeIf { it != "Esta app" }
+            prefs.addRecentWorkout(r.endTime.toEpochMilli(), r.title ?: "Meditação", app, pts, count, "medita")
+            out += Workout(r.title ?: "Meditação", 0, pts, app, count, "medita")
+        }
+        prefs.mindProcessed = done
+        return out
+    }
+
+    /** Minutos de meditação que já deram pontos hoje. */
+    fun mindToday(p: Prefs): Int = (p.dayLog("medita")[java.time.LocalDate.now()] ?: 0L).toInt()
 
     /** Já chegaram ao telemóvel dados de calorias até ao fim do treino? (a Fitbit sincroniza com atraso) */
     private suspend fun hasDataUntil(client: HealthConnectClient, end: Instant): Boolean {

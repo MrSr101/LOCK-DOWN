@@ -31,6 +31,7 @@
     <uses-permission android:name="android.permission.health.READ_TOTAL_CALORIES_BURNED" />
     <uses-permission android:name="android.permission.health.READ_HEALTH_DATA_IN_BACKGROUND" />
     <uses-permission android:name="android.permission.health.READ_SLEEP" />
+    <uses-permission android:name="android.permission.health.READ_MINDFULNESS" />
 
     <!-- Código de emergência enviado por SMS à pessoa de confiança -->
     <uses-permission android:name="android.permission.SEND_SMS" />

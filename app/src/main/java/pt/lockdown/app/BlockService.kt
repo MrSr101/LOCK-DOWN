@@ -36,6 +36,7 @@ class BlockService : Service() {
     private var lastWatchdog = 0L
     private var lastSpend = 0L
     private var lastHealth = 0L
+    private var lastGood = 0L
     private val scope = kotlinx.coroutines.MainScope()
     private var overlayVerdict: BlockRules.Verdict? = null
 
@@ -157,6 +158,14 @@ class BlockService : Service() {
                 try { Gamify.checkMedals(this@BlockService) } catch (_: Exception) {}
                 try { refreshStatus() } catch (_: Exception) {}
                 try { permissionNag(now) } catch (_: Exception) {}
+            }
+            // Apps boas: de 5 em 5 min dá os pontos dos minutos novos (e uma última vez antes da meia-noite).
+            if (now - lastGood > 5 * 60_000L || (LocalTime.now().let { it.hour == 23 && it.minute >= 58 } && now - lastGood > 60_000L)) {
+                lastGood = now
+                scope.launch {
+                    try { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { GoodApps.credit(this@BlockService) } }
+                    catch (_: Exception) {}
+                }
             }
             if (now - lastHealth > 15 * 60_000L) {
                 lastHealth = now
@@ -391,8 +400,8 @@ class BlockService : Service() {
         scope.launch {
             try {
                 for (w in HealthSync.sync(this@BlockService)) {
-                    Notify.points(this@BlockService, "${w.title}: ${w.kcal} kcal",
-                        "+${w.points} pontos = +${w.points / 10} min de apps. Boa! 💪")
+                    val (title, text) = w.notice()
+                    Notify.points(this@BlockService, title, text)
                 }
             } catch (_: Exception) {}
         }
