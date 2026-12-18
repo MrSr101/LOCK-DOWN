@@ -1185,8 +1185,8 @@ class MainActivity : AppCompatActivity() {
             else -> "\n\nO desconto de ${prefs.couponPct}% fica guardado."
         }
         TDialog(this)
-            .setTitle("Trocar $price pontos?")
-            .setMessage(r.name + coupon + extra)
+            .setTitle("Trocar")
+            .setMessage("${r.name}\n$price pontos" + coupon + extra)
             .setPositiveButton("Trocar") { _, _ ->
                 if (Gamify.buy(this, r, use)) toast("🎉 Aproveita: ${r.name}")
                 else toast("Faltam ${price - prefs.pointsBalance} pontos.")
@@ -1592,9 +1592,35 @@ class MainActivity : AppCompatActivity() {
                 val p = Ui.dp(context, 8); setPadding(p, p, p, p)
                 setOnClickListener { startActivity(DoActivity.intent(context, o.mission.name, o.key, today)) }
             }, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
+            // Apagar sem a marcar como feita (pedido do David, 18 dez): não dá pontos.
+            addView(ImageView(context).apply {
+                setImageResource(R.drawable.ic_delete)
+                setColorFilter(Ui.MUTED)
+                contentDescription = "Apagar"
+                val p = Ui.dp(context, 8); setPadding(p, p, p, p)
+                setOnClickListener { deleteTodo(o) }
+            }, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
         })
         if (o.steps.isNotEmpty()) addView(Ui.text(context, o.steps.joinToString(" → "), 14f, Ui.MUTED))
     }.apply { setOnClickListener { editTodo(o.mission) } }
+
+    private fun deleteTodo(o: Occ) {
+        TDialog(this)
+            .setTitle("Apagar a tarefa?")
+            .setMessage("\"${o.mission.name}\" sai da lista sem contar como feita (não dá pontos).")
+            .setPositiveButton("Apagar") { _, _ ->
+                if (prefs.doKey == o.key) DoService.stop(this)
+                getSystemService(NotificationManager::class.java).cancel(Reminders.missionNotifId(o))
+                prefs.deleteMission(o.mission.id)
+                Reminders.scheduleNext(this)
+                BlockService.refreshOverdue()
+                BlockService.start(this)
+                toast("🗑️ Tarefa apagada.")
+                render()
+            }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
 
     /** Criar ou mudar uma tarefa com prazo: nome, prazo (hoje, amanhã, semana, mês ou um dia), hora do aviso e passos. */
     private fun editTodo(existing: Mission?) {
@@ -2421,7 +2447,7 @@ class MainActivity : AppCompatActivity() {
                 scope.launch {
                     val r = withContext(Dispatchers.IO) { RelayHub.check(this@MainActivity) }
                     if (r == null) { diag.text = "Já estou a verificar. Tenta daqui a uns segundos."; return@launch }
-                    if (r.points > 0) toast("+${r.points} pontos de outros dispositivos")
+                    toast(r.result())
                     render()
                 }
             })

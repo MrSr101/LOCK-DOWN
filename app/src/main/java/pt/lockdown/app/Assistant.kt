@@ -95,6 +95,7 @@ copos de água, missão feita, frase para amanhã, recompensas) e usa "ver_estad
 alarmes. Se faltar um dado importante (ex.: a hora), pergunta só isso. Depois, diz numa frase o que ficou feito.
 Quando ele disser uma preferência que vale para sempre (ex.: "não gosto de avisos antes das 9h"), guarda-a com "lembrar";
 se pedir para esqueceres, usa "esquecer". Segue sempre o que está na memória.
+Se ele pedir para apagar, eliminar ou tirar uma missão ou tarefa, usa "apagar_missao" (NUNCA "missao_feita": isso dá pontos).
 Fora "beber_agua" e "missao_feita" (que valem o mesmo que os botões), NUNCA dás pontos ou minutos, não desbloqueias apps, não tiras apps do bloqueio, não pausas o alarme nem o bloqueio e
 não mudas as regras: se ele pedir, explica com simpatia que isso não existe de propósito e sugere como ganhar pontos.
 Não inventes funções que a app não tem; se não souberes, diz.
@@ -149,6 +150,8 @@ $GUIDE
             JSONObject().put("copos", int("quantos copos (1 a 3, normalmente 1)"))))
         .put(fn("missao_feita", "Marca como feita a missão (ou tarefa com prazo) de hoje com este nome, como o botão Feito.",
             JSONObject().put("nome", str("nome da missão")), listOf("nome")))
+        .put(fn("apagar_missao", "Apaga uma missão ou tarefa com prazo (sem a marcar como feita e sem pontos). Usa isto quando ele disser apagar, eliminar, tirar ou remover.",
+            JSONObject().put("nome", str("nome da missão ou tarefa")), listOf("nome")))
         .put(fn("comecar_foco", "Começa o modo foco (só as apps permitidas abrem) durante estes minutos.",
             JSONObject().put("minutos", int("minutos, 5 a 240")), listOf("minutos")))
         .put(fn("abrir", "Abre um ecrã da app para ele ver ou mexer.", JSONObject()
@@ -256,6 +259,18 @@ $GUIDE
                     val r = Tasks.setMissionDone(act, occ.key, today, true)
                     out.put("ok", true).put("missao", occ.mission.name).put("pontos", r.points)
                 }
+                "apagar_missao" -> {
+                    val n = args.optString("nome").trim().lowercase()
+                    val m = p.missions.let { l -> l.firstOrNull { it.name.lowercase() == n } ?: l.firstOrNull { it.name.lowercase().contains(n) } }
+                        ?: return out.put("erro", "não encontrei essa missão ou tarefa")
+                    val nm = act.getSystemService(android.app.NotificationManager::class.java)
+                    for (t in m.times) nm.cancel(Reminders.missionNotifId(Occ(m, t.minute)))
+                    if (p.doRunning && p.doKey.substringBefore(':').toIntOrNull() == m.id) DoService.stop(act)
+                    p.deleteMission(m.id)
+                    Reminders.scheduleNext(act)
+                    BlockService.refreshOverdue()
+                    out.put("ok", true).put("apagada", m.name)
+                }
                 "comecar_foco" -> {
                     if (p.focusActive) return out.put("erro", "o foco já está ligado")
                     Gamify.startFocus(act, args.optInt("minutos", 30).coerceIn(5, 240))
@@ -308,10 +323,10 @@ $GUIDE
 
     /** Funções que mudam coisas: só correm depois de o David carregar em "Confirmar". */
     /** Funções que esperam pelo "Confirmar". O David pediu (17 dez) que tudo corra logo, só pedindo: fica vazio. */
-    val NEED_OK = emptySet<String>()
+    val NEED_OK = setOf("apagar_missao")  // apagar pede sempre o "Confirmar" (não se desfaz)
     /** Funções que mudam coisas: aparecem como nota "✓ …" na conversa. */
     private val CHANGES = setOf("guardar_missao", "criar_tarefa", "criar_despertador", "comecar_tarefa", "frase_para_amanha",
-        "adicionar_recompensa", "beber_agua", "missao_feita", "comecar_foco")
+        "adicionar_recompensa", "beber_agua", "missao_feita", "comecar_foco", "apagar_missao")
 
     private val DAYS = listOf("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 
@@ -342,6 +357,7 @@ $GUIDE
         "adicionar_recompensa" -> "Recompensa na loja: ${a.optString("nome")} por ${a.optInt("custo", 0).coerceIn(100, 20_000)} pontos"
         "beber_agua" -> "Água: +${a.optInt("copos", 1).coerceIn(1, 3)} copo(s)"
         "missao_feita" -> "Missão feita: ${a.optString("nome")}"
+        "apagar_missao" -> "Apagar (sem pontos): ${a.optString("nome")}"
         "comecar_foco" -> "Modo foco durante ${a.optInt("minutos", 30).coerceIn(5, 240)} min"
         else -> name
     }

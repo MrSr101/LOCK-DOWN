@@ -63,7 +63,7 @@ object RelayHub {
 
     /** Resultado de uma verificação do canal (para Definições › Outros dispositivos). */
     data class Check(val at: Long, val http: Int, val messages: Int, val opened: Int, val error: String?,
-                     val points: Int = 0, val fromStart: Boolean = false) {
+                     val points: Int = 0, val fromStart: Boolean = false, val notes: List<String> = emptyList()) {
         fun text(): String {
             val hm = java.time.Instant.ofEpochMilli(at).atZone(java.time.ZoneId.systemDefault())
                 .format(java.time.format.DateTimeFormatter.ofPattern("HH:mm"))
@@ -71,7 +71,14 @@ object RelayHub {
             val msg = if (messages == 1) "1 mensagem" else "$messages mensagens"
             val ok = if (opened == 1) "1 decifrada" else "$opened decifradas"
             return "Última verificação: $hm · $net · $msg · $ok" +
-                (if (fromStart) " (desde o início)" else "") + (error?.let { "\nErro: $it" } ?: "")
+                (if (fromStart) " (desde o início)" else "") + "\n" + result() + (error?.let { "\nErro: $it" } ?: "")
+        }
+
+        /** "+150 pontos" e o que veio em cada mensagem (pedido do David, 18 dez: dizer quantos pontos recebeu). */
+        fun result(): String {
+            val head = if (points > 0) "Recebeste +$points pontos" else "0 pontos novos"
+            return if (notes.isEmpty()) head else "$head: ${notes.groupingBy { it }.eachCount()
+                .entries.joinToString(" · ") { (n, c) -> if (c > 1) "$c× $n" else n }}"
         }
     }
 
@@ -79,7 +86,8 @@ object RelayHub {
         val p = sp(ctx)
         val at = p.getLong("diagEm", 0L).takeIf { it > 0 } ?: return null
         return Check(at, p.getInt("diagHttp", 0), p.getInt("diagLinhas", 0), p.getInt("diagOk", 0),
-            p.getString("diagErro", null), fromStart = p.getBoolean("diagTudo", false))
+            p.getString("diagErro", null), p.getInt("diagPontos", 0), p.getBoolean("diagTudo", false),
+            (p.getString("diagNotas", "") ?: "").split('\n').filter { it.isNotEmpty() })
     }
 
     /** Lê as mensagens novas do canal e trata-as. Chamar fora da linha principal. Devolve os pontos dados. */
@@ -101,10 +109,11 @@ object RelayHub {
             if (r.opened == 0) {
                 val all = fetch(ctx, pair, "all")
                 r = all.copy(points = r.points + all.points, fromStart = true,
-                    error = all.error ?: r.error, messages = maxOf(all.messages, r.messages))
+                    error = all.error ?: r.error, messages = maxOf(all.messages, r.messages), notes = r.notes + all.notes)
             }
             p.edit().putLong("diagEm", r.at).putInt("diagHttp", r.http).putInt("diagLinhas", r.messages)
-                .putInt("diagOk", r.opened).putString("diagErro", r.error).putBoolean("diagTudo", r.fromStart).apply()
+                .putInt("diagOk", r.opened).putString("diagErro", r.error).putBoolean("diagTudo", r.fromStart)
+                .putInt("diagPontos", r.points).putString("diagNotas", r.notes.takeLast(20).joinToString("\n")).apply()
             return r
         } finally { busy = false }
     }
@@ -112,6 +121,7 @@ object RelayHub {
     private fun fetch(ctx: Context, pair: Relay.Pairing, since: String): Check {
         val p = sp(ctx)
         var http = 0; var messages = 0; var opened = 0; var pts = 0
+        val notes = mutableListOf<String>()
         return try {
             val url = "${Relay.HOST}/${pair.channel}/json?poll=1&since=${URLEncoder.encode(since, "UTF-8")}"
             val c = URL(url).openConnection() as HttpURLConnection
@@ -135,31 +145,40 @@ object RelayHub {
                 if (text != null) {
                     opened++
                     if (id.isEmpty() || id !in seenIds) {
-                        pts += handle(ctx, pair, text)
+                        val (got, note) = handle(ctx, pair, text)
+                        pts += got
+                        note?.let { notes += it }
                         if (id.isNotEmpty()) seenIds += id
-                    }
+                    } else notes += "já tratada antes"
+
                 }
                 if (id.isNotEmpty()) p.edit().putString("ultimo", id).apply()
             }
             p.edit().putString("vistos", seenIds.takeLast(100).joinToString("\n")).apply()
-            Check(System.currentTimeMillis(), http, messages, opened, null, pts)
+            Check(System.currentTimeMillis(), http, messages, opened, null, pts, notes = notes)
         } catch (e: Exception) {
-            Check(System.currentTimeMillis(), http, messages, opened, "${e.javaClass.simpleName}: ${e.message ?: ""}".take(120), pts)
+            Check(System.currentTimeMillis(), http, messages, opened, "${e.javaClass.simpleName}: ${e.message ?: ""}".take(120), pts, notes = notes)
         }
     }
 
-    /** Uma mensagem já decifrada: viagem ou ping. O que não for do formato v1 é ignorado. */
-    private fun handle(ctx: Context, pair: Relay.Pairing, text: String): Int {
-        val o = runCatching { JSONObject(text) }.getOrNull() ?: return 0
-        if (o.optInt("v") != 1) return 0
+    /**
+     * Uma mensagem já decifrada: viagem ou ping. O que não for do formato v1 é ignorado.
+     * Devolve os pontos e uma nota curta para o diagnóstico. Avisa sempre com uma notificação:
+     * com pontos (LinkHub já avisa), sem pontos (e porquê) e o teste de ligação.
+     */
+    private fun handle(ctx: Context, pair: Relay.Pairing, text: String): Pair<Int, String?> {
+        val o = runCatching { JSONObject(text) }.getOrNull() ?: return 0 to "formato desconhecido"
+        if (o.optInt("v") != 1) return 0 to "formato desconhecido"
         val device = clean(o.optString("disp"))
         val pkg = PKG_PREFIX + device
         val now = System.currentTimeMillis()
         seen(ctx, device, now)
         if (o.optString("tipo") == "ping") {
-            send(ctx, pair, JSONObject().put("v", 1).put("tipo", "estado")
-                .put("estado", if (LinkHub.remoteOff(ctx, pkg)) "desligada" else "ligada"))
-            return 0
+            val off = LinkHub.remoteOff(ctx, pkg)
+            send(ctx, pair, JSONObject().put("v", 1).put("tipo", "estado").put("estado", if (off) "desligada" else "ligada"))
+            Notify.points(ctx, "🔗 Teste de $device recebido",
+                if (off) "Está desligado em Definições › Ligações: liga-o para receberes pontos." else "A ligação funciona. As viagens dão pontos.")
+            return 0 to "teste de ligação"
         }
         val start = o.optLong("inicio")
         val end = o.optLong("fim")
@@ -168,7 +187,17 @@ object RelayHub {
         val r = LinkReport(pkg, o.optString("id"), o.optString("tipo"), start, end, minutes, km)
         val (status, pts) = LinkHub.reportRemote(ctx, device, r, pairedAt(ctx))
         send(ctx, pair, JSONObject().put("v", 1).put("id", r.id).put("estado", Relay.replyState(status)).put("pontos", pts))
-        return pts
+        val t = Links.type(r.type)
+        val what = "${t?.name ?: "atividade"} de ${r.minutes} min"
+        if (pts > 0) return pts to "$what: +$pts"
+        val why = when (status) {
+            Links.REPEATED -> "já tinha contado este tempo"
+            Links.LIMIT -> "já chegaste ao máximo de hoje para isto"
+            Links.OFF -> "$device está desligado em Definições › Ligações"
+            else -> Links.problem(r, now) ?: "é de antes de ligares os dois"
+        }
+        Notify.points(ctx, "${t?.emoji ?: "🔗"} ${t?.name ?: "Atividade"}: ${r.minutes} min ($device)", "0 pontos: $why.")
+        return 0 to "$what: 0 ($why)"
     }
 
     private fun send(ctx: Context, pair: Relay.Pairing, body: JSONObject) {

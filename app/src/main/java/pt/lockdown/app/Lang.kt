@@ -121,6 +121,11 @@ object Lang {
             "coisa a corrigir" to "thing to fix|cosa por corregir|chose à corriger|Sache zu beheben|проблема",
             "coisas a corrigir" to "things to fix|cosas por corregir|choses à corriger|Dinge zu beheben|проблемы",
             "por ativar" to "to turn on|por activar|à activer|zu aktivieren|не включено",
+            // Loja: "Trocar" saía "To switch" (David, 18 dez: "use trade, is better to read").
+            "Trocar" to "Trade|Canjear|Échanger|Eintauschen|Обменять",
+            "Histórico de trocas" to "Trade history|Historial de canjes|Historique des échanges|Tauschverlauf|История обменов",
+            "troca" to "trade|canje|échange|Tausch|обмен",
+            "trocas" to "trades|canjes|échanges|Tausche|обмена",
             "Idioma · Language" to "Language · Idioma|Idioma · Language|Langue · Language|Sprache · Language|Язык · Language",
         )
         val langs = listOf("en", "es", "fr", "de", "ru")
