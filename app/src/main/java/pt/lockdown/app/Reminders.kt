@@ -252,6 +252,7 @@ object Reminders {
 
     /** Marca um alarme exato para o próximo aviso (missão, hora de deitar ou 11:00). */
     fun scheduleNext(ctx: Context) {
+        try { Scheduler.scheduleUrgent(ctx) } catch (_: Exception) {} // tarefas urgentes: 4 h antes do despertador
         val p = Prefs(ctx)
         val now = LocalDateTime.now()
         val today = now.toLocalDate()

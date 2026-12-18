@@ -44,4 +44,26 @@ class TodoTest {
         assertEquals(listOf(600), once.timesOn(wed))
         assertTrue(once.timesOn(wed.plusDays(1)).isEmpty())
     }
+
+    @Test
+    fun feitasEUrgentes() {
+        // Tarefa feita: fica no dia em que foi feita (conta para o "X de Y") e guarda o prazo para poder desmarcar.
+        val due = LocalDate.of(2026, 12, 20)
+        val once = Deadline.finished(wed, due)
+        assertEquals(wed, Deadline.finishedOn(once))
+        assertEquals(due, Deadline.finishedDue(once))
+        assertNull(Deadline.decode(once))
+        val t = Mission(4, "Dentista", listOf(MTime(emptySet(), 20 * 60)), once, urgent = true)
+        assertEquals(listOf(20 * 60), t.timesOn(wed))
+        assertTrue(t.timesOn(wed.plusDays(1)).isEmpty())
+        // urgente e foto sobrevivem a guardar e ler
+        assertEquals(t, Mission.decode(t.encode()))
+        val both = t.copy(once = Deadline.encode(due), photo = true)
+        assertEquals(both, Mission.decode(both.encode()))
+        assertTrue(Mission.decode(both.encode())!!.urgent)
+        // acorda 4 h antes do despertador, só se ainda faltar
+        val alarm = wed.plusDays(1).atTime(7, 30)
+        assertEquals(wed.plusDays(1).atTime(3, 30), Urgent.wakeAt(alarm, wed.atTime(23, 0)))
+        assertNull(Urgent.wakeAt(alarm, wed.plusDays(1).atTime(4, 0)))
+    }
 }

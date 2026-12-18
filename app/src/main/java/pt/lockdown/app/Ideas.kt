@@ -10,12 +10,12 @@ object Ideas {
         O David tem PHDA e ganha pontos com treinos, missões e leitura (10 pontos = 1 minuto de apps;
         um treino dá cerca de 300 pontos; um dia com tudo feito dá cerca de 1500).
         Sugere 8 recompensas novas, variadas e concretas, que o motivem: coisas para fazer, comer, comprar,
-        experimentar ou descansar (não só tempo de ecrã). Nomes curtos (até 30 letras) e sem emojis.
+        experimentar ou descansar (não só tempo de ecrã). Nomes curtos (até 30 letras), cada um a começar por um emoji que combine com o texto.
         Preço justo em pontos, entre 200 e 6000: mais caro para coisas maiores.
         Já tem na loja: ${have.joinToString("; ").ifEmpty { "nada" }}.
         Trocou há pouco: ${bought.joinToString("; ").ifEmpty { "nada" }}.
         Não repitas nenhuma destas: ${shown.joinToString("; ")}.
-        Responde só com JSON, assim: [{"nome": "Ver um filme", "pontos": 1200}]
+        Responde só com JSON, assim: [{"nome": "🎬 Ver um filme", "pontos": 1200}]
     """.trimIndent()
 
     fun request(have: List<String>, bought: List<String>, shown: List<String>): JSONObject = JSONObject()

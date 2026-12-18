@@ -71,7 +71,7 @@ class AlarmService : Service() {
         // intent nulo = o sistema reiniciou o serviço; só volta a tocar se estava mesmo a tocar um alarme
         if (intent == null && !prefs.ringing) { stopSelf(); return START_NOT_STICKY }
         val mode = intent?.getStringExtra(EXTRA_MODE) ?: prefs.ringingMode ?: MODE_ALARM
-        if (currentMode == MODE_ALARM && mode == MODE_CHECKIN) return START_STICKY
+        if ((currentMode == MODE_ALARM || currentMode == MODE_URGENT) && mode == MODE_CHECKIN) return START_STICKY
         if (currentMode == mode) { launchActivity(); return START_STICKY }
 
         val fresh = currentMode == null
@@ -276,9 +276,16 @@ class AlarmService : Service() {
             this, 10, Intent(this, AlarmActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val title = if (mode == MODE_CHECKIN) "Ainda estás acordado?" else "Hora de acordar"
-        val text = if (mode == MODE_CHECKIN) "Responde em $CHECKIN_SECONDS segundos ou o alarme volta."
-        else "Faz os desafios para desligar."
+        val title = when (mode) {
+            MODE_CHECKIN -> "Ainda estás acordado?"
+            MODE_URGENT -> "Tarefa urgente por fazer"
+            else -> "Hora de acordar"
+        }
+        val text = when (mode) {
+            MODE_CHECKIN -> "Responde em $CHECKIN_SECONDS segundos ou o alarme volta."
+            MODE_URGENT -> "Faz os desafios para desligar e depois faz a tarefa."
+            else -> "Faz os desafios para desligar."
+        }
         return Notification.Builder(this, CHANNEL_ALARM)
             .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
             .setContentTitle(Lang.t(title))
@@ -295,6 +302,8 @@ class AlarmService : Service() {
         const val MODE_ALARM = "alarm"
         const val MODE_CHECKIN = "checkin"
         const val MODE_TEST = "test"
+        /** Tarefa urgente por fazer: toca 4 h antes do despertador (ver [Urgent]). */
+        const val MODE_URGENT = "urgente"
         const val EXTRA_MODE = "mode"
         const val ACTION_STOP = "pt.lockdown.app.PARAR_ALARME"
         const val CHANNEL_ALARM = "alarme_v2"

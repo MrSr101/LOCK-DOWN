@@ -48,6 +48,8 @@ data class Mission(
     val steps: List<String> = emptyList(),
     /** Só conta como feita com uma foto aprovada pela IA (pedido do David, 17 dez). */
     val photo: Boolean = false,
+    /** Tarefa urgente: se não estiver feita, o despertador toca 4 h mais cedo (pedido do David, 18 dez). */
+    val urgent: Boolean = false,
 ) {
     /** Horas (minuto do dia) em que esta missão conta no dia [d]. */
     fun timesOn(d: LocalDate): List<Int> {
@@ -57,6 +59,8 @@ data class Mission(
                 it.days.isNotEmpty() -> d.dayOfWeek.value in it.days
                 // tarefa com prazo: conta no dia do prazo e em todos os dias a seguir até estar feita
                 deadline != null -> d >= deadline
+                // tarefa acabada: fica na lista de hoje (feita, conta para o "X de Y") e sai amanhã
+                finishedOn != null -> d == finishedOn
                 else -> once == d.toString()
             }
         }.map { it.minute }.distinct().sorted()
@@ -67,6 +71,8 @@ data class Mission(
     /** Tarefa com prazo ([once] = "ate:aaaa-mm-dd"): desaparece quando está feita. */
     val due: LocalDate? get() = Deadline.decode(once)
     val isTodo get() = once.startsWith(Deadline.PREFIX)
+    /** Dia em que a tarefa com prazo ficou feita (null = não é uma tarefa acabada). */
+    val finishedOn: LocalDate? get() = Deadline.finishedOn(once)
 
     /**
      * Passos para a hora [minute] no dia [d]: cada horário pode ter os seus (pedido do David, 17 dez:
@@ -84,7 +90,7 @@ data class Mission(
         times.joinToString("/") { t -> t.days.sorted().joinToString(",") + "@" + t.minute +
             if (t.steps.isEmpty()) "" else "@" + t.steps.map { stepClean(it) }.filter { it.isNotEmpty() }.joinToString("^") }, once,
         steps.map { clean(it).replace("~", " ").trim() }.filter { it.isNotEmpty() }.joinToString("~"),
-        if (photo) "foto" else "").joinToString("|")
+        listOfNotNull(if (photo) "foto" else null, if (urgent) "urgente" else null).joinToString(",")).joinToString("|")
 
     companion object {
         fun decode(s: String): Mission? {
@@ -101,7 +107,8 @@ data class Mission(
                         if (g.size != 2 && g.size != 3) null else MTime(days(g[0]), g[1].toIntOrNull() ?: return@mapNotNull null,
                             g.getOrNull(2)?.split('^')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList())
                     }, f[3], f.getOrNull(4)?.split('~')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList(),
-                    photo = f.getOrNull(5) == "foto")
+                    photo = f.getOrNull(5)?.split(',')?.contains("foto") == true,
+                    urgent = f.getOrNull(5)?.split(',')?.contains("urgente") == true)
                 else -> null
             }
         }
@@ -874,6 +881,10 @@ class Prefs(ctx: Context) {
     var mindfulOn: Boolean
         get() = bool("mindfulOn", true)
         set(v) = put("mindfulOn", v)
+    /** Temporizador discreto por cima das apps bloqueadas: quanto tempo te sobra (pedido do David, 18 dez). */
+    var timerPill: Boolean
+        get() = bool("temporizadorDiscreto", true)
+        set(v) = put("temporizadorDiscreto", v)
     /** Quantas vezes desististe de abrir uma app na pausa consciente. */
     var resisted: Int
         get() = int("resisted", 0)
@@ -958,7 +969,9 @@ class Prefs(ctx: Context) {
     var missions: List<Mission>
         get() {
             val raw = str("missions") ?: return Mission.DEFAULTS
+            // Tarefas acabadas noutro dia já não aparecem.
             return if (raw.isBlank()) emptyList() else raw.split(';').mapNotNull { Mission.decode(it) }
+                .filter { m -> m.finishedOn?.let { !it.isBefore(LocalDate.now()) } ?: true }
         }
         set(v) = put("missions", v.joinToString(";") { it.encode() })
 
@@ -968,7 +981,7 @@ class Prefs(ctx: Context) {
         if (i >= 0) list[i] = m else list.add(m)
         // missões "só hoje" de dias que já passaram saem da lista
         val today = LocalDate.now().toString()
-        missions = list.filter { !it.isOnce || it.isTodo || it.once >= today }.sortedBy { it.times.minOfOrNull { t -> t.minute } ?: 0 }
+        missions = list.filter { !it.isOnce || it.isTodo || it.finishedOn?.let { f -> f.toString() >= today } ?: (it.once >= today) }.sortedBy { it.times.minOfOrNull { t -> t.minute } ?: 0 }
     }
 
     fun deleteMission(id: Int) { missions = missions.filter { it.id != id } }

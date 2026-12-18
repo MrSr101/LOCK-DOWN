@@ -33,6 +33,8 @@ class BlockService : Service() {
     private var lastQuery = 0L
     private var foreground: String? = null
     private var overlay: View? = null
+    /** Temporizador discreto: um comprimido pequeno no canto com o tempo que sobra. */
+    private var pill: android.widget.TextView? = null
     private var lastWatchdog = 0L
     private var lastSpend = 0L
     private var lastHealth = 0L
@@ -227,6 +229,7 @@ class BlockService : Service() {
                 } catch (_: Exception) {}
             }
             hideOverlay()
+            hidePill()
             return
         }
         // Missão em atraso: tapa tudo (também o ecrã inicial) até estar feita, menos chamadas, mapas e o LOCK Down.
@@ -266,6 +269,11 @@ class BlockService : Service() {
             }
         }
         lastSpend = now
+        // Temporizador discreto: enquanto gastas minutos (ou um passe da loja), mostra quanto te sobra.
+        // O que não gastares fica para a próxima vez: só desconta o tempo com a app à frente.
+        if (prefs.timerPill && fg != null && (verdict == BlockRules.Verdict.SPENDING || verdict == BlockRules.Verdict.PASS))
+            showPill(if (verdict == BlockRules.Verdict.PASS) "🎟 " + Pill.format(prefs.passMs(fg)) else "⏱ " + Pill.format(prefs.bankMs))
+        else hidePill()
         if (now < suppressUntil) return
         when (verdict) {
             BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO,
@@ -467,6 +475,37 @@ class BlockService : Service() {
 
     private fun goHome() = BlockScreen.goHome(this)
 
+    private fun showPill(text: String) {
+        pill?.let { if (it.text != text) it.text = text; return }
+        val v = android.widget.TextView(this).apply {
+            this.text = text
+            textSize = 13f
+            setTextColor(android.graphics.Color.WHITE)
+            typeface = android.graphics.Typeface.DEFAULT_BOLD
+            val h = Ui.dp(context, 10); val vtc = Ui.dp(context, 4)
+            setPadding(h, vtc, h, vtc)
+            background = Ui.round(0x99000000.toInt(), Ui.dp(context, 12).toFloat())
+            alpha = 0.85f
+        }
+        val lp = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = android.view.Gravity.TOP or android.view.Gravity.END
+            x = Ui.dp(this@BlockService, 12)
+            y = Ui.dp(this@BlockService, 44)
+        }
+        try { getSystemService(WindowManager::class.java).addView(v, lp); pill = v } catch (_: Exception) {}
+    }
+
+    private fun hidePill() {
+        pill?.let { try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {} }
+        pill = null
+    }
+
     private fun hideOverlay() {
         overlay?.let {
             try { getSystemService(WindowManager::class.java).removeView(it) } catch (_: Exception) {}
@@ -482,6 +521,7 @@ class BlockService : Service() {
         mainHandler.removeCallbacks(loop)
         scope.cancel()
         hideOverlay()
+        hidePill()
         super.onDestroy()
     }
 

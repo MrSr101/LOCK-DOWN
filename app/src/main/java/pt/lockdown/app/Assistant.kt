@@ -44,6 +44,64 @@ import java.util.Locale
  * e não pausa nada: essas portas não existem aqui.
  */
 object Assistant {
+    /** Um sítio da app: separador, sub-separador (-1 = nenhum) e secção a abrir; ou um ecrã à parte. */
+    private class Place(val where: String, val tab: Int, val sub: Int = -1, val focus: String? = null, val screen: Class<*>? = null)
+
+    /**
+     * Onde fica cada coisa (pedido do David, 18 dez: "o AI tem de saber onde ficam as coisas e levar-me lá").
+     * As chaves vão para a função "ir_para"; [Place.where] vai para o guia.
+     */
+    private val PLACES: Map<String, Place> = linkedMapOf(
+        "despertadores" to Place("Despertar › Despertadores: lista dos despertadores, próximo alarme, as 3 de amanhã, frase para amanhã", MainActivity.TAB_DESPERTAR, 0),
+        "casa_e_manha" to Place("Despertar › Despertadores › Definições matinais: luz ao acordar, perder pontos se demorar, primeiro passo e guardar a localização de casa (\"Estou em casa agora\")", MainActivity.TAB_DESPERTAR, 0, "manha"),
+        "desafios_do_alarme" to Place("Despertar › Desafios: tipos de desafio, dificuldade, quantos, agachamentos primeiro, foto de um objeto (objetos autorizados), confirmar que continuo acordado", MainActivity.TAB_DESPERTAR, 1),
+        "final_do_dia" to Place("Despertar › Final do dia: hora de deitar, lembrar de pôr a carregar, Não incomodar à noite, resumo da semana", MainActivity.TAB_DESPERTAR, 2),
+        "bloquear" to Place("Bloquear: estado das apps, pausa consciente, temporizador discreto", MainActivity.TAB_BLOQUEAR),
+        "modo_foco" to Place("Bloquear › Modo foco (no topo)", MainActivity.TAB_BLOQUEAR, -1, "foco"),
+        "apps_bloqueadas" to Place("Bloquear › Apps bloqueadas: escolher que apps ficam fechadas", MainActivity.TAB_BLOQUEAR, -1, "apps"),
+        "pausa_obrigatoria" to Place("Bloquear › Pausa obrigatória: máximo seguido nas apps e duração da pausa", MainActivity.TAB_BLOQUEAR, -1, "pausa"),
+        "sites_no_navegador" to Place("Bloquear › Sites no navegador (Também no navegador)", MainActivity.TAB_BLOQUEAR, -1, "web"),
+        "missoes" to Place("Missões: missões de hoje, água (+1 copo), dia mau, tarefas com prazo (urgentes com ⚠️), botão Nova missão", MainActivity.TAB_MISSOES),
+        "todas_as_missoes" to Place("Missões › Todas as missões: editar ou apagar missões", MainActivity.TAB_MISSOES, -1, "todas"),
+        "pontos" to Place("Treino › Pontos: tempo de apps, Duolingo, apps boas, leitura, treino caseiro, ginásio, sequências", MainActivity.TAB_TREINO, 0),
+        "loja" to Place("Treino › Loja: recompensas (2 colunas), tempo comprado, ideias, botão Nova recompensa", MainActivity.TAB_TREINO, 1),
+        "historico_da_loja" to Place("Treino › Loja › Histórico de trocas", MainActivity.TAB_TREINO, 1, "loja:historico"),
+        "progresso" to Place("Treino › Progresso: nível, gráfico desde o 1.º dia, desafios da semana, medalhas, como acordas", MainActivity.TAB_TREINO, 2),
+        "leitura" to Place("Treino › Pontos › Leitura (ecrã dos livros: páginas e resumos)", MainActivity.TAB_TREINO, 0, screen = ReadingActivity::class.java),
+        "definicoes" to Place("Definições (lista de categorias)", MainActivity.TAB_DEFINICOES),
+        "permissoes" to Place("Definições › Permissões", MainActivity.TAB_DEFINICOES, 0),
+        "emergencia" to Place("Definições › Emergência: pessoa de confiança e o autenticador dela", MainActivity.TAB_DEFINICOES, 1, "def:pessoa"),
+        "relogio_e_apps_de_treino" to Place("Definições › Treino › Relógio e apps (Health Connect, Fitbit, meditação)", MainActivity.TAB_DEFINICOES, 2, "def:relogio"),
+        "sitio_do_ginasio" to Place("Definições › Treino › Sítio do ginásio", MainActivity.TAB_DEFINICOES, 2, "def:ginasio"),
+        "apps_boas" to Place("Definições › Treino › Apps boas (apps que dão pontos por tempo de uso)", MainActivity.TAB_DEFINICOES, 2, "def:boas"),
+        "treino_caseiro" to Place("Definições › Treino › Treino caseiro (minutos e flexões)", MainActivity.TAB_DEFINICOES, 2, "def:caseiro"),
+        "duolingo" to Place("Definições › Treino › Duolingo (minutos por dia)", MainActivity.TAB_DEFINICOES, 2, "def:duo"),
+        "agachamentos" to Place("Definições › Treino › Agachamentos do alarme (profundidade, testar)", MainActivity.TAB_DEFINICOES, 2, "def:agach"),
+        "avisos_das_missoes" to Place("Definições › Missões › Avisos antes", MainActivity.TAB_DEFINICOES, 3, "def:avisos"),
+        "agua" to Place("Definições › Missões › Água (lembretes)", MainActivity.TAB_DEFINICOES, 3, "def:agua"),
+        "ecra_inteiro" to Place("Definições › Missões › Ecrã inteiro (missão por fazer tapa o telemóvel)", MainActivity.TAB_DEFINICOES, 3, "def:ecra"),
+        "atualizacoes" to Place("Definições › Atualizações", MainActivity.TAB_DEFINICOES, 4),
+        "ligacoes" to Place("Definições › Ligações: apps ligadas (Rota Curva…) e outros dispositivos teus", MainActivity.TAB_DEFINICOES, MainActivity.SETTINGS_LINKS),
+        "limpeza" to Place("Definições › Limpeza: apps que já não usas", MainActivity.TAB_DEFINICOES, MainActivity.SETTINGS_CLEAN),
+        "assistente" to Place("Definições › Assistente: chave Gemini", MainActivity.TAB_DEFINICOES, MainActivity.SETTINGS_AI),
+        "esta_tudo_a_funcionar" to Place("Definições › Está tudo a funcionar? (cada forma de ganhar pontos e se funciona)", MainActivity.TAB_DEFINICOES, MainActivity.SETTINGS_CHECK),
+        "ferias_e_anonimo" to Place("Definições › Férias e modo anónimo", MainActivity.TAB_DEFINICOES, MainActivity.SETTINGS_VACATION),
+        "idioma" to Place("Definições › Idioma · Language", MainActivity.TAB_DEFINICOES, MainActivity.SETTINGS_LANG),
+    )
+
+    /** Ecrã para onde ir depois de a resposta aparecer (abrir logo fechava o assistente a meio e dava "Algo falhou"). */
+    @Volatile private var nav: Intent? = null
+
+    /** O ecrã pedido pela última volta (e esquece-o). */
+    fun takeNav(): Intent? = nav.also { nav = null }
+
+    private fun placeIntent(act: Activity, p: Place): Intent =
+        if (p.screen != null) Intent(act, p.screen)
+        else Intent(act, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, p.tab)
+            .putExtra(MainActivity.EXTRA_SECTION, p.sub)
+            .apply { p.focus?.let { putExtra(MainActivity.EXTRA_FOCUS, it) } }
+            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+
     private const val GUIDE = """
 O LOCK Down é uma app Android para ajudar o David (tem PHDA) a acordar, a fazer as tarefas e a usar menos as redes sociais.
 Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Missões, Treino (Pontos | Loja | Progresso), Definições.
@@ -66,7 +124,11 @@ Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Miss
   Ecrã inteiro (Definições › Missões): uma missão por fazer tapa o telemóvel 30 min depois da hora (ajustável) até
   carregar em "Já fiz" (mantido) ou "Estou a fazer". Nunca tapa chamadas, mapas, SOS nem o LOCK Down; nunca de noite.
 - Tarefas com prazo (Missões): coisas para fazer uma vez, com prazo hoje, amanhã, esta semana, este mês ou um dia.
-  Até ao prazo, um aviso por dia; no dia do prazo (e se atrasar) contam como missões. Feitas = +50 e desaparecem.
+  Até ao prazo, um aviso por dia; no dia do prazo (e se atrasar) contam como missões. Feitas = +50, ficam hoje na lista
+  como feitas e saem amanhã. Tocar numa tarefa abre-a para editar ou apagar. Urgente (⚠️): se não estiver feita até ao
+  prazo, o despertador toca 4 h mais cedo para a fazer.
+- Temporizador discreto (Bloquear): numa app bloqueada aberta, um relógio pequeno no canto mostra os minutos que sobram.
+  O que não gastas fica guardado para a próxima vez.
 - Final do dia: hora de deitar, pôr o telemóvel a carregar longe da cama, "Não incomodar", resumo semanal ao domingo.
 - Loja: trocar pontos por recompensas dele ou por tempo numa app. Progresso: nível, medalhas, como acorda, gráfico.
 - Emergência: a pessoa de confiança tem um código no autenticador dela; com o código, tudo pausa 1 hora.
@@ -99,12 +161,17 @@ Se ele pedir para apagar, eliminar ou tirar uma missão ou tarefa, usa "apagar_m
 Fora "beber_agua" e "missao_feita" (que valem o mesmo que os botões), NUNCA dás pontos ou minutos, não desbloqueias apps, não tiras apps do bloqueio, não pausas o alarme nem o bloqueio e
 não mudas as regras: se ele pedir, explica com simpatia que isso não existe de propósito e sugere como ganhar pontos.
 Não inventes funções que a app não tem; se não souberes, diz.
+Quando ele perguntar onde fica alguma coisa (ou disser "leva-me", "abre", "mostra"), responde numa frase com o caminho
+(ex.: "Despertar › Despertadores › Definições matinais") e usa "ir_para" para o levar lá. Usa só os sítios da lista.
+Se ele pedir uma coisa que a app faz mas tu não tens função para isso, leva-o ao sítio certo com "ir_para" e diz o que tocar.
 Hoje é ${LocalDate.now().dayOfWeek.getDisplayName(java.time.format.TextStyle.FULL, Lang.locale())},
 ${LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM/yyyy HH:mm"))}. Dias da semana nas funções: 1 = segunda … 7 = domingo.
 Memória (preferências do David):
 ${if (memory.isEmpty()) "(vazia)" else memory.joinToString("\n") { "- $it" }}
 Guia da app:
 $GUIDE
+Onde fica cada coisa (chave para "ir_para" = caminho):
+${PLACES.entries.joinToString("\n") { "- ${it.key} = ${it.value.where}" }}
 """
 
     private fun fn(name: String, desc: String, props: JSONObject = JSONObject(), required: List<String> = emptyList()) =
@@ -130,6 +197,8 @@ $GUIDE
             .put("nome", str("O que é preciso fazer"))
             .put("prazo", str("hoje, amanha, semana, mes, ou uma data aaaa-mm-dd"))
             .put("hora", str("Hora do aviso HH:MM (opcional, por defeito 20:00)"))
+            .put("urgente", JSONObject().put("type", "boolean").put("description",
+                "Urgente: se não estiver feita até ao prazo, o despertador toca 4 h mais cedo (só se ele pedir)"))
             .put("passos", arr("Passos pequenos, por ordem (opcional)", "string")), listOf("nome", "prazo")))
         .put(fn("criar_despertador", "Cria um despertador novo.", JSONObject()
             .put("hora", str("HH:MM"))
@@ -154,9 +223,9 @@ $GUIDE
             JSONObject().put("nome", str("nome da missão ou tarefa")), listOf("nome")))
         .put(fn("comecar_foco", "Começa o modo foco (só as apps permitidas abrem) durante estes minutos.",
             JSONObject().put("minutos", int("minutos, 5 a 240")), listOf("minutos")))
-        .put(fn("abrir", "Abre um ecrã da app para ele ver ou mexer.", JSONObject()
-            .put("ecra", JSONObject().put("type", "string").put("enum", JSONArray(listOf("despertar", "desafios", "final_do_dia",
-                "bloquear", "missoes", "pontos", "loja", "progresso", "leitura", "definicoes")))), listOf("ecra")))
+        .put(fn("ir_para", "Leva-o a um sítio da app (abre o separador e a secção certa, que pisca). O ecrã abre depois da tua resposta.",
+            JSONObject().put("sitio", JSONObject().put("type", "string").put("enum", JSONArray(PLACES.keys.toList()))
+                .put("description", "Sítio da lista \"Onde fica cada coisa\"")), listOf("sitio")))
     ))
 
     private fun hm(s: String): Int? {
@@ -207,7 +276,8 @@ $GUIDE
                     // Sem passos novos, cada hora guarda os passos que já tinha.
                     val mt = times.map { m -> MTime(days, m, if (given.isNotEmpty()) emptyList()
                         else existing?.times?.firstOrNull { it.minute == m }?.steps.orEmpty()) }
-                    p.saveMission(Mission(existing?.id ?: p.newMissionId(), n, mt, once, steps, photo = existing?.photo == true))
+                    p.saveMission(Mission(existing?.id ?: p.newMissionId(), n, mt, once, steps, photo = existing?.photo == true,
+                        urgent = existing?.urgent == true))
                     Reminders.scheduleNext(act)
                     out.put("ok", true).put("mudada", existing != null)
                 }
@@ -216,7 +286,7 @@ $GUIDE
                     val due = Deadline.parse(args.optString("prazo"), LocalDate.now()) ?: return out.put("erro", "prazo inválido")
                     val t = hm(args.optString("hora")) ?: Deadline.DEFAULT_MINUTE
                     p.saveMission(Mission(p.newMissionId(), n, listOf(MTime(emptySet(), t)), Deadline.encode(due),
-                        strs(args.optJSONArray("passos")).take(12)))
+                        strs(args.optJSONArray("passos")).take(12), urgent = args.optBoolean("urgente", false)))
                     Reminders.scheduleNext(act)
                     out.put("ok", true).put("prazo", due.toString())
                 }
@@ -232,7 +302,7 @@ $GUIDE
                     val min = args.optInt("minutos", 15).coerceIn(1, 180)
                     val occ = p.occurrencesOn(LocalDate.now()).firstOrNull { it.mission.name.equals(n, ignoreCase = true) && !p.isDone(it) }
                     DoService.start(act, occ?.mission?.name ?: n, occ?.key.orEmpty(), LocalDate.now(), min, p.doVoice)
-                    act.startActivity(DoActivity.intent(act, n))
+                    nav = DoActivity.intent(act, n) // abre depois da resposta
                     out.put("ok", true).put("missao", occ != null)
                 }
                 "frase_para_amanha" -> {
@@ -282,22 +352,13 @@ $GUIDE
                     p.saveReward(Reward(p.newRewardId(), n, c))
                     out.put("ok", true).put("custo", c)
                 }
-                "abrir" -> {
-                    val (tab, section) = when (args.optString("ecra")) {
-                        "despertar" -> MainActivity.TAB_DESPERTAR to 0
-                        "desafios" -> MainActivity.TAB_DESPERTAR to 1
-                        "final_do_dia" -> MainActivity.TAB_DESPERTAR to 2
-                        "bloquear" -> MainActivity.TAB_BLOQUEAR to -1
-                        "missoes" -> MainActivity.TAB_MISSOES to -1
-                        "loja" -> MainActivity.TAB_TREINO to 1
-                        "progresso" -> MainActivity.TAB_TREINO to 2
-                        "definicoes" -> MainActivity.TAB_DEFINICOES to -1
-                        "leitura" -> { act.startActivity(Intent(act, ReadingActivity::class.java)); return out.put("ok", true) }
-                        else -> MainActivity.TAB_TREINO to 0
-                    }
-                    act.startActivity(Intent(act, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, tab)
-                        .putExtra(MainActivity.EXTRA_SECTION, section).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP))
-                    out.put("ok", true)
+                "ir_para", "abrir" -> {
+                    // (o "abrir" antigo pode estar na conversa guardada)
+                    val key = args.optString("sitio").ifEmpty { args.optString("ecra") }
+                    val place = PLACES[key] ?: PLACES[OLD_SCREENS[key] ?: ""]
+                        ?: return out.put("erro", "sítio desconhecido; usa um da lista")
+                    nav = placeIntent(act, place)
+                    out.put("ok", true).put("caminho", place.where.substringBefore(':')).put("nota", "abre depois da tua resposta")
                 }
                 "lembrar" -> {
                     val t = args.optString("texto").trim().take(ChatStore.MEMORY_LEN)
@@ -320,6 +381,9 @@ $GUIDE
         }
         return out
     }
+
+    /** Nomes do antigo "abrir" (versões até 98). */
+    private val OLD_SCREENS = mapOf("despertar" to "despertadores", "desafios" to "desafios_do_alarme")
 
     /** Funções que mudam coisas: só correm depois de o David carregar em "Confirmar". */
     /** Funções que esperam pelo "Confirmar". O David pediu (17 dez) que tudo corra logo, só pedindo: fica vazio. */
@@ -380,6 +444,7 @@ $GUIDE
         })
 
     private fun note(name: String, args: JSONObject, result: JSONObject): String? = when {
+        name == "ir_para" && !result.has("erro") -> "➜ ${result.optString("caminho")}"
         name == "lembrar" -> "Guardei na memória: ${args.optString("texto")}"
         name == "esquecer" -> "Apaguei da memória: ${args.optString("texto")}"
         name in CHANGES && result.has("erro") -> "✗ ${describe(name, args)}: ${result.optString("erro")}"
@@ -526,6 +591,8 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = ChatStore(this)
+        // Conversas das versões antigas com o "abrir" (que fechava este ecrã a meio): começa uma conversa nova.
+        if (store.history.toString().contains("\"abrir\"")) store.history = JSONArray()
         history = store.history
         show()
     }
@@ -570,10 +637,10 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
 
         val log = store.log
         if (log.length() == 0) {
-            bubble("Olá! Posso marcar missões, despertadores e tarefas com tempo, ou explicar como a app funciona. " +
-                "Antes de mudar alguma coisa mostro-te o que vou fazer e só faço se carregares em Confirmar.", false)
+            bubble("Olá! Posso marcar missões, despertadores e tarefas, registar água, levar-te a qualquer sítio da app " +
+                "ou explicar como ela funciona. Só apagar é que pede Confirmar.", false)
             list.addView(ChipGroup(this).apply {
-                for (s in listOf("Como ganho mais pontos?", "Põe um despertador às 7:30 nos dias úteis",
+                for (s in listOf("Como ganho mais pontos?", "Onde guardo a localização de casa?", "Põe um despertador às 7:30 nos dias úteis",
                     "Tenho de marcar o dentista esta semana", "Vou arrumar o quarto em 20 minutos")) addView(Chip(context).apply {
                     text = s; setOnClickListener { send(s) }
                 })
@@ -705,8 +772,12 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
         }
         wait.postDelayed(tick, 1000)
         scope.launch {
-            val turn = try { Assistant.ask(this@AssistantActivity, history) } catch (_: Exception) {
-                Assistant.Turn("Algo falhou. Tenta outra vez.", null, emptyList())
+            val turn = try { Assistant.ask(this@AssistantActivity, history) } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e // saíste do ecrã: nada a mostrar
+            } catch (e: Exception) {
+                history = ChatStore.trim(store.history) // não deixa a conversa estragada para a próxima
+                Assistant.Turn("Algo falhou (${e.javaClass.simpleName}: ${e.message?.take(120) ?: "sem detalhes"}). Tenta outra vez.",
+                    null, emptyList())
             }
             if (over) return@launch
             over = true
@@ -728,6 +799,12 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
             busy = false
             store.history = history
         }
+        // Levar-te lá: só depois de a resposta aparecer e de a conversa estar guardada.
+        Assistant.takeNav()?.let { i ->
+            mainHandler.postDelayed({
+                try { startActivity(i) } catch (_: Exception) {}
+            }, 1200)
+        }
     }
 
     /** "Queres que eu faça isto?" com Confirmar e Cancelar. Nada muda sem o Confirmar. */
@@ -743,7 +820,10 @@ class AssistantActivity : Activity(), TextToSpeech.OnInitListener {
             logAdd(JSONObject().put("nota", p.summary.joinToString("\n") + "\n" + n))
             val wait = bubble("…", false)
             scope.launch {
-                val turn = try { Assistant.resolve(this@AssistantActivity, history, p, ok) } catch (_: Exception) {
+                val turn = try { Assistant.resolve(this@AssistantActivity, history, p, ok) } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    history = ChatStore.trim(history)
                     Assistant.Turn(if (ok) "Fiz o que pediste, mas a resposta falhou." else "Ok, não mudei nada.", null, emptyList())
                 }
                 list.removeView(wait)

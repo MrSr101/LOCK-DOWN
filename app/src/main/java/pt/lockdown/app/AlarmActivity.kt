@@ -83,6 +83,15 @@ class AlarmActivity : Activity() {
                 plan.forEachIndexed { i, s -> addView(Ui.text(context, "${i + 1}. $s", 18f, Ui.TEXT)) }
             }, LinearLayout.LayoutParams(-1, -2))
         }
+        // Tarefa urgente: acordou-te 4 h antes para a fazeres.
+        if (!practice && AlarmService.currentMode == AlarmService.MODE_URGENT) {
+            val list = urgentTasks()
+            if (list.isNotEmpty()) root.addView(Ui.card(this).apply {
+                addView(Ui.text(context, "⚠️ Urgente por fazer", 15f, Ui.ACCENT, bold = true))
+                list.forEach { addView(Ui.text(context, "• ${it.name}", 20f, Ui.TEXT)) }
+                addView(Ui.text(context, "Acordei-te ${Urgent.HOURS_BEFORE} h antes do despertador para a fazeres.", 13f, Ui.MUTED))
+            }, LinearLayout.LayoutParams(-1, -2))
+        }
         root.addView(header, LinearLayout.LayoutParams(-1, -2))
         root.addView(body, LinearLayout.LayoutParams(-1, -2))
         if (!intent.getBooleanExtra(EXTRA_SQUAT_TEST, false)) {
@@ -122,7 +131,8 @@ class AlarmActivity : Activity() {
 
     /** Mostra o botão "Silenciar" num sítio ao calhas (enquanto o alarme toca), ou esconde-o. */
     private fun placeSilence() {
-        val ringing = !practice && AlarmService.currentMode == AlarmService.MODE_ALARM && !AlarmState.silenced
+        val ringing = !practice && !AlarmState.silenced &&
+            (AlarmService.currentMode == AlarmService.MODE_ALARM || AlarmService.currentMode == AlarmService.MODE_URGENT)
         silence.visibility = if (ringing) View.VISIBLE else View.GONE
         if (!ringing) return
         if (frame.width == 0) { frame.post { placeSilence() }; return }
@@ -222,8 +232,15 @@ class AlarmActivity : Activity() {
         else -> prefs.squatReps
     }
 
+    /** Tarefas urgentes por fazer até ao dia do próximo despertador. */
+    private fun urgentTasks(): List<Mission> {
+        val day = Scheduler.nextOverall(this)?.second?.toLocalDate() ?: java.time.LocalDate.now()
+        return Urgent.open(prefs, day)
+    }
+
     private fun allDone() {
         val mode = AlarmService.currentMode
+        if (mode == AlarmService.MODE_URGENT && !practice) { urgentDone(); return }
         var streak = 0
         var lost = 0
         var lostMin = 0
@@ -269,6 +286,29 @@ class AlarmActivity : Activity() {
         if (mode == AlarmService.MODE_ALARM && prefs.moodAsked != today) { askMood(msg); return }
         body.addView(Ui.text(this, msg, 24f, bold = true).apply { gravity = Gravity.CENTER })
         body.postDelayed({ finish() }, 2500)
+    }
+
+    /** Acordaste para a tarefa urgente: o alarme cala-se e abre o "Estou a fazer" dessa tarefa. */
+    private fun urgentDone() {
+        val list = urgentTasks()
+        if (Challenge.SQUATS in AlarmState.queue) prefs.totalSquats += prefs.squatReps
+        AlarmService.stop(this)
+        AlarmState.queue = emptyList()
+        AlarmState.done = 0
+        AlarmState.silenced = false
+        silence.visibility = View.GONE
+        body.removeAllViews()
+        header.text = ""
+        val first = list.firstOrNull()
+        val msg = if (first == null) "Já não há tarefas urgentes. Volta a dormir." else "Agora faz: ${first.name}"
+        body.addView(Ui.text(this, msg, 24f, bold = true).apply { gravity = Gravity.CENTER })
+        body.postDelayed({
+            if (first != null) {
+                val minute = first.times.firstOrNull()?.minute ?: Deadline.DEFAULT_MINUTE
+                try { startActivity(DoActivity.intent(this, first.name, "${first.id}:$minute", java.time.LocalDate.now())) } catch (_: Exception) {}
+            }
+            finish()
+        }, 2000)
     }
 
     /** Como acordaste? Humor e energia (1 a 5), para ver que hábitos te deixam melhor. */

@@ -128,6 +128,37 @@ class MainActivity : AppCompatActivity() {
         if (section >= 0 && i.getIntExtra(EXTRA_TAB, 0) == TAB_DESPERTAR) alarmSection = section
         if (section >= 0 && i.getIntExtra(EXTRA_TAB, 0) == TAB_DEFINICOES) settingsSection = section
         if (section >= 0 && i.getIntExtra(EXTRA_TAB, 0) == TAB_TREINO) trainingSection = section
+        // O assistente leva-te a uma secção: abre-a, desce até ela e pisca (pedido do David, 18 dez).
+        i.getStringExtra(EXTRA_FOCUS)?.let { sectionOpen[it] = true; focusKey = it }
+        i.removeExtra(EXTRA_FOCUS)
+    }
+
+    /** Secção para onde descer e piscar no próximo desenho (ver [openSection]). */
+    private var focusKey: String? = null
+
+    /** Desce até à secção [key] (marcada em [section]) e pisca-a um bocadinho. */
+    private fun scrollToFocus(scroll: ScrollView, content: View) {
+        val key = focusKey ?: return
+        focusKey = null
+        scroll.postDelayed({
+            val v = content.findViewWithTag<View>("sec:$key") ?: return@postDelayed
+            var y = 0
+            var cur: View? = v
+            while (cur != null && cur !== content) { y += cur.top; cur = cur.parent as? View }
+            scroll.smoothScrollTo(0, (y - Ui.dp(this, 12)).coerceAtLeast(0))
+            val glow = Ui.round(Ui.ACCENT, Ui.dp(this, 20).toFloat())
+            val before = v.foreground
+            v.foreground = glow
+            android.animation.ValueAnimator.ofInt(110, 0).apply {
+                duration = 1800
+                startDelay = 250
+                addUpdateListener { glow.alpha = it.animatedValue as Int }
+                addListener(object : android.animation.AnimatorListenerAdapter() {
+                    override fun onAnimationEnd(animation: android.animation.Animator) { v.foreground = before }
+                })
+                start()
+            }
+        }, 150)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -287,6 +318,7 @@ class MainActivity : AppCompatActivity() {
         val scroll = ScrollView(this).apply { addView(content); isFillViewport = true }
         container.addView(scroll, FrameLayout.LayoutParams(-1, -1))
         scroll.post { scroll.scrollTo(0, scrollY) }
+        scrollToFocus(scroll, content)
         val fab: Pair<String, () -> Unit>? = when {
             tab == TAB_DESPERTAR && alarmSection == 0 -> "Novo despertador" to { editAlarm(null) }
             tab == TAB_MISSOES -> "Nova missão" to { editMission(null) }
@@ -1022,6 +1054,7 @@ class MainActivity : AppCompatActivity() {
     private fun section(key: String, title: String, summary: String?, help: String? = null,
                         openByDefault: Boolean = false, body: LinearLayout.() -> Unit): View =
         W.section(this, title, summary, sectionOpen[key] ?: openByDefault, help, { sectionOpen[key] = it }, body)
+            .apply { tag = "sec:$key" } // o assistente encontra-a para te levar lá
 
     // ---------- Modo foco ----------
 
@@ -1162,27 +1195,17 @@ class MainActivity : AppCompatActivity() {
         page.addView(W.label(this, "Recompensas"))
         val list = prefs.rewards
         if (list.isEmpty()) page.addView(W.body(this, "Ainda não tens recompensas. Carrega em \"Nova recompensa\".", muted = true))
-        for (r in list) page.addView(W.card(this) {
-            val price = Gamify.price(prefs, r)
-            addView(Ui.row(context, 12).apply {
-                val texts = Ui.column(context, 2)
-                texts.addView(Ui.text(context, r.name, 18f, bold = true))
-                val extra = if (r.pkg != null) " · ${r.minutes} min em ${appName(r.pkg)}" else ""
-                texts.addView(Ui.text(context, if (price < r.cost) android.text.SpannableStringBuilder().apply {
-                    append("${r.cost}", android.text.style.StrikethroughSpan(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    append("  ")
-                    append("$price pontos", android.text.style.ForegroundColorSpan(Ui.OK), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    append(extra)
-                } else "${r.cost} pontos$extra", 14f, Ui.MUTED))
-                addView(texts, LinearLayout.LayoutParams(0, -2, 1f))
-                addView(MaterialButton(context).apply {
-                    text = "Trocar"; isAllCaps = false; isEnabled = balance >= price
-                    setOnClickListener { buyReward(r) }
+        // Em cubos, 2 por linha (pedido do David, 18 dez), cada um com o seu emoji.
+        for (pair in list.chunked(2)) page.addView(LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            pair.forEachIndexed { i, r ->
+                addView(rewardCube(r, balance), LinearLayout.LayoutParams(0, -1, 1f).apply {
+                    if (i == 0) marginEnd = Ui.dp(context, 6) else marginStart = Ui.dp(context, 6)
                 })
-            })
-            // Quanto falta, numa barra pequena (enche quando ganhas pontos).
-            if (balance < price) addView(bar("loja:${r.id}", balance.toInt(), price, height = 6))
-        }.apply { setOnClickListener { editReward(r) } })
+            }
+            if (pair.size == 1) addView(View(context), LinearLayout.LayoutParams(0, 1, 1f).apply { marginStart = Ui.dp(context, 6) })
+        }, LinearLayout.LayoutParams(-1, -2))
+        fillEmojis(list)
         page.addView(ideasCard(list))
         val history = prefs.redeemed
         if (history.isNotEmpty()) {
@@ -1207,6 +1230,62 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Um cubo da loja: emoji grande, nome, preço e "Trocar" (ou quanto falta). Tocar no cubo muda a recompensa. */
+    private fun rewardCube(r: Reward, balance: Long): View = W.card(this, padV = 14) {
+        val price = Gamify.price(prefs, r)
+        val name = r.name.trim()
+        // O emoji pode ter várias partes (🏍️, 🧑‍🤝‍🧑): fica tudo até à primeira letra.
+        var end = 0
+        if (Emoji.has(name)) while (end < name.length) {
+            val cp = name.codePointAt(end)
+            if (Character.isLetterOrDigit(cp) || cp == ' '.code) break
+            end += Character.charCount(cp)
+        }
+        val emoji = if (end > 0) name.substring(0, end) else "🎁"
+        val title = name.substring(end).trim().ifEmpty { name }
+        addView(Ui.text(context, emoji, 34f))
+        addView(Ui.text(context, title, 16f, bold = true).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END })
+        val extra = if (r.pkg != null) "\n${r.minutes} min em ${appName(r.pkg)}" else ""
+        addView(Ui.text(context, if (price < r.cost) android.text.SpannableStringBuilder().apply {
+            append("${r.cost}", android.text.style.StrikethroughSpan(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append("  ")
+            append("$price pontos", android.text.style.ForegroundColorSpan(Ui.OK), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            append(extra)
+        } else "${r.cost} pontos$extra", 13f, Ui.MUTED))
+        // Empurra o botão para baixo: os dois cubos da linha ficam alinhados.
+        addView(View(context), LinearLayout.LayoutParams(1, 0, 1f))
+        if (balance < price) addView(bar("loja:${r.id}", balance.toInt(), price, height = 6))
+        addView(MaterialButton(context).apply {
+            text = "Trocar"; isAllCaps = false; isEnabled = balance >= price
+            setOnClickListener { buyReward(r) }
+        }, LinearLayout.LayoutParams(-1, -2))
+    }.apply {
+        (getChildAt(0) as? LinearLayout)?.layoutParams = android.widget.FrameLayout.LayoutParams(-1, -1)
+        setOnClickListener { editReward(r) }
+    }
+
+    private var emojiTried = mutableSetOf<String>()
+
+    /** Recompensas sem emoji: a IA escolhe (com a chave Gemini); sem chave, pelas palavras do nome. */
+    private fun fillEmojis(list: List<Reward>) {
+        val bare = list.filter { !Emoji.has(it.name) && it.name !in emojiTried }
+        if (bare.isEmpty()) return
+        emojiTried += bare.map { it.name }
+        fun save(map: Map<String, String>) {
+            for (r in prefs.rewards) if (!Emoji.has(r.name)) {
+                val e = map[r.name] ?: Emoji.guess(r.name)
+                prefs.saveReward(r.copy(name = "$e ${r.name.trim()}"))
+            }
+            render()
+        }
+        if (!Gemini.ready(this)) { save(emptyMap()); return }
+        val names = bare.map { it.name }
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { Gemini.call(this@MainActivity, Emoji.request(names)) }
+            save(r.content?.let { Emoji.parse(Gemini.text(it), names) }.orEmpty())
+        }
+    }
+
     /** Ideias para a loja: as da app ou, com a chave Gemini, ideias novas da IA (botão "Outras ideias"). */
     private fun ideasCard(list: List<Reward>): View = W.card(this) {
         val have = list.map { it.name.lowercase() }.toSet()
@@ -1217,7 +1296,8 @@ class MainActivity : AppCompatActivity() {
             "(Gemini), a partir das recompensas que já tens." else ""))
         if (ideas.isEmpty()) addView(W.body(context, "Já puseste todas na loja.", muted = true))
         addView(ChipGroup(context).apply {
-            for ((name, cost) in ideas) addView(Chip(context).apply {
+            for ((raw, cost) in ideas) addView(Chip(context).apply {
+                val name = if (Emoji.has(raw)) raw else "${Emoji.guess(raw)} $raw"
                 text = "$name · $cost"
                 setOnClickListener {
                     prefs.saveReward(Reward(prefs.newRewardId(), name, cost))
@@ -1647,15 +1727,16 @@ class MainActivity : AppCompatActivity() {
                     if (!v) return@setOnCheckedChangeListener
                     if (Proof.needed(context, o.key)) { render(); Proof.open(context, o.key, today); return@setOnCheckedChangeListener }
                     val r = Tasks.setMissionDone(context, o.key, today, true)
-                    toast("✅ ${o.mission.name}: feita e tirada da lista. ${r.text().orEmpty()}".trim())
+                    toast("✅ ${o.mission.name}: feita. ${r.text().orEmpty()}".trim())
                     if (prefs.doKey == o.key) DoService.stop(context)
                     BlockService.start(context)
                     render()
                 }
             })
             addView(Ui.column(context, 0).apply {
-                addView(Ui.text(context, o.mission.name, 17f, bold = true))
-                addView(Ui.text(context, "${Deadline.label(o.mission.due!!, today)} · aviso às ${o.time}", 14f, Ui.MUTED))
+                addView(Ui.text(context, (if (o.mission.urgent) "⚠️ " else "") + o.mission.name, 17f, bold = true))
+                addView(Ui.text(context, "${Deadline.label(o.mission.due!!, today)} · aviso às ${o.time}" +
+                    if (o.mission.urgent) " · urgente" else "", 14f, Ui.MUTED))
             }, LinearLayout.LayoutParams(0, -2, 1f))
             addView(ImageView(context).apply {
                 setImageResource(R.drawable.ic_timer)
@@ -1767,6 +1848,10 @@ class MainActivity : AppCompatActivity() {
         }
         stepsBox.addView(steps)
         view.addView(stepsBox, LinearLayout.LayoutParams(-1, -2))
+        // Urgente (pedido do David, 18 dez): se não estiver feita, acorda-o 4 h antes do despertador.
+        var urgent = existing?.urgent == true
+        view.addView(W.switchRow(this, "Urgente", urgent,
+            sub = "Se não estiver feita até ao prazo, o despertador toca ${Urgent.HOURS_BEFORE} h mais cedo para a fazeres.") { urgent = it })
         refresh()
 
         val b = TDialog(this)
@@ -1777,7 +1862,7 @@ class MainActivity : AppCompatActivity() {
                 if (n.isEmpty()) { toast("Escreve o que tens de fazer."); return@setPositiveButton }
                 val stepList = steps.text?.toString().orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(12)
                 prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, listOf(MTime(emptySet(), minute)),
-                    Deadline.encode(due), stepList, photo = existing?.photo == true))
+                    Deadline.encode(due), stepList, photo = existing?.photo == true, urgent = urgent))
                 Reminders.scheduleNext(this)
                 render()
             }
@@ -1853,7 +1938,15 @@ class MainActivity : AppCompatActivity() {
                 }
                 addView(arrow, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
             }
-            setOnClickListener { if (!done && steps.isNotEmpty()) arrow.performClick() else box.toggle() }
+            // Tocar na linha abre a missão para mudar ou apagar. Só a caixa marca como feita
+            // (pedido do David, 18 dez: tocar no nome marcava sem querer e dava os pontos).
+            setOnClickListener {
+                when {
+                    o.mission.finishedOn != null -> toast("Feita ✓ Sai da lista amanhã.")
+                    o.mission.isTodo -> editTodo(o.mission)
+                    else -> editMission(o.mission)
+                }
+            }
         })
         stepsBox.visibility = if (sectionOpen[stepsKey] == true) View.VISIBLE else View.GONE
         addView(stepsBox)
@@ -1975,7 +2068,7 @@ class MainActivity : AppCompatActivity() {
                 }.distinct()
                 val once = if (clean.any { it.days.isEmpty() }) java.time.LocalDate.now().toString() else ""
                 prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, clean, once,
-                    if (same) lists.firstOrNull().orEmpty() else emptyList(), photo = photo))
+                    if (same) lists.firstOrNull().orEmpty() else emptyList(), photo = photo, urgent = existing?.urgent == true))
                 Reminders.scheduleNext(this); render()
             }
             .setNegativeButton("Cancelar", null)
@@ -2217,6 +2310,9 @@ class MainActivity : AppCompatActivity() {
                 prefs.mindfulOn = it; render()
             })
             if (prefs.resisted > 0) addView(W.body(context, "🛡️ Já resististe ${prefs.resisted} vezes", muted = true))
+            addView(W.switchRow(context, "Temporizador discreto", prefs.timerPill, help = HELP_PILL) {
+                prefs.timerPill = it; render()
+            })
         })
         page.addView(sessionCard())
         page.addView(webCard())
@@ -3013,6 +3109,8 @@ class MainActivity : AppCompatActivity() {
         const val TAB_DEFINICOES = 4
         const val TAB_MISSOES = 5
         const val EXTRA_SECTION = "section"
+        /** Secção (chave de [section]) a abrir e mostrar: o assistente leva-te lá. */
+        const val EXTRA_FOCUS = "focar"
         /** Definições › Ligações (a 6.ª categoria). */
         const val SETTINGS_LINKS = 5
         private const val GIFT_POINTS = 2000
@@ -3075,7 +3173,9 @@ class MainActivity : AppCompatActivity() {
             "este mês ou um dia à escolha.\n\n" +
             "Até ao prazo: um aviso por dia, à hora que escolheste (\"Fazes hoje?\"). No dia do prazo (e depois, se " +
             "ficar atrasada) conta como uma missão: todos os avisos e o ecrã inteiro se a tiveres ligado.\n\n" +
-            "Quando a marcas como feita ganhas os pontos de uma missão e ela desaparece da lista."
+            "Quando a marcas como feita ganhas os pontos de uma missão; fica hoje na lista como feita e sai amanhã.\n\n" +
+            "Urgente: se não estiver feita até ao prazo, o despertador toca 4 h mais cedo para a fazeres. " +
+            "Toca na tarefa para a editar ou apagar."
         private const val HELP_MISSIONS = "As tuas tarefas. Cada missão pode ter várias horas, cada uma nos seus dias.\n\n" +
             "Avisos: de hora a hora antes (3 h antes, muda em Definições › Missões), à hora certa com o botão Feito, " +
             "de 30 em 30 min durante 2 h e depois de 5 em 5 min até fazeres (ou até à hora de deitar).\n\n" +
@@ -3109,6 +3209,9 @@ class MainActivity : AppCompatActivity() {
             "Meditação (Headspace, Calm…): ${HealthSync.MIND_POINTS_PER_MIN} pontos por minuto, até " +
             "${HealthSync.MIND_MAX_PER_DAY} min por dia.\n\n" +
             "Ginásio: guarda aqui o sítio quando lá estiveres. Depois, no Treino, ligas \"Estou no ginásio\" ao chegar."
+        private const val HELP_PILL = "Enquanto usas uma app bloqueada com minutos (ou com um passe da loja), aparece um " +
+            "relógio pequeno no canto com o tempo que te sobra.\n\nSó gastas enquanto a app está à frente: se saíres mais " +
+            "cedo, o que sobra fica para a próxima vez."
         private const val HELP_GOOD = "Escolhe apps que te fazem bem (ler, línguas, estudar). Cada minuto com uma delas " +
             "aberta dá ${GoodApps.POINTS_PER_MIN} pontos, até ${GoodApps.MAX_MIN_PER_DAY} min por dia.\n\n" +
             "Uma app nova só conta a partir de amanhã. Uma app bloqueada não conta."

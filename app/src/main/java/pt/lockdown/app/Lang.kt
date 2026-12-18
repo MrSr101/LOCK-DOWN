@@ -14,6 +14,7 @@ import android.widget.EditText
 import android.widget.TextView
 import android.widget.Toast
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.textfield.TextInputLayout
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.translate.TranslateLanguage
 import com.google.mlkit.nl.translate.Translation
@@ -133,6 +134,9 @@ object Lang {
             "Treino caseiro" to "Home workout|Entrenamiento en casa|Entraînement à la maison|Heimtraining|Домашняя тренировка",
             "Treino caseiro, Duolingo e agachamentos" to "Home workout, Duolingo and squats|Entrenamiento en casa, Duolingo y sentadillas|Entraînement à la maison, Duolingo et squats|Heimtraining, Duolingo und Kniebeugen|Домашняя тренировка, Duolingo и приседания",
             "Pausa consciente (10 s" to "Mindful pause (10 s|Pausa consciente (10 s|Pause consciente (10 s|Bewusste Pause (10 s|Осознанная пауза (10 с",
+            "Nova tarefa com prazo" to "New task|Nueva tarea|Nouvelle tâche|Neue Aufgabe|Новая задача",
+            "Tarefa com prazo" to "Task with a deadline|Tarea con plazo|Tâche avec échéance|Aufgabe mit Frist|Задача со сроком",
+            "Prazo" to "Deadline|Plazo|Échéance|Frist|Срок",
             "Idioma · Language" to "Language · Idioma|Idioma · Language|Langue · Language|Sprache · Language|Язык · Language",
         )
         val langs = listOf("en", "es", "fr", "de", "ru")
@@ -410,11 +414,31 @@ object Lang {
         s.getSpans(0, s.length, CharacterStyle::class.java).isNotEmpty() ||
             s.getSpans(0, s.length, ParagraphStyle::class.java).isNotEmpty()
 
+    private fun insideLayout(v: View): Boolean {
+        var p = v.parent
+        repeat(3) { if (p is TextInputLayout) return true; p = p?.parent }
+        return false
+    }
+
     private fun walk(v: View): Boolean {
         if (code == "pt" || v.getTag(R.id.lang_keep) == true || v.visibility == View.GONE) return false
         var changed = false
         if (v is ViewGroup) for (i in 0 until v.childCount) if (walk(v.getChildAt(i))) changed = true
-        if (v is EditText) {
+        // Caixa de texto com rótulo (TextInputLayout): o rótulo é do layout. Antes punha a tradução também na
+        // caixa e apareciam as duas línguas uma por cima da outra (David, 18 dez).
+        if (v is TextInputLayout) {
+            val h = v.hint
+            if (!h.isNullOrEmpty()) {
+                val s = h.toString()
+                if (s != v.getTag(R.id.lang_hint)) translate(s)?.let {
+                    v.setTag(R.id.lang_hint, it)
+                    if (it != s) { v.hint = it; changed = true }
+                }
+            }
+        }
+        if (v is EditText && insideLayout(v)) {
+            // o rótulo já foi traduzido no TextInputLayout
+        } else if (v is EditText) {
             val h = v.hint
             if (!h.isNullOrEmpty()) {
                 val s = h.toString()

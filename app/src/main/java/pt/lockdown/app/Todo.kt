@@ -26,6 +26,14 @@ object Deadline {
 
     fun encode(due: LocalDate) = PREFIX + due
 
+    /** Tarefa acabada no dia [day]: "feita:dia:prazo" (o prazo fica guardado para poder desmarcar). */
+    const val FINISHED = "feita:"
+    fun finished(day: LocalDate, due: LocalDate?) = "$FINISHED$day:${due ?: day}"
+    fun finishedOn(once: String): LocalDate? =
+        if (once.startsWith(FINISHED)) runCatching { LocalDate.parse(once.removePrefix(FINISHED).substringBefore(':')) }.getOrNull() else null
+    fun finishedDue(once: String): LocalDate? =
+        if (once.startsWith(FINISHED)) runCatching { LocalDate.parse(once.removePrefix(FINISHED).substringAfter(':')) }.getOrNull() else null
+
     fun decode(once: String): LocalDate? =
         if (once.startsWith(PREFIX)) runCatching { LocalDate.parse(once.removePrefix(PREFIX)) }.getOrNull() else null
 
@@ -49,4 +57,20 @@ object Deadline {
         "mes", "mês", "este mes", "este mês" -> of(Kind.MONTH, today)
         else -> runCatching { LocalDate.parse(s.trim()) }.getOrNull()?.takeIf { it >= today }
     }
+}
+
+/**
+ * Tarefas urgentes (pedido do David, 18 dez): se uma tarefa urgente com prazo até ao dia do próximo despertador
+ * não estiver feita, o telemóvel acorda-o 4 h antes desse despertador para a fazer.
+ */
+object Urgent {
+    const val HOURS_BEFORE = 4L
+
+    /** Tarefas urgentes por fazer cujo prazo chega até ao dia [day] (inclui as atrasadas). */
+    fun open(p: Prefs, day: LocalDate): List<Mission> =
+        p.missions.filter { it.urgent && it.isTodo && it.due?.let { d -> !d.isAfter(day) } == true }
+
+    /** Hora a que toca: 4 h antes de [alarmAt], só se ainda faltar mais de 1 minuto. */
+    fun wakeAt(alarmAt: java.time.LocalDateTime, now: java.time.LocalDateTime): java.time.LocalDateTime? =
+        alarmAt.minusHours(HOURS_BEFORE).takeIf { it.isAfter(now.plusMinutes(1)) }
 }

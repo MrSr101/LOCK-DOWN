@@ -12,6 +12,15 @@ class AlarmReceiver : BroadcastReceiver() {
                 Scheduler.scheduleAlarm(ctx) // marca já o próximo
             }
             AlarmService.MODE_CHECKIN -> if (!Prefs(ctx).paused) AlarmService.start(ctx, mode)
+            AlarmService.MODE_URGENT -> {
+                // Só toca se ainda houver uma tarefa urgente por fazer (podes tê-la feito entretanto).
+                val p = Prefs(ctx)
+                val day = Scheduler.nextOverall(ctx)?.second?.toLocalDate() ?: java.time.LocalDate.now()
+                // (Se a app foi parada a meio, o alarme de reserva volta a tocar o urgente.)
+                val again = p.ringing && p.ringingMode == AlarmService.MODE_URGENT
+                if (!p.paused && (again || !p.ringing && Urgent.open(p, day).isNotEmpty())) AlarmService.start(ctx, mode)
+                Scheduler.scheduleAlarm(ctx)
+            }
             MODE_WATCHDOG -> {
                 BlockService.start(ctx)
                 Scheduler.scheduleWatchdog(ctx)

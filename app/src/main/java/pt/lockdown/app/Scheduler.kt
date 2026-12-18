@@ -14,6 +14,7 @@ object Scheduler {
     private const val REQ_WATCHDOG = 3
     private const val REQ_REMINDERS = 4
     private const val REQ_FOCUS = 5
+    private const val REQ_URGENT = 6
     private const val REQ_ALARM_BASE = 1000
     private const val REQ_SUNRISE_BASE = 3000
 
@@ -59,6 +60,21 @@ object Scheduler {
             }
         }
         for (a in alarms) scheduleOne(ctx, a)
+        scheduleUrgent(ctx)
+    }
+
+    /**
+     * Tarefa urgente por fazer: toca 4 h antes do próximo despertador (pedido do David, 18 dez).
+     * Volta a ser calculado sempre que os despertadores ou as missões mudam.
+     */
+    fun scheduleUrgent(ctx: Context) {
+        val op = pending(ctx, REQ_URGENT, AlarmService.MODE_URGENT)!!
+        am(ctx).cancel(op)
+        val now = LocalDateTime.now()
+        val next = nextOverall(ctx)?.second ?: return
+        val at = Urgent.wakeAt(next, now) ?: return
+        if (Urgent.open(Prefs(ctx), next.toLocalDate()).isEmpty()) return
+        setAlarmClock(ctx, toMillis(at), op)
     }
 
     fun scheduleOne(ctx: Context, a: AlarmDef) {
@@ -76,7 +92,7 @@ object Scheduler {
 
     /** Alarme de reserva: volta a tocar daqui a [delayMs] se a app for parada a meio do alarme. */
     fun scheduleRetry(ctx: Context, delayMs: Long) {
-        val op = pending(ctx, REQ_RETRY, AlarmService.MODE_ALARM)!!
+        val op = pending(ctx, REQ_RETRY, Prefs(ctx).ringingMode ?: AlarmService.MODE_ALARM)!!
         setAlarmClock(ctx, System.currentTimeMillis() + delayMs, op)
     }
 
