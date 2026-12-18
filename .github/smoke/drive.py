@@ -314,7 +314,10 @@ def shop():
     edit_prefs("bloqueio", {"couponPct": ("int", 25), "couponOn": ("boolean", "true")})
     start(3, 1, "p-loja-desconto")
     b0 = bank()
-    btn = find(lambda n: n.get("text", "") == "Trocar" and n.get("enabled") == "true", scroll=5)
+    # o botão "Nova recompensa" fica por cima do fundo do ecrã: só serve um "Trocar" acima dele
+    fab = find(lambda n: n.get("text", "") == "Nova recompensa")
+    limit = int(re.findall(r"\d+", fab.get("bounds"))[1]) - 20 if fab is not None else 10_000
+    btn = find(lambda n: n.get("text", "") == "Trocar" and n.get("enabled") == "true" and center(n)[1] < limit, scroll=5)
     tap_node(btn, 2)
     tap_node(find(lambda n: n.get("text", "") == "Trocar" and n.get("resource-id", "") == "android:id/button1"), 3)
     b1 = bank()
@@ -378,6 +381,11 @@ def gym():
     tap_node(sw, 10)
     close_dialogs()
     b1 = bank()
+    for _ in range(6):  # os pontos do ginásio podem chegar uns segundos depois
+        if b1 - b0 >= 125:
+            break
+        time.sleep(5)
+        b1 = bank()
     p = read_prefs()
     result("Ginásio: 25 min = +125 pontos", b1 - b0 >= 125 and int(p.get("gymEnter") or 0) == 0, f"saldo {b0} → {b1}")
 
@@ -424,7 +432,8 @@ def health():
     time.sleep(10)
     b1 = bank()
     p = read_prefs()
-    result("Relógio: treino com 300 kcal totais = +298 pontos", b1 - b0 >= 290,
+    # O ginásio do teste anterior apanha o mesmo período: só conta a diferença (298 − 125 = ~170).
+    result("Relógio: treino com 300 kcal totais = +298 pontos (menos o ginásio no mesmo período)", b1 - b0 >= 160,
            f"saldo {b0} → {b1} · última leitura {p.get('lastHealthSync')} · erro {p.get('healthError')}")
 
 
