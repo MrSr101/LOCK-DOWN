@@ -126,6 +126,13 @@ object Lang {
             "Histórico de trocas" to "Trade history|Historial de canjes|Historique des échanges|Tauschverlauf|История обменов",
             "troca" to "trade|canje|échange|Tausch|обмен",
             "trocas" to "trades|canjes|échanges|Tausche|обмена",
+            // Traduções automáticas que saíam mal no teste (18 dez).
+            "Sem pessoa de confiança" to "No trusted person|Sin persona de confianza|Aucune personne de confiance|Keine Vertrauensperson|Нет доверенного лица",
+            "Pausa obrigatória" to "Mandatory break|Pausa obligatoria|Pause obligatoire|Pflichtpause|Обязательный перерыв",
+            "Tarefas com prazo" to "Tasks with a deadline|Tareas con plazo|Tâches avec échéance|Aufgaben mit Frist|Задачи со сроком",
+            "Treino caseiro" to "Home workout|Entrenamiento en casa|Entraînement à la maison|Heimtraining|Домашняя тренировка",
+            "Treino caseiro, Duolingo e agachamentos" to "Home workout, Duolingo and squats|Entrenamiento en casa, Duolingo y sentadillas|Entraînement à la maison, Duolingo et squats|Heimtraining, Duolingo und Kniebeugen|Домашняя тренировка, Duolingo и приседания",
+            "Pausa consciente (10 s" to "Mindful pause (10 s|Pausa consciente (10 s|Pause consciente (10 s|Bewusste Pause (10 s|Осознанная пауза (10 с",
             "Idioma · Language" to "Language · Idioma|Idioma · Language|Langue · Language|Sprache · Language|Язык · Language",
         )
         val langs = listOf("en", "es", "fr", "de", "ru")
