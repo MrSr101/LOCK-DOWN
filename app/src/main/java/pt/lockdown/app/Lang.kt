@@ -118,6 +118,9 @@ object Lang {
             "Progresso" to "Progress|Progreso|Progrès|Fortschritt|Прогресс",
             "Proteção" to "Protection|Protección|Protection|Schutz|Защита",
             "Limpeza" to "Cleanup|Limpieza|Nettoyage|Aufräumen|Очистка",
+            "coisa a corrigir" to "thing to fix|cosa por corregir|chose à corriger|Sache zu beheben|проблема",
+            "coisas a corrigir" to "things to fix|cosas por corregir|choses à corriger|Dinge zu beheben|проблемы",
+            "por ativar" to "to turn on|por activar|à activer|zu aktivieren|не включено",
         )
         val langs = listOf("en", "es", "fr", "de", "ru")
         langs.withIndex().associate { (i, l) -> l to rows.associate { (pt, all) -> pt to all.split('|')[i] } }
@@ -260,10 +263,14 @@ object Lang {
         while (b > a && !l[b - 1].isLetter()) b--
         while (b < l.length && l[b] in ".?!") b++
         val core = l.substring(a, b)
-        if (core.length < 2 || UNITS.matches(core)) return l
-        val hit = GLOSS[code]?.get(core) ?: cache[core] ?: run { request(core, true); return null }
+        if (core.length < 2 || UNITS.matches(core) || core == "LOCK Down") return l
+        val hit = brand(GLOSS[code]?.get(core) ?: cache[core] ?: run { request(core, true); return null })
         return if (a == 0 && b == l.length) hit else l.substring(0, a) + hit + l.substring(b)
     }
+
+    /** O nome da app fica sempre "LOCK Down" (a tradução escrevia "Lockdown" ou "Локдаун"). */
+    private val BRAND = Regex("(?i)lock\\s?down|локдаун")
+    private fun brand(s: String) = s.replace(BRAND, "LOCK Down")
 
     private fun request(core: String, front: Boolean) {
         if (status != Status.READY) return
@@ -285,7 +292,7 @@ object Lang {
             tr.translate(core.replace("LOCK Down", "LockDown")).addOnCompleteListener { task ->
                 synchronized(lock) { inFlight = (inFlight - 1).coerceAtLeast(0) }
                 if (translator !== tr) return@addOnCompleteListener
-                val out = if (task.isSuccessful) task.result?.replace("LockDown", "LOCK Down")?.replace('\n', ' ') else null
+                val out = if (task.isSuccessful) task.result?.let { brand(it) }?.replace('\n', ' ') else null
                 if (!out.isNullOrBlank()) cache[core] = out
                 else { cache[core] = core; failed += core }
                 dirty()

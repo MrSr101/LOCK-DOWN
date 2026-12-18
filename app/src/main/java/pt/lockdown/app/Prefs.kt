@@ -46,6 +46,8 @@ data class Mission(
     val once: String = "",
     /** Passos pequenos dentro da missão (cada um dá pontos). */
     val steps: List<String> = emptyList(),
+    /** Só conta como feita com uma foto aprovada pela IA (pedido do David, 17 dez). */
+    val photo: Boolean = false,
 ) {
     /** Horas (minuto do dia) em que esta missão conta no dia [d]. */
     fun timesOn(d: LocalDate): List<Int> {
@@ -81,23 +83,25 @@ data class Mission(
     fun encode() = listOf(id, clean(name),
         times.joinToString("/") { t -> t.days.sorted().joinToString(",") + "@" + t.minute +
             if (t.steps.isEmpty()) "" else "@" + t.steps.map { stepClean(it) }.filter { it.isNotEmpty() }.joinToString("^") }, once,
-        steps.map { clean(it).replace("~", " ").trim() }.filter { it.isNotEmpty() }.joinToString("~")).joinToString("|")
+        steps.map { clean(it).replace("~", " ").trim() }.filter { it.isNotEmpty() }.joinToString("~"),
+        if (photo) "foto" else "").joinToString("|")
 
     companion object {
         fun decode(s: String): Mission? {
             val f = s.split('|')
             fun days(x: String) = x.split(',').mapNotNull { it.toIntOrNull() }.toSet()
             return when {
-                // formato antigo (0.3): id|nome|dias|hora|minuto|só-hoje
-                f.size >= 6 -> Mission(f[0].toIntOrNull() ?: return null, f[1],
+                // formato antigo (0.3): id|nome|dias|hora|minuto|só-hoje (a 4.ª parte é a hora, um número)
+                f.size >= 6 && f[3].toIntOrNull() != null -> Mission(f[0].toIntOrNull() ?: return null, f[1],
                     listOf(MTime(days(f[2]), (f[3].toIntOrNull() ?: return null) * 60 + (f[4].toIntOrNull() ?: return null))),
                     f[5])
-                f.size == 4 || f.size == 5 -> Mission(f[0].toIntOrNull() ?: return null, f[1],
+                f.size in 4..6 -> Mission(f[0].toIntOrNull() ?: return null, f[1],
                     f[2].split('/').mapNotNull { t ->
                         val g = t.split('@')
                         if (g.size != 2 && g.size != 3) null else MTime(days(g[0]), g[1].toIntOrNull() ?: return@mapNotNull null,
                             g.getOrNull(2)?.split('^')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList())
-                    }, f[3], f.getOrNull(4)?.split('~')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList())
+                    }, f[3], f.getOrNull(4)?.split('~')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList(),
+                    photo = f.getOrNull(5) == "foto")
                 else -> null
             }
         }

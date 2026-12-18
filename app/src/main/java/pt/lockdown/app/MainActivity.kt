@@ -1573,6 +1573,7 @@ class MainActivity : AppCompatActivity() {
             addView(com.google.android.material.checkbox.MaterialCheckBox(context).apply {
                 setOnCheckedChangeListener { _, v ->
                     if (!v) return@setOnCheckedChangeListener
+                    if (Proof.needed(context, o.key)) { render(); Proof.open(context, o.key, today); return@setOnCheckedChangeListener }
                     val r = Tasks.setMissionDone(context, o.key, today, true)
                     toast("✅ ${o.mission.name}: feita e tirada da lista. ${r.text().orEmpty()}".trim())
                     if (prefs.doKey == o.key) DoService.stop(context)
@@ -1678,7 +1679,7 @@ class MainActivity : AppCompatActivity() {
                 if (n.isEmpty()) { toast("Escreve o que tens de fazer."); return@setPositiveButton }
                 val stepList = steps.text?.toString().orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(12)
                 prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, listOf(MTime(emptySet(), minute)),
-                    Deadline.encode(due), stepList))
+                    Deadline.encode(due), stepList, photo = existing?.photo == true))
                 Reminders.scheduleNext(this)
                 render()
             }
@@ -1712,6 +1713,8 @@ class MainActivity : AppCompatActivity() {
             val box = com.google.android.material.checkbox.MaterialCheckBox(context).apply {
                 isChecked = done
                 setOnCheckedChangeListener { _, v ->
+                    // Missão com prova: só fica feita com a foto aprovada (abre a câmara).
+                    if (v && Proof.needed(context, o.key)) { render(); Proof.open(context, o.key, day); return@setOnCheckedChangeListener }
                     val r = Tasks.setMissionDone(context, o.key, day, v)
                     r.text()?.let { toast(it) }
                     if (v && prefs.doKey == o.key) DoService.stop(context)
@@ -1791,6 +1794,11 @@ class MainActivity : AppCompatActivity() {
         }
         til.addView(name)
         view.addView(til, LinearLayout.LayoutParams(-1, -2))
+        // Prova com foto (pedido do David, 17 dez): a missão só fica feita com uma foto aprovada pela IA.
+        var photo = existing?.photo == true
+        view.addView(W.switchRow(this, "Comprovar com foto (IA)", photo,
+            sub = if (Gemini.ready(this)) "Só fica feita com uma foto tirada na hora e aprovada pela IA. A foto não fica guardada."
+                else "Precisa da chave Gemini (Definições › Assistente). Sem ela, conta como sempre.") { photo = it })
         // Passos de cada hora (pedido do David: não faz a mesma coisa duas vezes por dia).
         val timeSteps = times.map { it.steps.ifEmpty { existing?.steps.orEmpty() }.joinToString("\n") }.toMutableList()
         view.addView(Ui.text(this, "Cada hora tem os seus dias e os seus passos. Sem dias escolhidos, é só para hoje. " +
@@ -1868,7 +1876,8 @@ class MainActivity : AppCompatActivity() {
                     it.copy(minute = it.minute.coerceIn(0, 24 * 60 - 1), steps = if (same) emptyList() else lists.getOrElse(i) { emptyList() })
                 }.distinct()
                 val once = if (clean.any { it.days.isEmpty() }) java.time.LocalDate.now().toString() else ""
-                prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, clean, once, if (same) lists.firstOrNull().orEmpty() else emptyList()))
+                prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, clean, once,
+                    if (same) lists.firstOrNull().orEmpty() else emptyList(), photo = photo))
                 Reminders.scheduleNext(this); render()
             }
             .setNegativeButton("Cancelar", null)

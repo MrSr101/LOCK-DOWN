@@ -378,6 +378,13 @@ class DoActivity : Activity() {
                 }.apply { textSize = 13f }, LinearLayout.LayoutParams(0, Ui.dp(context, 48), 1f))
             }, LinearLayout.LayoutParams(-1, -2))
             addView(Ui.button(context, "Feito ✓") {
+                // Missão com prova: a foto aprovada é que acaba o temporizador (com os pontos do tempo).
+                val k = Prefs(this@DoActivity).doKey
+                if (k.isNotBlank() && Proof.needed(this@DoActivity, k)) {
+                    Proof.open(this@DoActivity, k, runCatching { java.time.LocalDate.parse(Prefs(this@DoActivity).doDay) }
+                        .getOrDefault(java.time.LocalDate.now()))
+                    return@button
+                }
                 val msg = DoService.complete(this@DoActivity)
                 mainHandler.removeCallbacks(tick)
                 page {

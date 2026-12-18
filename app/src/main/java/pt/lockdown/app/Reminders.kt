@@ -150,7 +150,10 @@ object Reminders {
     }.sortedBy { it.mission.due }
 
     private fun missionNotification(ctx: Context, o: Occ, day: LocalDate, phase: Plan.Phase, minutesLeft: Int) {
-        val done = PendingIntent.getBroadcast(ctx, missionNotifId(o),
+        // Missão com prova: o "Feito" abre a câmara em vez de marcar logo.
+        val done = if (Proof.needed(ctx, o.key)) PendingIntent.getActivity(ctx, missionNotifId(o),
+            Proof.intent(ctx, o.key, day), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        else PendingIntent.getBroadcast(ctx, missionNotifId(o),
             Intent(ctx, MissionReceiver::class.java).putExtra(MissionReceiver.EXTRA_KEY, o.key)
                 .putExtra(MissionReceiver.EXTRA_DAY, day.toString()),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)

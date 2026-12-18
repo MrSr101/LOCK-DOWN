@@ -325,6 +325,13 @@ object BlockScreen {
     private fun finishMission(ctx: Context, host: Host) {
         val p = Prefs(ctx)
         val o = BlockService.overdueNow(p)
+        if (o != null && Proof.needed(ctx, o.key)) {
+            // Missão com prova: abre a câmara; o ecrã sai enquanto tiras a foto.
+            Proof.open(ctx, o.key, java.time.LocalDate.now())
+            BlockService.suppress(60_000L)
+            host.dismiss()
+            return
+        }
         if (o != null) {
             val today = java.time.LocalDate.now()
             val msg = if (p.doRunning && p.doKey == o.key) DoService.complete(ctx)

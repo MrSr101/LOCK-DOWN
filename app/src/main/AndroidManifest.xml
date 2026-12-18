@@ -209,6 +209,11 @@
 
         <!-- Proteção contra "Forçar paragem" e desinstalar -->
         <activity
+            android:name=".ProofActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"
+            android:screenOrientation="portrait" />
+        <activity
             android:name=".PhotoObjectsActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|navigation"

@@ -204,7 +204,7 @@ $GUIDE
                     // Sem passos novos, cada hora guarda os passos que já tinha.
                     val mt = times.map { m -> MTime(days, m, if (given.isNotEmpty()) emptyList()
                         else existing?.times?.firstOrNull { it.minute == m }?.steps.orEmpty()) }
-                    p.saveMission(Mission(existing?.id ?: p.newMissionId(), n, mt, once, steps))
+                    p.saveMission(Mission(existing?.id ?: p.newMissionId(), n, mt, once, steps, photo = existing?.photo == true))
                     Reminders.scheduleNext(act)
                     out.put("ok", true).put("mudada", existing != null)
                 }
@@ -249,6 +249,10 @@ $GUIDE
                     val occ = p.occurrencesOn(today).filter { !p.isDone(it) }
                         .let { l -> l.firstOrNull { it.mission.name.lowercase() == n } ?: l.firstOrNull { it.mission.name.lowercase().contains(n) } }
                         ?: return out.put("erro", "não encontrei essa missão por fazer hoje")
+                    if (Proof.needed(act, occ.key)) {
+                        Proof.open(act, occ.key, today)
+                        return out.put("erro", "esta missão precisa de uma foto: abri a câmara para a tirares")
+                    }
                     val r = Tasks.setMissionDone(act, occ.key, today, true)
                     out.put("ok", true).put("missao", occ.mission.name).put("pontos", r.points)
                 }
