@@ -165,7 +165,7 @@ class AlarmActivity : Activity() {
             q.add(bag.removeAt(0))
         }
         // A foto fica para o fim: obriga a sair do quarto já acordado.
-        if (PhotoStore.ready(this)) q.add(PHOTO)
+        if (PhotoStore.ready(this) && AlarmService.currentMode != AlarmService.MODE_URGENT) q.add(PHOTO) // urgente: vai já fazer a tarefa
         if (q.isEmpty()) q.add(Prefs.CONTAS)
         return q
     }

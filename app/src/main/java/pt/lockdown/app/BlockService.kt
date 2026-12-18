@@ -495,6 +495,7 @@ class BlockService : Service() {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = android.view.Gravity.TOP or android.view.Gravity.END
+            alpha = 0.8f // até 0,8 o Android deixa os toques passar para a app por baixo
             x = Ui.dp(this@BlockService, 12)
             y = Ui.dp(this@BlockService, 44)
         }
