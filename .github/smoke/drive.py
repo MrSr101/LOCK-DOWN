@@ -391,6 +391,8 @@ def gym():
 
 
 def duolingo():
+    # O Duolingo falso também é uma "app boa" (escolhida antes de hoje): os mesmos minutos dão 3 pontos cada.
+    edit_prefs("bloqueio", {"appsBoas": ("string", "com.duolingo|2020-01-01")})
     sh("am", "start", "-n", "com.duolingo/.HomeActivity")
     time.sleep(20)
     screenshot("p-duolingo-licao")
@@ -406,6 +408,12 @@ def duolingo():
     m = re.search(r"Hoje: (\d+) de (\d+) min", t)
     mins = int(m.group(1)) if m else -1
     result("Duolingo: 2,5 min com ecrã inicial + lição", mins >= 2, f"conta {mins} min · no Duolingo via: {seen[:120]}")
+    start(3, 0, "p-apps-boas")
+    time.sleep(3)
+    log = read_prefs().get("log:boas") or ""
+    good = max([int(x.split("=")[1]) for x in log.split(",") if "=" in x] or [0])
+    result("Apps boas: 2,5 min numa app escolhida = +3 pontos por minuto", good >= 2,
+           f"log:boas={log} · ecrã: {' | '.join(t for t in texts() if 'min hoje' in t or 'Apps boas' in t)[:160]}")
 
 
 def health():
