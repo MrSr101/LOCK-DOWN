@@ -121,6 +121,7 @@ object Lang {
             "coisa a corrigir" to "thing to fix|cosa por corregir|chose à corriger|Sache zu beheben|проблема",
             "coisas a corrigir" to "things to fix|cosas por corregir|choses à corriger|Dinge zu beheben|проблемы",
             "por ativar" to "to turn on|por activar|à activer|zu aktivieren|не включено",
+            "Idioma · Language" to "Language · Idioma|Idioma · Language|Langue · Language|Sprache · Language|Язык · Language",
         )
         val langs = listOf("en", "es", "fr", "de", "ru")
         langs.withIndex().associate { (i, l) -> l to rows.associate { (pt, all) -> pt to all.split('|')[i] } }
@@ -275,7 +276,11 @@ object Lang {
     private fun request(core: String, front: Boolean) {
         if (status != Status.READY) return
         synchronized(lock) {
-            if (!queued.add(core)) return
+            if (!queued.add(core)) {
+                // Já estava na fila do pré-aquecimento (lá atrás): o que está no ecrã passa para a frente.
+                if (front && queue.remove(core)) queue.addFirst(core)
+                return
+            }
             if (front) queue.addFirst(core) else queue.addLast(core)
         }
         main.post { pump() }
@@ -333,7 +338,8 @@ object Lang {
 
     private fun dirty() {
         main.removeCallbacks(rewalk); main.postDelayed(rewalk, 120)
-        main.removeCallbacks(saver); main.postDelayed(saver, 3000)
+        // Grava no máximo de 3 em 3 s enquanto traduz (antes só gravava no fim e, se saísses a meio, perdia tudo).
+        if (!main.hasCallbacks(saver)) main.postDelayed(saver, 3000)
         val now = System.currentTimeMillis()
         if (now - lastNotify > 1000) { lastNotify = now; changed() }
     }

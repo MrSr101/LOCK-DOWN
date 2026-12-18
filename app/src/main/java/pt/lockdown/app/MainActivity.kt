@@ -1515,7 +1515,7 @@ class MainActivity : AppCompatActivity() {
             addView(Ui.row(context, 10).apply {
                 val drank = prefs.waterToday
                 addView(Ui.text(context, "Água", 16f, bold = true))
-                addView(Ui.text(context, "$drank de ${Water.GOAL} copos", 15f, if (drank >= Water.GOAL) Ui.OK else Ui.MUTED)
+                addView(Ui.text(context, "$drank/${Water.GOAL} copos", 15f, if (drank >= Water.GOAL) Ui.OK else Ui.MUTED)
                     .apply { maxLines = 1 }, LinearLayout.LayoutParams(0, -2, 1f))
                 addView(W.button(context, "+1 copo", outlined = true) {
                     val pts = prefs.addWater()
