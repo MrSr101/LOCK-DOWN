@@ -48,6 +48,8 @@ object Gamify {
         val now = System.currentTimeMillis()
         // Níveis mais difíceis (17 dez): o nível baixa; conta a partir do nível novo, sem festa nem desconto.
         if (!p.levels2) { p.levels2 = true; if (p.levelReached >= 0) { p.levelReached = lv; p.levelCelebrated = lv; p.setLevelAt(lv, now) } }
+        // Ainda mais difíceis (18 dez): igual, recomeça no nível novo. Os cupões que já tens ficam.
+        if (!p.levels3) { p.levels3 = true; if (p.levelReached >= 0) { p.levelReached = lv; p.levelCelebrated = lv; p.setLevelAt(lv, now) } }
         val reached = p.levelReached
         if (reached < 0) {
             // Primeira vez: o nível atual conta a partir de agora, sem desconto retroativo.
@@ -56,17 +58,15 @@ object Gamify {
         }
         if (lv <= reached) return false
         val rate = LevelDiscount.rate(p.dayLog("pts"), LocalDate.now())
-        var best = p.couponPct
         var last: LevelDiscount.Result? = null
         for (l in reached + 1..lv) {
             val start = p.levelAt(l - 1) ?: now
             val r = LevelDiscount.of(l, start, now, rate)
             p.setLevelAt(l, now)
             p.setLevelReward(l, "${r.percent}|${r.actualDays}|${r.expectedDays}")
-            best = maxOf(best, r.percent)
+            p.addCoupon(r.percent) // cada nível dá o seu cupão (acumulam)
             last = r
         }
-        p.couponPct = best
         p.levelReached = lv
         val name = Levels.of(p.totalPoints).name
         Notify.points(ctx, "Nível $lv · $name!", "Ganhaste ${last?.percent ?: best}% de desconto na próxima troca da loja.")
@@ -89,7 +89,13 @@ object Gamify {
         val ups = Medals.upgrades(s, have.mapValues { it.value.first })
         if (ups.isEmpty()) return
         p.medalTiers = have + ups.associate { (m, tier) -> m.id to (tier to today) }
-        for ((m, tier) in ups) Notify.points(ctx, "🏅 ${m.emoji} ${m.name}: ${Medals.TIERS[tier]}!", m.how(m.goals[tier]))
+        for ((m, tier) in ups) {
+            // Medalha "Sorte grande" (pedido do David, 18 dez): Master = cupão de 50%, Grandmaster 75%, Godlike 100%.
+            val gifts = if (m.id == Medals.LUCK) (((have[m.id]?.first ?: -1) + 1)..tier).mapNotNull { Medals.luckCoupon(it) } else emptyList()
+            gifts.forEach { p.addCoupon(it) }
+            Notify.points(ctx, "🏅 ${m.emoji} ${m.name}: ${Medals.TIERS[tier]}!", m.how(m.goals[tier]) +
+                if (gifts.isEmpty()) "" else " 🎟️ Cupão de ${gifts.joinToString(" e ") { "$it%" }} na loja!")
+        }
     }
 
     /** "Data e hora automáticas" e "fuso horário automático" ligados? (com a hora à mão dava para fazer batota) */
@@ -175,7 +181,7 @@ object Gamify {
         val pct = if (useCoupon) p.couponPct else 0
         val price = LevelDiscount.price(r.cost, pct)
         if (!p.spendPoints(price)) return false
-        if (pct > 0) { p.couponPct = 0; p.couponOn = true } // o desconto é para uma troca
+        if (pct > 0) { p.useCoupon(pct); p.couponOn = true } // cada cupão é para uma troca (os outros ficam)
         if (r.pkg != null && r.minutes > 0) {
             p.addPass(r.pkg, r.minutes * 60_000L)
             if (r.pkg !in p.blockedApps) p.setBlocked(r.pkg, true) // fora da loja, a app fica bloqueada

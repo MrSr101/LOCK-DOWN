@@ -306,11 +306,15 @@ class BlockService : Service() {
     }
 
     @Volatile private var webDnsBypass = false
+    private var lastWebStart = 0L
 
     /** Mantém o bloqueio de sites como deve estar (liga de novo se caiu; desliga se o desligaste ontem). */
     private fun webWatch() {
         val on = Prefs(this).webBlock
-        if (on && !WebBlockVpn.running) WebBlock.start(this)
+        // (de 10 em 10 min também, para apanhar navegadores novos)
+        if (on && (!WebBlockVpn.running || System.currentTimeMillis() - lastWebStart > 10 * 60_000L)) {
+            lastWebStart = System.currentTimeMillis(); WebBlock.start(this)
+        }
         if (!on && WebBlockVpn.running) WebBlock.stop(this)
         webDnsBypass = on && WebBlock.privateDnsName(this) != null
     }
@@ -580,7 +584,9 @@ class BlockService : Service() {
             if (!Overdue.allowedNow(nowMin, bed, p.morningSent == today.toString())) return null
             val ms = System.currentTimeMillis()
             return p.occurrencesOn(today).filter { o ->
-                Overdue.due(o.minute, nowMin, bed, delay) && !p.isDone(o, today) &&
+                // "Só em casa": fora de casa espera; conta a partir da hora a que chegaste.
+                val start = HomePresence.startMinute(p, o, today) ?: return@filter false
+                Overdue.due(start, nowMin, bed, delay) && !p.isDone(o, today) &&
                     !(p.doKey == o.key && p.doUntil > ms) // a fazer com o temporizador
             }.minByOrNull { it.minute }
         }

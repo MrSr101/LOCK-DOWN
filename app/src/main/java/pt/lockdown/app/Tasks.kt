@@ -17,10 +17,13 @@ object Tasks {
     /** Pontos de uma missão feita: [roll] é um número ao calhas entre 0 e 1. */
     fun missionPoints(roll: Double) = if (roll < SURPRISE_CHANCE) MISSION_POINTS * 2 else MISSION_POINTS
 
-    data class Result(val points: Int, val surprise: Boolean, val bonus: Boolean) {
+    /** Missões e tarefas criadas hoje: só as primeiras [FRESH_MAX] por dia dão pontos (criar e marcar dava pontos sem fim). */
+    const val FRESH_MAX = 5
+
+    data class Result(val points: Int, val surprise: Boolean, val bonus: Boolean, val note: String? = null) {
         /** Texto curto para mostrar (ou null se não houve pontos). */
         fun text(): String? = when {
-            points <= 0 && !bonus -> null
+            points <= 0 && !bonus -> note
             surprise -> "🎁 Surpresa! Pontos a dobrar: +$points" + if (bonus) " e +${Reminders.BONUS_POINTS} (todas feitas)" else ""
             bonus -> "🎉 Todas feitas! +$points e +${Reminders.BONUS_POINTS} pontos"
             else -> "+$points pontos"
@@ -30,21 +33,53 @@ object Tasks {
     private fun missionId(key: String, day: LocalDate) = "m:$key@$day"
     private fun stepId(key: String, i: Int, day: LocalDate) = "s:$key#$i@$day"
     private fun onTimeId(key: String, day: LocalDate) = "t:$key@$day"
+    /** O sorteio (50 ou 100) de cada vez fica guardado: desmarcar e marcar não volta a sortear. */
+    private fun rollId(key: String, day: LocalDate) = "r:$key@$day"
+    /** A mesma tarefa (mesmo nome e hora) só dá pontos uma vez por dia, mesmo apagada e criada outra vez. */
+    private fun nameId(m: Mission, key: String, day: LocalDate) =
+        "n:${m.name.trim().lowercase().replace('=', ' ').replace('@', ' ')}:${key.substringAfter(':')}@$day"
+    private fun freshId(missionId: Int, day: LocalDate) = "f:$missionId@$day"
+
+    /**
+     * Pode dar pontos a esta missão hoje? As criadas antes de hoje sim; das criadas hoje, só as primeiras [FRESH_MAX]
+     * (a vaga fica guardada à primeira vez que dá pontos).
+     */
+    private fun freshOk(p: Prefs, missionId: Int?, day: LocalDate): Boolean {
+        if (missionId == null || p.createdOn(missionId) != day) return true
+        if (p.givenFor(freshId(missionId, day)) != null) return true
+        if (p.givenCount("f:", "@$day") >= FRESH_MAX) return false
+        p.setGiven(freshId(missionId, day), 1)
+        return true
+    }
 
     /** Marca a missão; dá (ou tira) os pontos dela e, se ficarem todas feitas, o prémio do dia. */
     fun setMissionDone(ctx: Context, key: String, day: LocalDate, done: Boolean): Result {
         val p = Prefs(ctx)
         val id = missionId(key, day)
+        val m = p.missions.firstOrNull { it.id == key.substringBefore(':').toIntOrNull() }
         var pts = 0
         var surprise = false
+        var note: String? = null
         if (done && p.givenFor(id) == null) {
-            pts = missionPoints(Math.random())
-            surprise = pts > MISSION_POINTS
-            p.setGiven(id, pts)
-            p.addPoints(pts)
-            if (surprise) p.surprises = p.surprises + 1
+            val named = m?.let { nameId(it, key, day) }
+            when {
+                named != null && p.givenFor(named) != null -> note = "Feita ✓ (esta tarefa já deu pontos hoje)"
+                !freshOk(p, m?.id, day) -> note = "Feita ✓ Sem pontos: só as $FRESH_MAX primeiras missões criadas hoje dão pontos."
+                else -> {
+                    // Sorteio guardado: desmarcar e voltar a marcar dá o mesmo (e a surpresa só conta uma vez).
+                    pts = p.givenFor(rollId(key, day)) ?: missionPoints(Math.random()).also {
+                        p.setGiven(rollId(key, day), it)
+                        if (it > MISSION_POINTS) p.surprises = p.surprises + 1
+                    }
+                    surprise = pts > MISSION_POINTS
+                    p.setGiven(id, pts)
+                    named?.let { p.setGiven(it, pts) }
+                    p.addPoints(pts)
+                }
+            }
         } else if (!done) {
             p.givenFor(id)?.let { p.losePoints(it, penalty = false); p.setGiven(id, null) }
+            m?.let { p.setGiven(nameId(it, key, day), null) }
             p.givenFor(onTimeId(key, day))?.let { p.losePoints(it, penalty = false); p.setGiven(onTimeId(key, day), null) }
         }
         val bonus = Reminders.setDone(ctx, key, day, done)
@@ -67,7 +102,7 @@ object Tasks {
                 p.todosDone = (p.todosDone - 1).coerceAtLeast(0)
             }
         }
-        return Result(pts, surprise, bonus)
+        return Result(pts, surprise, bonus, note)
     }
 
     /** Marca um passo; devolve os pontos ganhos (ou negativos, se desmarcaste). */
@@ -76,6 +111,7 @@ object Tasks {
         p.setStepDone(key, i, day, done)
         val id = stepId(key, i, day)
         return if (done && p.givenFor(id) == null) {
+            if (!freshOk(p, key.substringBefore(':').toIntOrNull(), day)) return 0
             p.setGiven(id, STEP_POINTS)
             p.addPoints(STEP_POINTS)
             p.stepsTotal = p.stepsTotal + 1

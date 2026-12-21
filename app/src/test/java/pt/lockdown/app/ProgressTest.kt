@@ -11,20 +11,21 @@ class ProgressTest {
         Stats(points, workouts, 0, bestWake, 0, 0, 0, 0, focusMin, 0, 0)
 
     @Test fun levels() {
-        // 3000 × nível^1,5 (arredondado a 500): 3000, 8500, 15500…
-        assertEquals(3000, Levels.need(1))
-        assertEquals(8500, Levels.need(2))
-        assertEquals(15500, Levels.need(3))
+        // 15 000 × nível^1,5 (arredondado a 1000): 15 000, 42 000, 78 000…
+        assertEquals(15_000, Levels.need(1))
+        assertEquals(42_000, Levels.need(2))
+        assertEquals(78_000, Levels.need(3))
         assertEquals(1, Levels.of(0).level)
-        assertEquals(1, Levels.of(2999).level)
-        assertEquals(1, Levels.of(2000).level)          // o presente de 2000 já não sobe de nível
-        assertEquals(2, Levels.of(3000).level)
-        assertEquals(3, Levels.of(3000 + 8500).level)
-        val i = Levels.of(3100)
+        assertEquals(1, Levels.of(14_999).level)
+        assertEquals(1, Levels.of(8500).level)          // 2 dias de pontos já não chegam ao nível 2
+        assertEquals(2, Levels.of(15_000).level)
+        assertEquals(3, Levels.of(15_000 + 42_000).level)
+        val i = Levels.of(15_100)
         assertEquals(100, i.into)
-        assertEquals(8400, i.left)
+        assertEquals(41_900, i.left)
         assertEquals("Desperto", i.name)
-        assertTrue(Levels.of(330_000).level in 9..10)     // nível 10 ≈ 333 mil pontos
+        assertEquals(9, Levels.of(1_664_999).level)
+        assertEquals(10, Levels.of(1_665_000).level)     // nível 10 ≈ 1,7 milhões
         assertEquals("Imortal", Levels.of(100_000_000).name) // não rebenta depois do último nome
         assertEquals(1, Levels.of(-50).level)
     }
@@ -117,13 +118,16 @@ class ProgressTest {
 
     @Test fun levelDiscount() {
         val today = LocalDate.of(2026, 12, 17)
-        // pouco histórico: ritmo mínimo de 300/dia
+        // pouco histórico: ritmo mínimo de 1000/dia (um dia com as missões todas)
         assertEquals(LevelDiscount.MIN_RATE, LevelDiscount.rate(emptyMap(), today))
-        assertEquals(600, LevelDiscount.rate((1L..14L).associate { today.minusDays(it) to 600L }, today))
+        assertEquals(1000, LevelDiscount.rate((1L..14L).associate { today.minusDays(it) to 600L }, today))
+        assertEquals(2000, LevelDiscount.rate((1L..14L).associate { today.minusDays(it) to 2000L }, today))
+        // os dias antes de ter a app não contam como zero: 2 dias com 3000 e 5000 = 4000 por dia
+        assertEquals(4000, LevelDiscount.rate(mapOf(today.minusDays(2) to 3000L, today.minusDays(1) to 5000L, today to 9000L), today))
         // dias esperados para o nível 3 = pontos do nível 2 ÷ ritmo
         val day = 86_400_000L
         val e = LevelDiscount.expectedDays(3, 300)
-        assertEquals(8500 / 300.0, e, 0.01)
+        assertEquals(42_000 / 300.0, e, 0.01)
         assertEquals(10, LevelDiscount.of(3, 0L, (0.9 * e * day).toLong(), 300).percent)
         assertEquals(25, LevelDiscount.of(3, 0L, (0.4 * e * day).toLong(), 300).percent)
         assertEquals(15, LevelDiscount.of(3, 0L, (0.7 * e * day).toLong(), 300).percent)

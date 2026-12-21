@@ -33,6 +33,8 @@ class WebBlockVpn : VpnService() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) { shutdown(); stopSelf(); return START_NOT_STICKY }
+        // Instalaste ou tiraste um navegador: refaz a VPN para o incluir.
+        if (tun != null && WebBlock.browsers(this) != covered) shutdown()
         if (tun == null) establish()
         if (tun == null) stopSelf()
         return START_STICKY
@@ -48,8 +50,13 @@ class WebBlockVpn : VpnService() {
             .setMetered(false)         // segue a rede de baixo (Wi-Fi não fica "com limite")
         // O resto do tráfego (IPv4 e IPv6) segue direto pela rede, sem passar pela app.
         try { b.allowFamily(OsConstants.AF_INET); b.allowFamily(OsConstants.AF_INET6) } catch (_: Exception) {}
-        try { b.addDisallowedApplication(packageName) } catch (_: Exception) {}
+        // Só os navegadores passam pela VPN (David, 18 dez: a VPN atrapalhava o Android Auto). As outras apps
+        // (Android Auto, mapas, Spotify…) nem a veem. Sem navegadores não há nada a fechar: não liga.
+        val want = WebBlock.browsers(this)
+        val allowed = want.filter { pkg -> try { b.addAllowedApplication(pkg); true } catch (_: Exception) { false } }.toSet()
+        if (allowed.isEmpty()) return
         tun = try { b.establish() } catch (_: Exception) { null }
+        if (tun != null) covered = want
         val fd = tun ?: return
         stopping = false
         running = true
@@ -67,7 +74,7 @@ class WebBlockVpn : VpnService() {
             if (udp.dstPort != 53) continue
             try { handle(udp, out) } catch (_: Exception) {}
         }
-        running = false
+        if (tun == null || tun === fd) running = false // (uma VPN nova já pode estar ligada)
     }
 
     private fun handle(udp: Packets.Udp, out: FileOutputStream) {
@@ -124,6 +131,9 @@ class WebBlockVpn : VpnService() {
             .sortedByDescending { it is Inet4Address }
         return (servers + FALLBACK.map { InetAddress.getByName(it) }).distinct().take(4)
     }
+
+    /** Navegadores que esta VPN apanha. */
+    private var covered: Set<String> = emptySet()
 
     private fun shutdown() {
         stopping = true

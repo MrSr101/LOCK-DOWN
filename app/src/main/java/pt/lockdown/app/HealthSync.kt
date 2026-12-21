@@ -13,6 +13,7 @@ import androidx.health.connect.client.records.MindfulnessSessionRecord
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.metadata.Metadata
+import androidx.health.connect.client.request.AggregateGroupByDurationRequest
 import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
@@ -158,10 +159,22 @@ object HealthSync {
             val id = s.metadata.id
             if (id in done) continue
             if (s.endTime.isBefore(since)) continue
-            if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) { done += id; continue }
-
             val minutes = Duration.between(s.startTime, s.endTime).toMinutes().toInt()
             val app = BlockScreen.appName(ctx, s.metadata.dataOrigin.packageName).takeIf { it != "Esta app" }
+            val title0 = s.title ?: "Treino"
+            if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) {
+                // Escrito à mão (ex.: futebol registado depois do jogo): conta pelas calorias que o relógio mediu
+                // nesse período, nunca pelo que foi escrito (David, 20 dez: 1 h de futebol, 1000 kcal e nada).
+                if (Duration.between(s.endTime, now) < Duration.ofMillis(PENDING_MAX_MS) && !hasDataUntil(client, s.endTime)) continue
+                done += id
+                val measured = measuredKcal(client, s.startTime, s.endTime)
+                val pts = (measured - prefs.creditedOverlapping(s.startTime.toEpochMilli(), s.endTime.toEpochMilli())).coerceAtLeast(0)
+                if (pts > 0) { prefs.addPoints(pts); prefs.addCredit(s.startTime.toEpochMilli(), s.endTime.toEpochMilli(), pts) }
+                if (measured > 0) prefs.markWorkout(s.endTime.toEpochMilli())
+                prefs.addRecentWorkout(s.endTime.toEpochMilli(), title0, app, pts, minutes, if (measured > 0) "kcal" else "manual")
+                if (pts > 0) result += Workout(title0, measured, pts, app, minutes, "kcal")
+                continue
+            }
             val kcal = kcalBetween(client, s.startTime, s.endTime)
             val earned: Int
             val how: String
@@ -172,7 +185,7 @@ object HealthSync {
                 val fresh = Duration.between(s.endTime, now) < Duration.ofMillis(PENDING_MAX_MS)
                 if (w && fresh && !hasDataUntil(client, s.endTime)) continue
                 done += id
-                if (minutes < MIN_MINUTES) continue
+                if (minutes < MIN_MINUTES) { prefs.addRecentWorkout(s.endTime.toEpochMilli(), title0, app, 0, minutes, "curto"); continue }
                 earned = minutes.coerceAtMost(MAX_MINUTES) * POINTS_PER_MIN
                 how = "min"
             } else {
@@ -193,6 +206,7 @@ object HealthSync {
         }
         prefs.healthProcessed = done
         result += verifyPending(ctx, client)
+        try { result += detectUntracked(ctx, client, since, now) } catch (_: Exception) {}
         try { result += syncMindfulness(ctx, client, since, now) } catch (_: Exception) {}
         prefs.lastHealthSync = System.currentTimeMillis()
         try { storeSleep(ctx) } catch (_: Exception) {}
@@ -212,6 +226,76 @@ object HealthSync {
         val total = agg[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories
         return (active?.takeIf { it > 0 } ?: total?.let { it - minutes * REST_KCAL_PER_MIN } ?: 0.0)
             .coerceAtLeast(0.0).toInt()
+    }
+
+    /** Calorias medidas pelo relógio (sem as escritas à mão) entre [start] e [end], já sem o gasto em repouso. */
+    private suspend fun measuredKcal(client: HealthConnectClient, start: Instant, end: Instant): Int {
+        val recs = client.readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, TimeRangeFilter.between(start, end))).records
+            .filter { it.metadata.recordingMethod != Metadata.RECORDING_METHOD_MANUAL_ENTRY }
+        var kcal = 0.0
+        for (r in recs) {
+            val len = Duration.between(r.startTime, r.endTime).toMillis().coerceAtLeast(1)
+            val inside = Duration.between(maxOf(r.startTime, start), minOf(r.endTime, end)).toMillis().coerceAtLeast(0)
+            kcal += r.energy.inKilocalories * inside / len
+        }
+        val minutes = Duration.between(start, end).toMinutes()
+        return (kcal - minutes * REST_KCAL_PER_MIN).coerceAtLeast(0.0).toInt()
+    }
+
+    /** Fatias de 15 min com pelo menos isto de calorias acima do repouso (≈ 6 kcal/min: correr, futebol, bicicleta). */
+    private const val SLICE_MIN = 15L
+    private const val SLICE_ACTIVE_KCAL = 75.0
+    /** Pelo menos 2 fatias seguidas (30 min). */
+    private const val RUN_SLICES = 2
+
+    /**
+     * Exercício sem treino registado (David, 20 dez: a Fitbit Air nem sempre grava o futebol como treino):
+     * se o relógio mediu 30 min seguidos ou mais de esforço a sério, conta pelas calorias. O que já deu pontos nesse
+     * período (treino, ginásio, treino caseiro) é descontado, por isso nunca conta duas vezes.
+     */
+    private suspend fun detectUntracked(ctx: Context, client: HealthConnectClient, since: Instant, now: Instant): List<Workout> {
+        val prefs = Prefs(ctx)
+        if (!hasRecentCalories(client, now)) return emptyList()
+        val slice = Duration.ofMinutes(SLICE_MIN)
+        fun align(t: Instant) = Instant.ofEpochMilli(t.toEpochMilli() / slice.toMillis() * slice.toMillis())
+        val from = align(maxOf(since, Instant.ofEpochMilli(prefs.detectFrom)))
+        // Só fatias com 3 h e já com dados do relógio depois delas (a Fitbit sincroniza aos bocados).
+        val to = align(now.minus(Duration.ofHours(3)))
+        if (!to.isAfter(from) || !hasDataUntil(client, to)) return emptyList()
+        val groups = client.aggregateGroupByDuration(AggregateGroupByDurationRequest(
+            setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TotalCaloriesBurnedRecord.ENERGY_TOTAL),
+            TimeRangeFilter.between(from, to), slice)).sortedBy { it.startTime }
+        val active = groups.map { g ->
+            val a = g.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
+            val t = g.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories
+            g.startTime to (a?.takeIf { it > 0 } ?: t?.let { it - SLICE_MIN * REST_KCAL_PER_MIN } ?: 0.0)
+        }
+        val out = mutableListOf<Workout>()
+        var next = to
+        var i = 0
+        while (i < active.size) {
+            if (active[i].second < SLICE_ACTIVE_KCAL) { i++; continue }
+            var j = i
+            while (j + 1 < active.size && active[j + 1].second >= SLICE_ACTIVE_KCAL &&
+                active[j + 1].first == active[j].first.plus(slice)) j++
+            // Esforço que chega ao fim do que já se pode ver: fica para a próxima vez (pode continuar).
+            if (j == active.size - 1) { next = active[i].first; break }
+            if (j - i + 1 >= RUN_SLICES) {
+                val start = active[i].first; val end = active[j].first.plus(slice)
+                val kcal = (i..j).sumOf { active[it].second }.toInt()
+                val pts = (kcal - prefs.creditedOverlapping(start.toEpochMilli(), end.toEpochMilli())).coerceAtLeast(0)
+                val minutes = ((j - i + 1) * SLICE_MIN).toInt()
+                if (pts > 0) {
+                    prefs.addPoints(pts); prefs.addCredit(start.toEpochMilli(), end.toEpochMilli(), pts)
+                    prefs.markWorkout(end.toEpochMilli())
+                    prefs.addRecentWorkout(end.toEpochMilli(), "Exercício medido pelo relógio", null, pts, minutes, "kcal")
+                    out += Workout("Exercício medido pelo relógio", kcal, pts, null, minutes, "kcal")
+                }
+            }
+            i = j + 1
+        }
+        prefs.detectFrom = next.toEpochMilli()
+        return out
     }
 
     /** Há calorias de algum relógio nos últimos 3 dias? (sem relógio, um treino sem calorias conta logo por minuto) */

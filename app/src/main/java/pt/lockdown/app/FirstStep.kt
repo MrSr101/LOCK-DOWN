@@ -105,6 +105,14 @@ class HomeReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val ev = GeofencingEvent.fromIntent(intent) ?: return
         if (ev.hasError()) return
+        // Missões "só em casa": entrar e sair (ver HomePresence).
+        if (intent.action == HomePresence.ACTION) {
+            when (ev.geofenceTransition) {
+                Geofence.GEOFENCE_TRANSITION_ENTER -> HomePresence.changed(ctx, true)
+                Geofence.GEOFENCE_TRANSITION_EXIT -> HomePresence.changed(ctx, false)
+            }
+            return
+        }
         if (ev.geofenceTransition == Geofence.GEOFENCE_TRANSITION_EXIT) FirstStep.leftHome(ctx)
     }
 }

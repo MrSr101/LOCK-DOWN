@@ -109,6 +109,7 @@ object Reminders {
             // a notificação, que não se tira à mão, sai.
             if (nowMin >= Plan.missionEnd(o.minute, bed)) { nm(ctx).cancel(missionNotifId(o)); continue }
             if (p.doKey == o.key && p.doUntil > System.currentTimeMillis()) continue // já estás a fazer
+            if (o.mission.home && HomePresence.away(p)) continue // só em casa: avisa quando chegares
             val slot = Plan.lastDue(Plan.missionSlots(o.minute, bed, p.missionPreHours), nowMin)
                 ?: run { nm(ctx).cancel(missionNotifId(o)); null } ?: continue
             if (slot <= p.lastReminder(o.key)) continue
@@ -119,6 +120,7 @@ object Reminders {
         for (o in todosAhead(p, today)) {
             if (nowMin < o.minute || nowMin >= Plan.missionEnd(o.minute, bed) || p.lastReminder(o.key) >= o.minute) continue
             if (p.doKey == o.key && p.doUntil > System.currentTimeMillis()) continue
+            if (o.mission.home && HomePresence.away(p)) continue
             p.setLastReminder(o.key, o.minute)
             if (awake) missionNotification(ctx, o, today, Plan.Phase.BEFORE, 0)
         }
@@ -215,7 +217,7 @@ object Reminders {
         p.setDone(key, day, done)
         p.occurrencesOn(day).firstOrNull { it.key == key }?.let { nm(ctx).cancel(missionNotifId(it)) }
         val today = LocalDate.now()
-        if (!done || day != today || p.missionBonusDay == today.toString()) return false
+        if (!done || day != today || p.missionBonusDay == today.toString() || p.bonusLostToday) return false
         val all = p.occurrencesOn(today)
         val doneN = all.count { p.isDone(it, today) }
         // Num dia mau chega metade.

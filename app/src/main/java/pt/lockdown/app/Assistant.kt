@@ -127,6 +127,12 @@ Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Miss
   Até ao prazo, um aviso por dia; no dia do prazo (e se atrasar) contam como missões. Feitas = +50, ficam hoje na lista
   como feitas e saem amanhã. Tocar numa tarefa abre-a para editar ou apagar. Urgente (⚠️): se não estiver feita até ao
   prazo, o despertador toca 4 h mais cedo para a fazer.
+- Loja: cupões de desconto acumulam (um por troca, escolhe-se qual): níveis (até 25%) e medalha "Sorte grande" (Master 50%,
+  Grandmaster 75%, Godlike 100%; cada missão feita tem 1 em 5 de surpresa). Ordenar por preço. Ao criar uma recompensa,
+  "🤖 Quanto deve custar?" pede o preço justo à IA (150 pontos por euro).
+- Níveis: nível 2 = 15 mil pontos, nível 10 ≈ 1,7 milhões. Missões "Só em casa": fora de casa os avisos e o ecrã inteiro
+  esperam que chegue. Missões criadas hoje: só 5 dão pontos; desmarcar e marcar não dá pontos novos; apagar uma missão por
+  fazer de hoje tira o prémio de todas feitas desse dia. Aviso de pontos: Definições › Treino.
 - Temporizador discreto (Bloquear): numa app bloqueada aberta, um relógio pequeno no canto mostra os minutos que sobram.
   O que não gastas fica guardado para a próxima vez.
 - Final do dia: hora de deitar, pôr o telemóvel a carregar longe da cama, "Não incomodar", resumo semanal ao domingo.
@@ -277,7 +283,7 @@ ${PLACES.entries.joinToString("\n") { "- ${it.key} = ${it.value.where}" }}
                     val mt = times.map { m -> MTime(days, m, if (given.isNotEmpty()) emptyList()
                         else existing?.times?.firstOrNull { it.minute == m }?.steps.orEmpty()) }
                     p.saveMission(Mission(existing?.id ?: p.newMissionId(), n, mt, once, steps, photo = existing?.photo == true,
-                        urgent = existing?.urgent == true))
+                        urgent = existing?.urgent == true, home = existing?.home == true))
                     Reminders.scheduleNext(act)
                     out.put("ok", true).put("mudada", existing != null)
                 }

@@ -480,7 +480,9 @@ class MainActivity : AppCompatActivity() {
                         .format(DateTimeFormatter.ofPattern("d/M HH:mm")) }.getOrDefault("")
                     val what = when (f[5]) { "medita" -> "🧘 ${f[1]}"; else -> f[1] }
                     val how = if (f[5] == "kcal") "" else " · ${f[4]} min"
-                    "$day · $what" + (if (f[2].isNotBlank()) " · ${f[2]}" else "") + how + " · +${f[3]}"
+                    // Os que não contaram também aparecem, com o porquê.
+                    val why = when (f[5]) { "manual" -> " · escrito à mão, o relógio não mediu esforço"; "curto" -> " · menos de ${HealthSync.MIN_MINUTES} min"; else -> "" }
+                    "$day · $what" + (if (f[2].isNotBlank()) " · ${f[2]}" else "") + how + " · +${f[3]}" + why
                 }
                 if (recent.isNotEmpty()) {
                     addView(W.label(context, "Últimos"))
@@ -617,8 +619,9 @@ class MainActivity : AppCompatActivity() {
             addView(LevelBadge(context, next.level), LinearLayout.LayoutParams(Ui.dp(context, 22), Ui.dp(context, 24)))
             addView(Ui.text(context, next.name, 15f, LevelLook.main(next.level), bold = true))
         })
-        val c = prefs.couponPct
-        if (c > 0) addView(Ui.text(context, "Desconto na loja: $c% na próxima troca", 15f, Ui.OK, bold = true))
+        val cs = prefs.coupons
+        if (cs.isNotEmpty()) addView(Ui.text(context, if (cs.size == 1) "Desconto na loja: ${cs[0]}% na próxima troca"
+            else "🎟️ Cupões na loja: " + cs.joinToString(" · ") { "$it%" }, 15f, Ui.OK, bold = true))
     }
 
     private var levelDialogOpen = false
@@ -917,6 +920,7 @@ class MainActivity : AppCompatActivity() {
             if (ok && !Gym.hasBackground(this)) {
                 requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
             }
+            if (ok) HomePresence.register(this) // missões "só em casa"
             render()
         }
     }
@@ -1185,15 +1189,39 @@ class MainActivity : AppCompatActivity() {
             addView(W.title(context, "🎟️ Tempo comprado"))
             for ((pkg, ms) in passes) addView(W.body(context, "${appName(pkg)}: ${Summary.duration(ms)}"))
         })
+        val coupons = prefs.coupons
         val coupon = prefs.couponPct
         if (coupon > 0) page.addView(W.card(this, padV = 12) {
             // Interruptor (pedido do David, 17 dez): ligado = os preços já vêm com o desconto; desligado = fica guardado.
             addView(W.switchRow(context, "Usar o desconto de $coupon%", prefs.couponOn) { v -> prefs.couponOn = v; render() })
-            addView(W.body(context, if (prefs.couponOn) "Os preços em baixo já têm o desconto. Só dá para uma troca."
-                else "Guardado para depois. Liga quando quiseres usar.", muted = true))
+            // Cupões acumulam (pedido do David, 18 dez): escolhe qual usar; cada um dá para uma troca.
+            if (coupons.size > 1) addView(ChipGroup(context).apply {
+                isSingleSelection = true
+                for ((pct, n) in coupons.groupingBy { it }.eachCount().toSortedMap(compareByDescending { it })) addView(Chip(context).apply {
+                    text = if (n > 1) "$pct% ×$n" else "$pct%"; isCheckable = true; isChecked = pct == coupon
+                    setOnClickListener { prefs.chooseCoupon(pct); prefs.couponOn = true; render() }
+                })
+            })
+            addView(W.body(context, when {
+                !prefs.couponOn -> "Guardado para depois. Liga quando quiseres usar."
+                coupons.size > 1 -> "Tens ${coupons.size} cupões. Os preços em baixo já têm o de $coupon%; cada cupão dá para uma troca."
+                else -> "Os preços em baixo já têm o desconto. Só dá para uma troca."
+            }, muted = true))
         })
         page.addView(W.label(this, "Recompensas"))
-        val list = prefs.rewards
+        // Ordenar por preço (pedido do David, 18 dez): toca outra vez para voltar à tua ordem.
+        if (prefs.rewards.size > 1) page.addView(ChipGroup(this).apply {
+            isSingleSelection = true
+            listOf(1 to "Mais barato primeiro", 2 to "Mais caro primeiro").forEach { (k, t) ->
+                addView(Chip(context).apply {
+                    text = t; isCheckable = true; isChecked = prefs.shopSort == k
+                    setOnClickListener { prefs.shopSort = if (prefs.shopSort == k) 0 else k; render() }
+                })
+            }
+        })
+        val list = prefs.rewards.let { l ->
+            when (prefs.shopSort) { 1 -> l.sortedBy { it.cost }; 2 -> l.sortedByDescending { it.cost }; else -> l }
+        }
         if (list.isEmpty()) page.addView(W.body(this, "Ainda não tens recompensas. Carrega em \"Nova recompensa\".", muted = true))
         // Em cubos, 2 por linha (pedido do David, 18 dez), cada um com o seu emoji.
         for (pair in list.chunked(2)) page.addView(LinearLayout(this).apply {
@@ -1362,6 +1390,26 @@ class MainActivity : AppCompatActivity() {
         val name = field("Recompensa (ex.: 📺 Um episódio)", existing?.name.orEmpty(),
             InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES)
         val cost = field("Custa (pontos)", "${existing?.cost ?: 300}", InputType.TYPE_CLASS_NUMBER)
+        // Preço justo pela IA (pedido do David, 20 dez): avalia o valor (ex.: equipamento de mota > 100 €) e explica.
+        if (Gemini.ready(this)) {
+            val why = Ui.text(this, "", 13f, Ui.MUTED).apply { visibility = View.GONE }
+            val ask = W.button(this, "🤖 Quanto deve custar?", outlined = true) {}
+            ask.setOnClickListener {
+                val n = name.text?.toString()?.trim().orEmpty()
+                if (n.isEmpty()) { toast("Escreve primeiro a recompensa."); return@setOnClickListener }
+                ask.isEnabled = false; why.visibility = View.VISIBLE; why.text = "A avaliar…"
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) { Gemini.call(this@MainActivity, Ideas.priceRequest(n)) }
+                    ask.isEnabled = true
+                    val got = r.content?.let { Ideas.parsePrice(Gemini.text(it)) }
+                    if (got == null) { why.text = r.error ?: "Não consegui avaliar. Tenta outra vez."; return@launch }
+                    cost.setText("${got.first}")
+                    why.text = "Sugestão: ${got.first} pontos. ${got.second}"
+                }
+            }
+            view.addView(ask)
+            view.addView(why)
+        }
         val appBox = Ui.column(this, 10)
         val appButton = W.button(this, "", R.drawable.ic_apps, outlined = true) {}
         val minutes = TextInputEditText(this).apply {
@@ -1852,6 +1900,14 @@ class MainActivity : AppCompatActivity() {
         var urgent = existing?.urgent == true
         view.addView(W.switchRow(this, "Urgente", urgent,
             sub = "Se não estiver feita até ao prazo, o despertador toca ${Urgent.HOURS_BEFORE} h mais cedo para a fazeres.") { urgent = it })
+        // Prova com foto também nas tarefas com prazo (pedido do David, 20 dez).
+        var photo = existing?.photo == true
+        view.addView(W.switchRow(this, "Comprovar com foto (IA)", photo,
+            sub = if (Gemini.ready(this)) "Só fica feita com uma foto tirada na hora e aprovada pela IA."
+                else "Precisa da chave Gemini (Definições › Assistente). Sem ela, conta como sempre.") { photo = it })
+        var home = existing?.home == true
+        view.addView(W.switchRow(this, "Só em casa", home, sub = "Fora de casa, os avisos e o ecrã inteiro esperam que chegues e contam a partir daí." +
+                if (prefs.hasHome) "" else " Guarda primeiro a casa em Despertar › Definições matinais.") { home = it })
         refresh()
 
         val b = TDialog(this)
@@ -1862,7 +1918,8 @@ class MainActivity : AppCompatActivity() {
                 if (n.isEmpty()) { toast("Escreve o que tens de fazer."); return@setPositiveButton }
                 val stepList = steps.text?.toString().orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(12)
                 prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, listOf(MTime(emptySet(), minute)),
-                    Deadline.encode(due), stepList, photo = existing?.photo == true, urgent = urgent))
+                    Deadline.encode(due), stepList, photo = photo, urgent = urgent, home = home))
+                HomePresence.register(this)
                 Reminders.scheduleNext(this)
                 render()
             }
@@ -1990,6 +2047,10 @@ class MainActivity : AppCompatActivity() {
         view.addView(W.switchRow(this, "Comprovar com foto (IA)", photo,
             sub = if (Gemini.ready(this)) "Só fica feita com uma foto tirada na hora e aprovada pela IA. A foto não fica guardada."
                 else "Precisa da chave Gemini (Definições › Assistente). Sem ela, conta como sempre.") { photo = it })
+        // Onde se faz (pedido do David, 18 dez): uma tarefa de casa não se faz fora de casa.
+        var home = existing?.home == true
+        view.addView(W.switchRow(this, "Só em casa", home, sub = "Fora de casa, os avisos e o ecrã inteiro esperam que chegues e contam a partir daí." +
+                if (prefs.hasHome) "" else " Guarda primeiro a casa em Despertar › Definições matinais.") { home = it })
         // Passos de cada hora (pedido do David: não faz a mesma coisa duas vezes por dia).
         val timeSteps = times.map { it.steps.ifEmpty { existing?.steps.orEmpty() }.joinToString("\n") }.toMutableList()
         view.addView(Ui.text(this, "Cada hora tem os seus dias e os seus passos. Sem dias escolhidos, é só para hoje. " +
@@ -2068,7 +2129,9 @@ class MainActivity : AppCompatActivity() {
                 }.distinct()
                 val once = if (clean.any { it.days.isEmpty() }) java.time.LocalDate.now().toString() else ""
                 prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, clean, once,
-                    if (same) lists.firstOrNull().orEmpty() else emptyList(), photo = photo, urgent = existing?.urgent == true))
+                    if (same) lists.firstOrNull().orEmpty() else emptyList(), photo = photo, urgent = existing?.urgent == true,
+                    home = home))
+                HomePresence.register(this)
                 Reminders.scheduleNext(this); render()
             }
             .setNegativeButton("Cancelar", null)
@@ -2948,6 +3011,11 @@ class MainActivity : AppCompatActivity() {
 
             }
             2 -> {
+                page.addView(W.card(this, padV = 8) {
+                    addView(W.switchRow(context, "Avisar quando recebo pontos", prefs.pointsNoticeOn,
+                        help = "Uma notificação com os pontos que entraram e o saldo. Vai-se atualizando (não enche a " +
+                            "barra) e não aparece com o LOCK Down aberto.") { prefs.pointsNoticeOn = it })
+                })
                 autoSections(page)
                 page.addView(goodAppsSection())
                 page.addView(section("def:caseiro", "Treino caseiro", "${prefs.boxingMinutes} min · ${prefs.pushUps} flexões",
@@ -3096,7 +3164,7 @@ class MainActivity : AppCompatActivity() {
             REQ_LOCATION_GYM_ON -> if (Gym.hasForeground(this)) gymOn()
             REQ_LOCATION_CHECK -> render()
             REQ_LOCATION_HOME -> if (Gym.hasForeground(this)) saveHome()
-            REQ_BG_LOCATION -> { Gym.register(this); render() }
+            REQ_BG_LOCATION -> { Gym.register(this); HomePresence.register(this); render() }
             REQ_CAMERA -> render()
         }
     }

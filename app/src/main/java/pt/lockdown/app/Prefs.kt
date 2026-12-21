@@ -50,6 +50,8 @@ data class Mission(
     val photo: Boolean = false,
     /** Tarefa urgente: se não estiver feita, o despertador toca 4 h mais cedo (pedido do David, 18 dez). */
     val urgent: Boolean = false,
+    /** Só em casa (pedido do David, 18 dez): fora de casa, os avisos e o ecrã inteiro esperam que chegues. */
+    val home: Boolean = false,
 ) {
     /** Horas (minuto do dia) em que esta missão conta no dia [d]. */
     fun timesOn(d: LocalDate): List<Int> {
@@ -90,7 +92,8 @@ data class Mission(
         times.joinToString("/") { t -> t.days.sorted().joinToString(",") + "@" + t.minute +
             if (t.steps.isEmpty()) "" else "@" + t.steps.map { stepClean(it) }.filter { it.isNotEmpty() }.joinToString("^") }, once,
         steps.map { clean(it).replace("~", " ").trim() }.filter { it.isNotEmpty() }.joinToString("~"),
-        listOfNotNull(if (photo) "foto" else null, if (urgent) "urgente" else null).joinToString(",")).joinToString("|")
+        listOfNotNull(if (photo) "foto" else null, if (urgent) "urgente" else null, if (home) "casa" else null)
+            .joinToString(",")).joinToString("|")
 
     companion object {
         fun decode(s: String): Mission? {
@@ -108,7 +111,8 @@ data class Mission(
                             g.getOrNull(2)?.split('^')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList())
                     }, f[3], f.getOrNull(4)?.split('~')?.map { it.trim() }?.filter { it.isNotEmpty() } ?: emptyList(),
                     photo = f.getOrNull(5)?.split(',')?.contains("foto") == true,
-                    urgent = f.getOrNull(5)?.split(',')?.contains("urgente") == true)
+                    urgent = f.getOrNull(5)?.split(',')?.contains("urgente") == true,
+                    home = f.getOrNull(5)?.split(',')?.contains("casa") == true)
                 else -> null
             }
         }
@@ -188,6 +192,7 @@ data class PendingWorkout(val start: Long, val end: Long)
 
 /** Definições guardadas no telemóvel. */
 class Prefs(ctx: Context) {
+    private val app: Context = ctx.applicationContext
     private val p: SharedPreferences =
         ctx.applicationContext.getSharedPreferences("bloqueio", Context.MODE_PRIVATE)
 
@@ -324,6 +329,7 @@ class Prefs(ctx: Context) {
         put("pointsToday", before + points)
         put("totalPoints", totalPoints + points)
         addDay("pts", LocalDate.now(), points.toLong())
+        if (points > 0) try { PointsNotice.post(app, points) } catch (_: Exception) {} // "avisa-me que recebi pontos"
     }
     /** Presente (uma vez só): pontos para gastar, sem contar para o nível nem para os gráficos. */
     var giftTaken: Boolean
@@ -371,6 +377,10 @@ class Prefs(ctx: Context) {
     var healthSince: Long
         get() = long("healthSince")
         set(v) = put("healthSince", v)
+    /** Até onde já se procurou exercício sem treino registado (ver HealthSync.detectUntracked). */
+    var detectFrom: Long
+        get() = long("detetarDesde")
+        set(v) = put("detetarDesde", v)
     var lastHealthSync: Long
         get() = long("lastHealthSync")
         set(v) = put("lastHealthSync", v)
@@ -910,10 +920,30 @@ class Prefs(ctx: Context) {
     /** Desconto que ganhaste ao chegar a [level] (para a festa mostrar porquê). "pct|dias|esperado" */
     fun levelReward(level: Int): String? = str("levelReward$level")
     fun setLevelReward(level: Int, v: String) = put("levelReward$level", v)
-    /** Desconto (%) guardado para a próxima troca na loja. Fica o maior, até o usares. */
-    var couponPct: Int
-        get() = int("couponPct", 0)
-        set(v) = put("couponPct", v.coerceIn(0, 90))
+    /**
+     * Cupões de desconto guardados (pedido do David, 18 dez: acumulam, cada um dá para uma troca).
+     * Vêm dos níveis (até 25%) e da medalha "Sorte grande" (Master 50%, Grandmaster 75%, Godlike 100%).
+     */
+    var coupons: List<Int>
+        get() {
+            // Antes havia um só desconto ("couponPct"): passa a ser o primeiro cupão.
+            val old = int("couponPct", 0)
+            val list = (str("cupoes") ?: "").split(',').mapNotNull { it.trim().toIntOrNull() }.filter { it in 1..100 }
+            if (old > 0) { put("couponPct", 0); val l = (list + old).sortedDescending(); put("cupoes", l.joinToString(",")); return l }
+            return list.sortedDescending()
+        }
+        set(v) = put("cupoes", v.filter { it in 1..100 }.sortedDescending().joinToString(","))
+    fun addCoupon(pct: Int) { if (pct > 0) coupons = coupons + pct.coerceAtMost(100) }
+    /** Gasta um cupão de [pct]%. */
+    fun useCoupon(pct: Int) { val l = coupons.toMutableList(); if (l.remove(pct)) coupons = l }
+    /** Cupão escolhido para a próxima troca (o maior, se não escolheste outro). 0 = nenhum. */
+    val couponPct: Int
+        get() { val l = coupons; val sel = int("cupaoEscolhido", 0); return if (sel in l) sel else l.firstOrNull() ?: 0 }
+    fun chooseCoupon(pct: Int) = put("cupaoEscolhido", pct)
+    /** Ordem da loja: 0 = a tua, 1 = mais barato primeiro, 2 = mais caro primeiro. */
+    var shopSort: Int
+        get() = int("lojaOrdem", 0)
+        set(v) = put("lojaOrdem", v)
 
     /** Ideias da loja dadas pela IA: "nome|pontos" por linha. */
     var aiIdeas: List<Pair<String, Int>>
@@ -946,6 +976,9 @@ class Prefs(ctx: Context) {
     var levels2: Boolean
         get() = bool("niveis2", false)
         set(v) = put("niveis2", v)
+    var levels3: Boolean
+        get() = bool("niveis3", false)
+        set(v) = put("niveis3", v)
 
     var medals: Map<String, String>
         get() = (str("medals") ?: "").split(',').mapNotNull {
@@ -976,15 +1009,44 @@ class Prefs(ctx: Context) {
         set(v) = put("missions", v.joinToString(";") { it.encode() })
 
     fun saveMission(m: Mission) {
+        val before = occurrencesOn(LocalDate.now())
         val list = missions.toMutableList()
         val i = list.indexOfFirst { it.id == m.id }
-        if (i >= 0) list[i] = m else list.add(m)
+        if (i >= 0) list[i] = m else { list.add(m); markCreated(m.id) }
         // missões "só hoje" de dias que já passaram saem da lista
         val today = LocalDate.now().toString()
         missions = list.filter { !it.isOnce || it.isTodo || it.finishedOn?.let { f -> f.toString() >= today } ?: (it.once >= today) }.sortedBy { it.times.minOfOrNull { t -> t.minute } ?: 0 }
+        guardBonus(before)
     }
 
-    fun deleteMission(id: Int) { missions = missions.filter { it.id != id } }
+    fun deleteMission(id: Int) {
+        val before = occurrencesOn(LocalDate.now())
+        missions = missions.filter { it.id != id }
+        guardBonus(before)
+    }
+
+    /**
+     * Tirar (ou mudar) uma missão de hoje que ainda não estava feita faz perder o prémio de "todas feitas" de hoje
+     * (David, 21 dez: tirar e pôr tarefas dava pontos sem fim).
+     */
+    private fun guardBonus(before: List<Occ>) {
+        val today = LocalDate.now()
+        if (missionBonusDay == today.toString()) return
+        val after = occurrencesOn(today).map { it.key }.toSet()
+        // (uma tarefa acabada que voltas a desmarcar não conta: só estava hoje por estar feita)
+        if (before.any { !isDone(it, today) && it.key !in after && it.mission.finishedOn == null }) put("bonusPerdido", today.toString())
+    }
+    val bonusLostToday: Boolean get() = str("bonusPerdido") == LocalDate.now().toString()
+
+    /** Dia em que cada missão foi criada ("id=aaaa-mm-dd"; só os últimos dias). */
+    fun createdOn(id: Int): LocalDate? = (p.getStringSet("criadas", emptySet()) ?: emptySet())
+        .firstOrNull { it.substringBefore('=') == id.toString() }?.let { runCatching { LocalDate.parse(it.substringAfter('=')) }.getOrNull() }
+    private fun markCreated(id: Int) {
+        val cut = LocalDate.now().minusDays(7).toString()
+        val keep = (p.getStringSet("criadas", emptySet()) ?: emptySet()).filter { it.substringAfter('=') >= cut }.toMutableSet()
+        keep.add("$id=${LocalDate.now()}")
+        p.edit().putStringSet("criadas", keep).apply()
+    }
 
     /** Tarefas com prazo acabadas (para as estatísticas). */
     var todosDone: Int
@@ -1013,6 +1075,8 @@ class Prefs(ctx: Context) {
 
     /** Pontos já dados por cada coisa (missão, passo, a tempo), para os tirar se desmarcares. */
     private val given: Set<String> get() = p.getStringSet("ptsGiven", emptySet()) ?: emptySet()
+    /** Quantos registos de pontos começam por [prefix] e acabam em [suffix] (ex.: missões novas de hoje). */
+    fun givenCount(prefix: String, suffix: String): Int = given.count { val k = it.substringBeforeLast('='); k.startsWith(prefix) && k.endsWith(suffix) }
     fun givenFor(id: String): Int? = given.firstOrNull { it.substringBeforeLast('=') == id }?.substringAfterLast('=')?.toIntOrNull()
     fun setGiven(id: String, pts: Int?) {
         val cut = LocalDate.now().minusDays(70).toString()
@@ -1028,7 +1092,12 @@ class Prefs(ctx: Context) {
     var stepsTotal: Int
         get() = int("stepsTotal", 0)
         set(v) = put("stepsTotal", v)
-    fun newMissionId() = (missions.maxOfOrNull { it.id } ?: 0) + 1
+    /** Número novo, nunca reutilizado (um número de uma missão apagada trazia o "feito" e os pontos dela). */
+    fun newMissionId(): Int {
+        val id = maxOf(missions.maxOfOrNull { it.id } ?: 0, int("missaoSeq", 0)) + 1
+        put("missaoSeq", id)
+        return id
+    }
 
     /** Todas as vezes de todas as missões no dia [d], por hora. */
     fun occurrencesOn(d: LocalDate = LocalDate.now()): List<Occ> =
@@ -1229,6 +1298,18 @@ class Prefs(ctx: Context) {
         get() = java.lang.Double.longBitsToDouble(long("homeLon", java.lang.Double.doubleToLongBits(Double.NaN)))
         set(v) = put("homeLon", java.lang.Double.doubleToLongBits(v))
     val hasHome get() = !homeLat.isNaN() && !homeLon.isNaN()
+    /** Em casa? "in", "out" ou "" (não se sabe: as missões "só em casa" contam como sempre). */
+    var homeState: String
+        get() = str("casaEstado") ?: ""
+        set(v) = put("casaEstado", v)
+    /** Quando entraste ou saíste de casa pela última vez. */
+    var homeSince: Long
+        get() = long("casaDesde")
+        set(v) = put("casaDesde", v)
+    /** Avisar com uma notificação sempre que recebes pontos (pedido do David, 18 dez). */
+    var pointsNoticeOn: Boolean
+        get() = bool("avisoPontos", true)
+        set(v) = put("avisoPontos", v)
 
     companion object {
         const val CONTAS = "contas"

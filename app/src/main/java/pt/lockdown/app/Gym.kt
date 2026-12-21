@@ -282,3 +282,30 @@ object Notify {
         nm.notify((System.currentTimeMillis() % 100000).toInt() + 100, n)
     }
 }
+
+/**
+ * Aviso de pontos (pedido do David, 18 dez: "avisa-me que recebi pontos"): uma notificação só, que se vai
+ * atualizando, com o que entrou e o saldo. Com o LOCK Down aberto não aparece (já se vê no ecrã).
+ */
+object PointsNotice {
+    private const val ID = 4242
+    private const val CHANNEL = "pontos_v2"
+
+    fun post(ctx: Context, points: Int) {
+        val p = Prefs(ctx)
+        if (!p.pointsNoticeOn || BlockService.currentForeground == ctx.packageName) return
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        Channels.make(nm, NotificationChannel(CHANNEL, "Pontos ganhos", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(ctx, 43, Intent(ctx, MainActivity::class.java)
+            .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_TREINO), PendingIntent.FLAG_IMMUTABLE)
+        val n = Notification.Builder(ctx, CHANNEL)
+            .setSmallIcon(android.R.drawable.star_on)
+            .setContentTitle(Lang.t("+$points pontos"))
+            .setContentText(Lang.t("Hoje: +${p.pointsToday} · Para gastar: ${p.pointsBalance} (${p.bankMs / 60_000L} min)"))
+            .setOnlyAlertOnce(true) // várias seguidas: avisa uma vez e vai atualizando
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        try { nm.notify(ID, n) } catch (_: SecurityException) {}
+    }
+}

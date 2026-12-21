@@ -9,13 +9,13 @@ object Levels {
         "Titã", "Imortal")
 
     /**
-     * Pontos para passar do nível [level] ao seguinte: 3000 × nível^1,5 (arredondado a 500).
-     * Pedido do David (17 dez): no 1.º dia já ia no nível 3. Agora: nível 2 = 3000, nível 5 ≈ 51 mil,
-     * nível 10 ≈ 333 mil pontos no total (meses de trabalho).
+     * Pontos para passar do nível [level] ao seguinte: 15 000 × nível^1,5 (arredondado a 1000).
+     * David, 18 dez: "8500 para subir é muito pouco, em 2 dias estou no nível 2". Agora: nível 2 = 15 mil,
+     * nível 3 = mais 42 mil, nível 5 ≈ 255 mil no total, nível 10 ≈ 1,7 milhões (mais de um ano).
      */
     fun need(level: Int): Int {
         val l = level.coerceAtLeast(1).toDouble()
-        return ((3000 * Math.pow(l, 1.5) / 500).roundToInt() * 500).coerceAtLeast(3000)
+        return ((15_000 * Math.pow(l, 1.5) / 1000).roundToInt() * 1000).coerceAtLeast(15_000)
     }
 
     data class Info(val level: Int, val name: String, val into: Int, val needed: Int) {
@@ -32,21 +32,26 @@ object Levels {
 
 /**
  * Desconto na loja ao subir de nível (pedido do David, 17 dez): depende do tempo que demoraste.
- * Tempo esperado = pontos do nível ÷ o teu ritmo (média por dia dos últimos 14 dias, entre 300 e 1500).
- * No tempo esperado: 10%. Mais depressa: até 25%. Mais devagar: menos, mas nunca zero.
+ * Tempo esperado = pontos do nível ÷ o teu ritmo (média por dia desde que usas a app, até 14 dias; pelo menos 1000,
+ * o mínimo de um dia com as missões feitas). No tempo esperado: 10%. Duas vezes mais depressa: 25%. Mais devagar:
+ * menos, mas nunca zero. Antes os dias sem a app contavam como 0 e davam esperas de 22 dias (David, 18 dez).
  */
 object LevelDiscount {
     const val ON_TIME = 10
-    const val MIN_RATE = 300
-    const val MAX_RATE = 1500
+    const val MIN_RATE = 1000
+    const val MAX_RATE = 50_000
     private const val DAY_MS = 86_400_000.0
 
     data class Result(val percent: Int, val actualDays: Double, val expectedDays: Double)
 
     /** Pontos por dia esperados: a tua média dos 14 dias antes de hoje. */
     fun rate(daily: Map<LocalDate, Long>, today: LocalDate): Int {
-        val sum = (1L..14L).sumOf { (daily[today.minusDays(it)] ?: 0L).coerceAtLeast(0L) }
-        return (sum / 14).toInt().coerceIn(MIN_RATE, MAX_RATE)
+        // Só os dias desde o primeiro com pontos (os dias antes de teres a app não contam como zero).
+        val first = daily.filter { it.value > 0 }.keys.minOrNull() ?: return MIN_RATE
+        val days = (1L..14L).map { today.minusDays(it) }.filter { !it.isBefore(first) }
+        if (days.isEmpty()) return MIN_RATE
+        val sum = days.sumOf { (daily[it] ?: 0L).coerceAtLeast(0L) }
+        return (sum / days.size).toInt().coerceIn(MIN_RATE, MAX_RATE)
     }
 
     /** Dias esperados para chegar a [level] (vindo do anterior). */
@@ -117,6 +122,9 @@ object Medals {
     val TIERS = listOf("Plástico", "Madeira", "Bronze", "Prata", "Ouro", "Platina", "Esmeralda", "Rubi", "Diamante",
         "Master", "Grandmaster", "Godlike")
     val MAX = TIERS.size - 1
+    const val LUCK = "surpresa"
+    /** Cupão da medalha "Sorte grande" em cada grau: Master 50%, Grandmaster 75%, Godlike 100% (null = nenhum). */
+    fun luckCoupon(tier: Int): Int? = when (tier) { 9 -> 50; 10 -> 75; 11 -> 100; else -> null }
 
     private val STREAK = listOf(3, 7, 14, 21, 30, 45, 60, 90, 120, 180, 270, 365)
 
