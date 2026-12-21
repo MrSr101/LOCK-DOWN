@@ -69,7 +69,7 @@ object Gamify {
         }
         p.levelReached = lv
         val name = Levels.of(p.totalPoints).name
-        Notify.points(ctx, "Nível $lv · $name!", "Ganhaste ${last?.percent ?: best}% de desconto na próxima troca da loja.")
+        Notify.points(ctx, "Nível $lv · $name!", "Ganhaste ${last?.percent ?: 0}% de desconto na próxima troca da loja.")
         return true
     }
 

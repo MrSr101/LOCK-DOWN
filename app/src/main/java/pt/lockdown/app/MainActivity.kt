@@ -1808,7 +1808,10 @@ class MainActivity : AppCompatActivity() {
     private fun deleteTodo(o: Occ) {
         TDialog(this)
             .setTitle("Apagar a tarefa?")
-            .setMessage("\"${o.mission.name}\" sai da lista sem contar como feita (não dá pontos).")
+            .setMessage("\"${o.mission.name}\" sai da lista sem contar como feita (não dá pontos)." +
+                if (o.mission.timesOn(java.time.LocalDate.now()).isNotEmpty() && !prefs.isDone(o) &&
+                    prefs.missionBonusDay != java.time.LocalDate.now().toString())
+                    "\n\nÉ de hoje e ainda não está feita: perdes o prémio de todas feitas de hoje." else "")
             .setPositiveButton("Apagar") { _, _ ->
                 if (prefs.doKey == o.key) DoService.stop(this)
                 getSystemService(NotificationManager::class.java).cancel(Reminders.missionNotifId(o))

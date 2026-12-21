@@ -280,6 +280,8 @@ object Notify {
             .setAutoCancel(true)
             .build()
         nm.notify((System.currentTimeMillis() % 100000).toInt() + 100, n)
+        // Este aviso já diz o que ganhaste: o aviso geral de pontos sai (senão vinham dois para a mesma coisa).
+        try { nm.cancel(PointsNotice.ID) } catch (_: Exception) {}
     }
 }
 
@@ -288,7 +290,7 @@ object Notify {
  * atualizando, com o que entrou e o saldo. Com o LOCK Down aberto não aparece (já se vê no ecrã).
  */
 object PointsNotice {
-    private const val ID = 4242
+    const val ID = 4242
     private const val CHANNEL = "pontos_v2"
 
     fun post(ctx: Context, points: Int) {

@@ -133,6 +133,9 @@ class ProgressTest {
         assertEquals(15, LevelDiscount.of(3, 0L, (0.7 * e * day).toLong(), 300).percent)
         assertEquals(5, LevelDiscount.of(3, 0L, (1.2 * e * day).toLong(), 300).percent)
         assertEquals(2, LevelDiscount.of(3, 0L, (3 * e * day).toLong(), 300).percent)
+        assertEquals(0, LevelDiscount.price(300, 100))   // cupão Godlike: de graça
+        assertEquals(50, Medals.luckCoupon(9)); assertEquals(75, Medals.luckCoupon(10)); assertEquals(100, Medals.luckCoupon(11))
+        assertEquals(null, Medals.luckCoupon(8))
         assertEquals(270, LevelDiscount.price(300, 10))
         assertEquals(1, LevelDiscount.price(1, 10))
         assertEquals(300, LevelDiscount.price(300, 0))
