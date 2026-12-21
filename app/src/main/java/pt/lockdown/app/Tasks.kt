@@ -78,8 +78,8 @@ object Tasks {
                 }
             }
         } else if (!done) {
-            p.givenFor(id)?.let { p.losePoints(it, penalty = false); p.setGiven(id, null) }
-            m?.let { p.setGiven(nameId(it, key, day), null) }
+            // Só esta vez a tinha dado: o "já deu pontos hoje" sai com ela (senão apagar o registo de outra cópia dava pontos outra vez).
+            p.givenFor(id)?.let { p.losePoints(it, penalty = false); p.setGiven(id, null); m?.let { mm -> p.setGiven(nameId(mm, key, day), null) } }
             p.givenFor(onTimeId(key, day))?.let { p.losePoints(it, penalty = false); p.setGiven(onTimeId(key, day), null) }
         }
         val bonus = Reminders.setDone(ctx, key, day, done)

@@ -65,8 +65,11 @@ object HomePresence {
         if (inside) try { Reminders.tick(ctx) } catch (_: Exception) {}
     }
 
-    /** Estás fora de casa (e sabe-se)? */
-    fun away(p: Prefs) = p.homeState == "out"
+    /**
+     * Estás fora de casa (e sabe-se)? Fora há mais de 18 h já não se confia (GPS desligado, aviso perdido):
+     * as missões voltam a contar como sempre, para não ficarem esquecidas.
+     */
+    fun away(p: Prefs) = p.homeState == "out" && System.currentTimeMillis() - p.homeSince < 18 * 3_600_000L
 
     /**
      * Minuto a partir do qual a missão conta hoje: a hora dela ou, se for "só em casa", a hora a que chegaste

@@ -280,8 +280,8 @@ object Notify {
             .setAutoCancel(true)
             .build()
         nm.notify((System.currentTimeMillis() % 100000).toInt() + 100, n)
-        // Este aviso já diz o que ganhaste: o aviso geral de pontos sai (senão vinham dois para a mesma coisa).
-        try { nm.cancel(PointsNotice.ID) } catch (_: Exception) {}
+        // Este aviso já diz o que ganhaste: o aviso geral de pontos não sai (senão vinham dois para a mesma coisa).
+        PointsNotice.lastExplicit = System.currentTimeMillis()
     }
 }
 
@@ -292,10 +292,26 @@ object Notify {
 object PointsNotice {
     const val ID = 4242
     private const val CHANNEL = "pontos_v2"
+    private val main = android.os.Handler(android.os.Looper.getMainLooper())
+    /** Pontos à espera de aviso (vários seguidos saem num só: "+150 pontos" em vez de três avisos). */
+    @Volatile private var pending = 0
+    /** Última vez que saiu um aviso que já diz os pontos (treino, ginásio, outros dispositivos…). */
+    @Volatile var lastExplicit = 0L
 
     fun post(ctx: Context, points: Int) {
+        val app = ctx.applicationContext
+        if (!Prefs(app).pointsNoticeOn || BlockService.currentForeground == app.packageName) return
+        synchronized(this) { pending += points }
+        main.removeCallbacksAndMessages(null)
+        main.postDelayed({ show(app) }, 2_000)
+    }
+
+    private fun show(ctx: Context) {
+        val points = synchronized(this) { pending.also { pending = 0 } }
+        // Já saiu um aviso com estes pontos: não vem um segundo para a mesma coisa.
+        if (points <= 0 || System.currentTimeMillis() - lastExplicit < 6_000) return
         val p = Prefs(ctx)
-        if (!p.pointsNoticeOn || BlockService.currentForeground == ctx.packageName) return
+        if (BlockService.currentForeground == ctx.packageName) return
         val nm = ctx.getSystemService(NotificationManager::class.java)
         Channels.make(nm, NotificationChannel(CHANNEL, "Pontos ganhos", NotificationManager.IMPORTANCE_DEFAULT))
         val open = PendingIntent.getActivity(ctx, 43, Intent(ctx, MainActivity::class.java)
@@ -304,7 +320,6 @@ object PointsNotice {
             .setSmallIcon(android.R.drawable.star_on)
             .setContentTitle(Lang.t("+$points pontos"))
             .setContentText(Lang.t("Hoje: +${p.pointsToday} · Para gastar: ${p.pointsBalance} (${p.bankMs / 60_000L} min)"))
-            .setOnlyAlertOnce(true) // várias seguidas: avisa uma vez e vai atualizando
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()

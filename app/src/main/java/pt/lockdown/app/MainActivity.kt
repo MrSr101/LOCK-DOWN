@@ -912,6 +912,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** Missão "só em casa" guardada: liga o aviso de entrar/sair e pede a localização "sempre" se faltar. */
+    private fun homeMissionSaved(home: Boolean) {
+        HomePresence.register(this)
+        if (!home) return
+        if (!prefs.hasHome) Lang.toast(this, "Guarda a casa em Despertar › Definições matinais para isto funcionar.", Toast.LENGTH_LONG).show()
+        else if (!Gym.hasBackground(this)) requestPermissions(arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), REQ_BG_LOCATION)
+    }
+
     private fun saveHome() {
         Lang.toast(this, "A procurar a tua localização…", Toast.LENGTH_SHORT).show()
         FirstStep.setHome(this) { ok ->
@@ -1922,7 +1930,7 @@ class MainActivity : AppCompatActivity() {
                 val stepList = steps.text?.toString().orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(12)
                 prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, listOf(MTime(emptySet(), minute)),
                     Deadline.encode(due), stepList, photo = photo, urgent = urgent, home = home))
-                HomePresence.register(this)
+                homeMissionSaved(home)
                 Reminders.scheduleNext(this)
                 render()
             }
@@ -2134,7 +2142,7 @@ class MainActivity : AppCompatActivity() {
                 prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, clean, once,
                     if (same) lists.firstOrNull().orEmpty() else emptyList(), photo = photo, urgent = existing?.urgent == true,
                     home = home))
-                HomePresence.register(this)
+                homeMissionSaved(home)
                 Reminders.scheduleNext(this); render()
             }
             .setNegativeButton("Cancelar", null)

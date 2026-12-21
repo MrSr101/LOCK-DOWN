@@ -1032,9 +1032,10 @@ class Prefs(ctx: Context) {
     private fun guardBonus(before: List<Occ>) {
         val today = LocalDate.now()
         if (missionBonusDay == today.toString()) return
-        val after = occurrencesOn(today).map { it.key }.toSet()
+        // Mudar a hora para mais tarde hoje não conta: a missão continua hoje.
+        val after = occurrencesOn(today).map { it.mission.id }.toSet()
         // (uma tarefa acabada que voltas a desmarcar não conta: só estava hoje por estar feita)
-        if (before.any { !isDone(it, today) && it.key !in after && it.mission.finishedOn == null }) put("bonusPerdido", today.toString())
+        if (before.any { !isDone(it, today) && it.mission.id !in after && it.mission.finishedOn == null }) put("bonusPerdido", today.toString())
     }
     val bonusLostToday: Boolean get() = str("bonusPerdido") == LocalDate.now().toString()
 
