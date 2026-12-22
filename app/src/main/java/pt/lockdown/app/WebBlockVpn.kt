@@ -202,8 +202,21 @@ object WebBlock {
         cm.getLinkProperties(cm.activeNetwork)?.privateDnsServerName
     } catch (_: Exception) { null }
 
+    /**
+     * Outra VPN ligada (Tailscale, a do trabalho…)? O Android só deixa uma de cada vez: enquanto essa estiver ligada,
+     * o LOCK Down sai da frente (não fecha o navegador nem a tenta desligar).
+     */
+    fun otherVpn(ctx: Context): Boolean = !WebBlockVpn.running && try {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        @Suppress("DEPRECATION")
+        (cm.allNetworks.toList() + listOfNotNull(cm.activeNetwork)).any {
+            cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
+    } catch (_: Exception) { false }
+
     /** Porque é que o bloqueio de sites não está a funcionar agora (ou null se está). */
     fun problem(ctx: Context): String? = when {
+        otherVpn(ctx) -> "outra"
         !WebBlockVpn.running -> "vpn"
         privateDnsName(ctx) != null -> "dns"
         else -> null

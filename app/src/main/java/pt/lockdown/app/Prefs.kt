@@ -379,8 +379,8 @@ class Prefs(ctx: Context) {
         set(v) = put("healthSince", v)
     /** Até onde já se procurou exercício sem treino registado (ver HealthSync.detectUntracked). */
     var detectFrom: Long
-        get() = long("detetarDesde")
-        set(v) = put("detetarDesde", v)
+        get() = long("detetarDesde2") // (2: recomeça para olhar os 7 dias)
+        set(v) = put("detetarDesde2", v)
     var lastHealthSync: Long
         get() = long("lastHealthSync")
         set(v) = put("lastHealthSync", v)
@@ -454,7 +454,7 @@ class Prefs(ctx: Context) {
             else Credit(f[0].toLongOrNull() ?: return@mapNotNull null, f[1].toLongOrNull() ?: return@mapNotNull null,
                 f[2].toIntOrNull() ?: return@mapNotNull null)
         }
-        set(v) = put("credits", v.takeLast(30).joinToString(";") { "${it.start}:${it.end}:${it.points}" })
+        set(v) = put("credits", v.takeLast(120).joinToString(";") { "${it.start}:${it.end}:${it.points}" })
 
     fun addCredit(start: Long, end: Long, points: Int) { credits = credits + Credit(start, end, points) }
 
@@ -705,10 +705,13 @@ class Prefs(ctx: Context) {
 
     // ---------- Sites no navegador ----------
 
-    /** Fechar no navegador os sites das apps bloqueadas (VPN só no telemóvel). Desligar só conta amanhã. */
+    /**
+     * Fechar no navegador os sites das apps bloqueadas (VPN só no telemóvel). Desligar conta logo (David, 22 dez:
+     * precisa de tirar a VPN para o Android Auto e o Tailscale).
+     */
     var webBlock: Boolean
         get() = effective("webBlock", 0) == 1
-        set(v) = changeIf("webBlock", 0, if (v) 1 else 0) { new, old -> new >= old }
+        set(v) = p.edit().putInt("webBlock", if (v) 1 else 0).remove("webBlockNext").remove("webBlockDay").apply()
 
     // ---------- Ecrã inteiro das missões em atraso ----------
 

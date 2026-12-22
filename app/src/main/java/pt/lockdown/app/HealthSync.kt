@@ -105,6 +105,61 @@ object HealthSync {
     private const val REST_KCAL_PER_MIN = 1.2
 
     private const val PENDING_MAX_MS = 24 * 60 * 60_000L
+    /** Até quantos dias para trás se vão buscar treinos e esforço (a Google Health às vezes atrasa-se dias). */
+    const val LOOKBACK_DAYS = 7L
+
+    /** Nome do treino quando a app não lhe deu título (ex.: a Google Health manda só o tipo). */
+    fun typeName(type: Int): String = when (type) {
+        ExerciseSessionRecord.EXERCISE_TYPE_SOCCER -> "Futebol"
+        ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL -> "Corrida"
+        ExerciseSessionRecord.EXERCISE_TYPE_WALKING -> "Caminhada"
+        ExerciseSessionRecord.EXERCISE_TYPE_HIKING -> "Caminhada na natureza"
+        ExerciseSessionRecord.EXERCISE_TYPE_BIKING, ExerciseSessionRecord.EXERCISE_TYPE_BIKING_STATIONARY -> "Bicicleta"
+        ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING, ExerciseSessionRecord.EXERCISE_TYPE_WEIGHTLIFTING -> "Musculação"
+        ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_POOL, ExerciseSessionRecord.EXERCISE_TYPE_SWIMMING_OPEN_WATER -> "Natação"
+        ExerciseSessionRecord.EXERCISE_TYPE_HIGH_INTENSITY_INTERVAL_TRAINING -> "HIIT"
+        ExerciseSessionRecord.EXERCISE_TYPE_BASKETBALL -> "Basquetebol"
+        ExerciseSessionRecord.EXERCISE_TYPE_TENNIS -> "Ténis"
+        ExerciseSessionRecord.EXERCISE_TYPE_YOGA -> "Ioga"
+        else -> "Treino"
+    }
+
+    /**
+     * O que chegou da Google Health / Health Connect nos últimos [LOOKBACK_DAYS] dias, dia a dia: calorias e treinos.
+     * Para ver porque é que um treino não contou (pedido do David, 22 dez: "melhorar a ligação à Google Health").
+     */
+    suspend fun report(ctx: Context): String {
+        val client = HealthConnectClient.getOrCreate(ctx)
+        val zone = java.time.ZoneId.systemDefault()
+        val today = java.time.LocalDate.now()
+        val dayFmt = java.time.format.DateTimeFormatter.ofPattern("EEE d/M", java.util.Locale.forLanguageTag("pt-PT"))
+        val hm = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+        val out = StringBuilder()
+        val bg = try { BACKGROUND in client.permissionController.getGrantedPermissions() } catch (_: Exception) { false }
+        if (!bg) out.append("⚠️ Sem leitura em segundo plano: só atualiza com o LOCK Down aberto.\n\n")
+        for (k in 0 until LOOKBACK_DAYS.toInt()) {
+            val d = today.minusDays(k.toLong())
+            val from = d.atStartOfDay(zone).toInstant(); val to = d.plusDays(1).atStartOfDay(zone).toInstant()
+            val agg = client.aggregate(AggregateRequest(
+                setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TotalCaloriesBurnedRecord.ENERGY_TOTAL),
+                TimeRangeFilter.between(from, to)))
+            val total = agg[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories?.toInt()
+            val active = agg[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories?.toInt()
+            out.append(d.format(dayFmt)).append(": ")
+                .append(if (total == null && active == null) "sem calorias" else
+                    listOfNotNull(total?.let { "$it kcal no total" }, active?.let { "$it ativas" }).joinToString(" · "))
+                .append('\n')
+            val sessions = client.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class, TimeRangeFilter.between(from, to))).records
+            for (s in sessions.sortedBy { it.startTime }) {
+                val min = Duration.between(s.startTime, s.endTime).toMinutes()
+                val app = BlockScreen.appName(ctx, s.metadata.dataOrigin.packageName)
+                val hand = if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) " · escrito à mão" else ""
+                out.append("   ${s.startTime.atZone(zone).format(hm)} ${s.title ?: typeName(s.exerciseType)} · $min min · $app$hand\n")
+            }
+            if (sessions.isEmpty()) out.append("   sem treinos gravados\n")
+        }
+        return out.toString().trim()
+    }
 
     /** how: "kcal" (pelas calorias), "min" (por minuto, sem calorias) ou "medita". */
     data class Workout(val title: String, val kcal: Int, val points: Int, val app: String? = null,
@@ -142,8 +197,9 @@ object HealthSync {
         val prefs = Prefs(ctx)
         val client = HealthConnectClient.getOrCreate(ctx)
         val now = Instant.now()
-        // Só contam treinos acabados depois de ligares o Health Connect (no máximo 3 dias para trás).
-        val since = maxOf(Instant.ofEpochMilli(prefs.healthSince), now.minus(Duration.ofDays(3)))
+        // Só contam treinos acabados depois de ligares o Health Connect (no máximo 7 dias para trás: a Google Health
+        // às vezes só sincroniza dias depois).
+        val since = maxOf(Instant.ofEpochMilli(prefs.healthSince), now.minus(Duration.ofDays(LOOKBACK_DAYS)))
         val sessions = client.readRecords(
             ReadRecordsRequest(ExerciseSessionRecord::class, TimeRangeFilter.between(since, now))
         ).records
@@ -161,7 +217,7 @@ object HealthSync {
             if (s.endTime.isBefore(since)) continue
             val minutes = Duration.between(s.startTime, s.endTime).toMinutes().toInt()
             val app = BlockScreen.appName(ctx, s.metadata.dataOrigin.packageName).takeIf { it != "Esta app" }
-            val title0 = s.title ?: "Treino"
+            val title0 = s.title ?: typeName(s.exerciseType)
             if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) {
                 // Escrito à mão (ex.: futebol registado depois do jogo): conta pelas calorias que o relógio mediu
                 // nesse período, nunca pelo que foi escrito (David, 20 dez: 1 h de futebol, 1000 kcal e nada).
@@ -200,7 +256,7 @@ object HealthSync {
             val points = (earned - already).coerceAtLeast(0)
             if (points > 0) { prefs.addPoints(points); prefs.addCredit(from, to, points) }
             prefs.markWorkout(to)
-            val title = s.title ?: "Treino"
+            val title = s.title ?: typeName(s.exerciseType)
             prefs.addRecentWorkout(to, title, app, points, minutes, how)
             result += Workout(title, kcal, points, app, minutes, how)
         }
@@ -262,9 +318,17 @@ object HealthSync {
         // Só fatias com 3 h e já com dados do relógio depois delas (a Fitbit sincroniza aos bocados).
         val to = align(now.minus(Duration.ofHours(3)))
         if (!to.isAfter(from) || !hasDataUntil(client, to)) return emptyList()
-        val groups = client.aggregateGroupByDuration(AggregateGroupByDurationRequest(
-            setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TotalCaloriesBurnedRecord.ENERGY_TOTAL),
-            TimeRangeFilter.between(from, to), slice)).sortedBy { it.startTime }
+        // Aos bocados de um dia (pedidos mais pequenos ao Health Connect).
+        val all = mutableListOf<androidx.health.connect.client.aggregate.AggregationResultGroupedByDuration>()
+        var a = from
+        while (a.isBefore(to)) {
+            val b = minOf(a.plus(Duration.ofDays(1)), to)
+            all += client.aggregateGroupByDuration(AggregateGroupByDurationRequest(
+                setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TotalCaloriesBurnedRecord.ENERGY_TOTAL),
+                TimeRangeFilter.between(a, b), slice))
+            a = b
+        }
+        val groups = all.sortedBy { it.startTime }
         val active = groups.map { g ->
             val a = g.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
             val t = g.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories

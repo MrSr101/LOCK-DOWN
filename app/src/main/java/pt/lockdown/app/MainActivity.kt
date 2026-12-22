@@ -472,7 +472,19 @@ class MainActivity : AppCompatActivity() {
                         "Meditação: ${HealthSync.mindToday(prefs)} de ${HealthSync.MIND_MAX_PER_DAY} min hoje"))
                     else addView(W.button(context, "Ligar a meditação (Headspace, Calm)", outlined = true) { requestHealth() })
                 }
+                if (healthInfo?.background == false) {
+                    addView(W.statusDot(context, false, "Ler em segundo plano (sem isto só atualiza com a app aberta)"))
+                    addView(W.button(context, "Permitir ler em segundo plano") { requestHealth() })
+                }
                 addView(W.button(context, "Atualizar agora", outlined = true) { syncHealth(true) })
+                // O que a Google Health mandou, dia a dia (para ver porque é que um treino não contou).
+                addView(W.button(context, "Ver o que chegou (7 dias)", outlined = true) {
+                    scope.launch {
+                        val text = try { HealthSync.report(this@MainActivity) } catch (e: Exception) { "Não consegui ler: ${e.message}" }
+                        TDialog(this@MainActivity).setTitle("Google Health · 7 dias").setMessage(text)
+                            .setPositiveButton("OK", null).show()
+                    }
+                })
                 // De que app veio cada treino (pedido do David, 18 dez).
                 val recent = prefs.recentWorkouts.reversed().take(5).mapNotNull { l ->
                     val f = l.split('|'); if (f.size < 6) return@mapNotNull null
@@ -2295,6 +2307,7 @@ class MainActivity : AppCompatActivity() {
         val problem = if (on) WebBlock.problem(this) else null
         val summary = when {
             !on -> "Desligado"
+            problem == "outra" -> "Outra VPN ligada"
             problem == "vpn" -> "VPN desligada"
             problem == "dns" -> "Muda o DNS privado"
             else -> "Ligado"
@@ -2305,17 +2318,17 @@ class MainActivity : AppCompatActivity() {
     private fun LinearLayout.webBody(on: Boolean) {
         addView(W.switchRow(context, "Também no navegador", on) { v ->
             if (v) startActivity(Intent(context, WebBlockActivity::class.java))
-            else { prefs.webBlock = false; render() }
+            else { prefs.webBlock = false; WebBlock.stop(context); render() }
         })
-        val pend = prefs.pending("webBlock")
         addView(W.body(context, when {
-            on && pend == 0 -> "Desliga amanhã."
-            !on -> "Desligado: o instagram.com e os outros ainda abrem no navegador."
+            !on -> "Desligado: sem VPN (o Android Auto e o Tailscale ficam livres). O instagram.com e os outros abrem no navegador."
+            WebBlock.problem(context) == "outra" -> "Outra VPN está ligada (ex.: Tailscale). O Android só deixa uma: enquanto essa " +
+                "estiver ligada, os sites não fecham no navegador. As apps continuam bloqueadas."
             WebBlock.problem(context) == "vpn" -> "Ligado, mas a VPN caiu: o navegador fica fechado até voltar. Toca no botão para ligar."
             WebBlock.problem(context) == "dns" -> "O DNS privado tem um nome: muda-o para Automático, senão os sites não fecham."
             else -> "Ligado ✓"
         }, muted = true))
-        if (on && !WebBlockVpn.running) addView(W.button(context, "Ligar outra vez", outlined = true) {
+        if (on && !WebBlockVpn.running && !WebBlock.otherVpn(context)) addView(W.button(context, "Ligar outra vez", outlined = true) {
             startActivity(Intent(context, WebBlockActivity::class.java))
         })
     }
@@ -3246,8 +3259,8 @@ class MainActivity : AppCompatActivity() {
             "instagram.com, facebook.com, tiktok.com. No navegador ficam sempre fechados; para usar, abre a app, que conta os minutos.\n\n" +
             "Como funciona: uma VPN que fica só dentro do telemóvel e só vê os nomes dos sites (o DNS). O resto da internet " +
             "não passa pela app e nada é enviado para lado nenhum. O Android pede autorização uma vez.\n\n" +
-            "Se a VPN for desligada (ou outra VPN a substituir), o navegador fica fechado até a voltares a ligar. " +
-            "Desligar aqui só conta amanhã."
+            "Se a VPN for desligada, o navegador fica fechado até a voltares a ligar. Com outra VPN ligada (ex.: Tailscale) " +
+            "o LOCK Down sai da frente. Desligar aqui conta logo e tira a VPN."
         private const val HELP_TODO = "Tarefas para fazer uma vez, com prazo: hoje, amanhã, esta semana (até domingo), " +
             "este mês ou um dia à escolha.\n\n" +
             "Até ao prazo: um aviso por dia, à hora que escolheste (\"Fazes hoje?\"). No dia do prazo (e depois, se " +

@@ -239,7 +239,7 @@ class BlockService : Service() {
         }
         // Bloqueio de sites ligado mas sem funcionar (VPN desligada, DNS privado com nome): o navegador fica fechado.
         if (verdict == BlockRules.Verdict.ALLOWED && fg != null && !prefs.paused && !prefs.vacationToday && prefs.webBlock &&
-            (!WebBlockVpn.running || webDnsBypass) && fg in WebBlock.browsers(this)) verdict = BlockRules.Verdict.WEB
+            ((!WebBlockVpn.running && !webOtherVpn) || webDnsBypass) && fg in WebBlock.browsers(this)) verdict = BlockRules.Verdict.WEB
         // Pausa obrigatória depois de X minutos seguidos nas apps marcadas (mesmo com minutos no banco).
         if ((verdict == BlockRules.Verdict.SPENDING || verdict == BlockRules.Verdict.PASS) &&
             prefs.sessionLimit > 0 && Session.onBreak(prefs.session, now)) verdict = BlockRules.Verdict.BREAK
@@ -317,7 +317,10 @@ class BlockService : Service() {
         }
         if (!on && WebBlockVpn.running) WebBlock.stop(this)
         webDnsBypass = on && WebBlock.privateDnsName(this) != null
+        // Outra VPN (ex.: Tailscale para o PC): o navegador não fica fechado por a nossa estar desligada.
+        webOtherVpn = on && WebBlock.otherVpn(this)
     }
+    @Volatile private var webOtherVpn = false
 
     private var overdueAt = 0L
     private var overdueOcc: Occ? = null
