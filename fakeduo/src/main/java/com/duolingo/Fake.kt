@@ -37,6 +37,37 @@ class LessonActivity : Activity() {
     }
 }
 
+/**
+ * Como a Google Health no dia do futebol do David: calorias totais de 15 em 15 min das últimas 26 h, com um jogo (e
+ * intervalo) há 20 h SEM treino gravado, e há 10 h um treino escrito à mão com esforço medido.
+ */
+fun FitActivity.football(tv: TextView) {
+    MainScope().launch {
+        try {
+            val q = 15 * 60_000L
+            val base = System.currentTimeMillis() / q * q
+            val rule = ZoneId.systemDefault().rules
+            val meta = Metadata.autoRecorded(Device(type = Device.TYPE_FITNESS_BAND))
+            val game = listOf(60, 268, 268, 40, 268, 268, 50) // aquecimento, 1.ª parte, intervalo, 2.ª parte, fim
+            val recs = (1..104).map { k ->
+                val a = Instant.ofEpochMilli(base - k * q); val b = Instant.ofEpochMilli(base - (k - 1) * q)
+                val kcal = game.getOrNull(80 - k) ?: if (k in 38..40) 118 else 18
+                TotalCaloriesBurnedRecord(startTime = a, startZoneOffset = rule.getOffset(a), endTime = b, endZoneOffset = rule.getOffset(b),
+                    energy = Energy.kilocalories(kcal.toDouble()), metadata = meta)
+            }
+            val a = Instant.ofEpochMilli(base - 40 * q); val b = Instant.ofEpochMilli(base - 37 * q)
+            val hand = ExerciseSessionRecord(startTime = a, startZoneOffset = rule.getOffset(a), endTime = b, endZoneOffset = rule.getOffset(b),
+                metadata = Metadata.manualEntry(), exerciseType = ExerciseSessionRecord.EXERCISE_TYPE_SOCCER)
+            HealthConnectClient.getOrCreate(this@football).insertRecords(recs + hand)
+            Log.i("FAKEFIT", "FUTEBOL GRAVADO")
+            tv.text = "Gravado"
+        } catch (e: Throwable) {
+            Log.e("FAKEFIT", "FALHOU", e)
+            tv.text = "Falhou: $e"
+        }
+    }
+}
+
 /** Grava um treino com calorias no Health Connect, como a Fitbit (gravado pelo relógio, não à mão). */
 class FitActivity : Activity() {
     override fun onCreate(b: Bundle?) {
@@ -45,6 +76,7 @@ class FitActivity : Activity() {
         setContentView(tv)
         val since = intent.getLongExtra("desde", 0L)
         val kcal = intent.getIntExtra("kcal", 250).toDouble()
+        if (intent.getBooleanExtra("futebol", false)) { football(tv); return }
         MainScope().launch {
             try {
                 val now = System.currentTimeMillis()

@@ -76,6 +76,7 @@ def close_dialogs():
 
 
 SCREEN = [0, 0]
+PARTE = os.environ.get("PARTE", "")  # "pontos" ou "ecras": as duas metades correm ao mesmo tempo
 
 
 def screen():
@@ -445,6 +446,82 @@ def health():
            f"saldo {b0} → {b1} · última leitura {p.get('lastHealthSync')} · erro {p.get('healthError')}")
 
 
+def football():
+    """Futebol sem treino gravado (só calorias) + treino escrito à mão: contam pelo que o relógio mediu, uma vez."""
+    since = device_ms() - 3 * 86_400_000
+    edit_prefs("bloqueio", {"healthSince": ("long", since), "detetarDesde3": ("long", 0)})
+    sh("am", "start", "-n", "com.duolingo/.FitActivity", "--ez", "futebol", "true")
+    time.sleep(8)
+    print(adb("logcat", "-d", "-s", "FAKEFIT"), flush=True)
+    sh("input", "keyevent", "3")
+    b0 = bank()
+    start(3, 0, "p-futebol")
+    time.sleep(12)
+    b1 = bank()
+    p = read_prefs()
+    # jogo: 4x250 + 42 + 22 + 32 = 1096; à mão: 3x100 = 300
+    result("Futebol sem treino gravado + treino à mão = ~1396 pontos, sem repetir", 1330 <= b1 - b0 <= 1460,
+           f"saldo {b0} → {b1} · erro {p.get('healthError')} · {p.get('treinosRecentes')}")
+    start(4, 2, "p-futebol-def")
+    head = find(lambda n: "Relógio e apps" in n.get("content-desc", "") and "abrir" in n.get("content-desc", ""), scroll=3)
+    if head is not None:
+        tap(head)
+    tap_node(by_text("Ver o que chegou (7 dias)", scroll=4), 8)
+    t = " | ".join(texts())
+    screenshot("p-futebol-relatorio")
+    emit("p-futebol-relatorio")
+    result("Ver o que chegou: mostra o esforço do futebol", "esforço" in t and "escrito à mão" in t, t[:700])
+    tap_node(by_text("OK"))
+    tap_node(find(lambda n: n.get("text", "") == "Falta um treino?", scroll=2), 3)
+    screenshot("p-futebol-falta")
+    emit("p-futebol-falta")
+    tap_node(by_text("Ver o que o relógio mediu"), 8)
+    t = " | ".join(texts())
+    result("Falta um treino?: responde", "Não contou" in t or "Contou" in t, t[:300])
+    b2 = bank()
+    start(3, 0, "p-futebol-2")
+    time.sleep(8)
+    result("Futebol: ler outra vez não dá pontos a dobrar", bank() - b2 <= 5, f"saldo {b2} → {bank()}")
+
+
+def duolingo_minutes():
+    start(4, 2, "p-duo-min")
+    head = find(lambda n: n.get("content-desc", "").startswith("Duolingo") and "abrir" in n.get("content-desc", ""), scroll=5)
+    if head is not None:
+        tap(head)
+    row = by_text("Minutos por dia", scroll=2)
+    if row is None:
+        result("Duolingo: baixar de 10 para 9 conta logo", False, "não encontrei a linha")
+        return
+    y = center(row)[1]
+    minus = min((n for n in nodes(dump()) if n.get("text", "") == "−"), key=lambda n: abs(center(n)[1] - y))
+    tap(minus, 2)
+    p = read_prefs()
+    result("Duolingo: baixar de 10 para 9 conta logo", p.get("duoMin") == "9" and "duoMinNext" not in p,
+           f"duoMin={p.get('duoMin')} amanhã={p.get('duoMinNext')}")
+
+
+def vpn():
+    def switch():
+        row = by_text("VPN dos sites", scroll=6)
+        if row is None:
+            return None
+        y = center(row)[1]
+        sw = [n for n in nodes(dump()) if n.get("class", "").endswith("Switch")]
+        return min(sw, key=lambda n: abs(center(n)[1] - y)) if sw else None
+    start(2, None, "p-vpn")
+    tap_node(switch(), 4)
+    ok = find(lambda n: n.get("resource-id", "") == "android:id/button1")
+    tap_node(ok, 6)
+    screenshot("p-vpn-on")
+    emit("p-vpn-on")
+    on = read_prefs().get("webBlock"), "tun" in sh("ip", "link")
+    start(2, None, "p-vpn-2")
+    tap_node(switch(), 4)
+    off = read_prefs().get("webBlock"), "tun" in sh("ip", "link")
+    result("VPN: um só interruptor liga e desliga", on == ("1", True) and off == ("0", False), f"ligada={on} desligada={off}")
+
+
 SUMMARY = ("O livro comeca com o Joao a chegar a uma aldeia pequena perto do mar. Ele procura o irmao que "
            "desapareceu ha muitos anos e fala com a velha dona da pensao. Ela conta que o irmao trabalhava no porto "
            "e que tinha medo de alguma coisa que viu no barco do pai.")
@@ -616,7 +693,7 @@ def points_tests():
     # O ecrã inteiro das missões tapava o Duolingo falso: desligado só no teste.
     edit_prefs("bloqueio", {"coverDelay": ("int", -1)})
     for name, f in [("presente", gift), ("agua", water), ("loja", shop), ("ginasio", gym), ("leitura", reading),
-                    ("dispositivos", relay), ("temporizador", timer), ("duolingo", duolingo), ("relogio", health), ("diagnostico", diagnostics),
+                    ("dispositivos", relay), ("temporizador", timer), ("duolingo", duolingo), ("relogio", health), ("futebol", football), ("duo_min", duolingo_minutes), ("vpn", vpn), ("diagnostico", diagnostics),
                     ("ligacao_local", local_link), ("idioma", language)]:
         print(f"== pontos: {name}", flush=True)
         try:
@@ -642,7 +719,7 @@ def main():
     if len(sys.argv) > 2:
         print(adb("install", "-r", "-g", sys.argv[2]), flush=True)
         for perm in ["READ_EXERCISE", "READ_ACTIVE_CALORIES_BURNED", "READ_TOTAL_CALORIES_BURNED",
-                     "READ_HEALTH_DATA_IN_BACKGROUND", "READ_SLEEP"]:
+                     "READ_HEALTH_DATA_IN_BACKGROUND", "READ_SLEEP", "READ_HEART_RATE"]:
             print(perm, sh("pm", "grant", PKG, "android.permission.health." + perm).strip(), flush=True)
         for perm in ["WRITE_EXERCISE", "WRITE_ACTIVE_CALORIES_BURNED", "WRITE_TOTAL_CALORIES_BURNED"]:
             print(perm, sh("pm", "grant", "com.duolingo", "android.permission.health." + perm).strip(), flush=True)
@@ -658,7 +735,8 @@ def main():
     except Exception as ex:
         result("Primeira abertura guiada", False, f"o teste falhou: {ex!r}")
         edit_prefs("bloqueio", {"onboarded": ("boolean", "true")})
-    points_tests()
+    if PARTE != "ecras":
+        points_tests()
     # separadores principais: 1 Despertar, 2 Bloquear, 3 Treino, 5 Missões, 4 Definições
     plan = [
         (1, [0, 1, 2], "despertar"),
@@ -667,6 +745,8 @@ def main():
         (5, [None], "missoes"),
         (4, list(range(0, 11)), "definicoes"),
     ]
+    if PARTE == "pontos":
+        plan = []
     for tab, sections, name in plan:
         for s in sections:
             label = f"{name}-{s}" if s is not None else name

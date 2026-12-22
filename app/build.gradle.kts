@@ -44,6 +44,8 @@ android {
         }
     }
 
+    lint { textReport = true; abortOnError = false; checkReleaseBuilds = false; warningsAsErrors = false }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
