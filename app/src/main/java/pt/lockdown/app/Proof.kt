@@ -89,9 +89,7 @@ object Proof {
 
     /** Foto aprovada: marca a missão (com o temporizador, se estava a correr) e devolve o texto dos pontos. */
     fun complete(ctx: Context, key: String, day: LocalDate): String? {
-        val p = Prefs(ctx)
-        val text = if (p.doRunning && p.doKey == key) DoService.complete(ctx)
-            else Tasks.setMissionDone(ctx, key, day, true).text()
+        val text = Tasks.finish(ctx, key, day)
         try { BlockService.refreshOverdue() } catch (_: Exception) {}
         try { BlockService.start(ctx) } catch (_: Exception) {}
         return text

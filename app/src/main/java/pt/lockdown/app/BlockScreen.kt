@@ -320,8 +320,7 @@ object BlockScreen {
         }
         if (o != null) {
             val today = java.time.LocalDate.now()
-            val msg = if (p.doRunning && p.doKey == o.key) DoService.complete(ctx)
-                else Tasks.setMissionDone(ctx, o.key, today, true).text()
+            val msg = Tasks.finish(ctx, o.key, today)
             Lang.toast(ctx, "Boa! ${o.mission.name} feita. ${msg.orEmpty()}".trim(), Toast.LENGTH_LONG).show()
         }
         BlockService.refreshOverdue()

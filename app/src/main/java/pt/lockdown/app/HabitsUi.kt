@@ -31,9 +31,10 @@ import java.time.ZoneId
 object Habits {
     private const val CH_WATER = "agua_v2"
     private const val CH_HABITS = "habitos_v2"
-    private const val ID_WATER = 60
-    private const val ID_PLAN = 61
-    private const val ID_CRAVING = 62
+    // (60 a 62 são dos lembretes: com números iguais, a água tirava a "Hora de deitar")
+    private const val ID_WATER = 160
+    private const val ID_PLAN = 161
+    private const val ID_CRAVING = 162
 
     private fun ms(t: LocalDateTime) = t.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
@@ -144,12 +145,9 @@ object Habits {
         val p = Prefs(ctx)
         p.setPlan3Done(i, done)
         val id = "p3:${p.plan3Day}#$i"
-        return if (done && p.givenFor(id) == null) {
+        return if (done && p.givenFor(id) == null && !p.pointsFrozen) {
             p.setGiven(id, Plan3.POINTS); p.addPoints(Plan3.POINTS); Plan3.POINTS
-        } else if (!done) {
-            val g = p.givenFor(id) ?: return 0
-            p.losePoints(g, penalty = false); p.setGiven(id, null); -g
-        } else 0
+        } else if (!done) -Tasks.takeBack(p, id) else 0
     }
 
     // ---------- Desafios da semana ----------
@@ -278,8 +276,7 @@ class CravingActivity : Activity() {
         p.addDay("pausaComer", today, 1)
         p.addDay(if (boredom) "tedio" else "fome", today, 1)
         p.cravingUntil = 0
-        val pts = if (count < Craving.MAX_PER_DAY) Craving.POINTS else 0
-        if (pts > 0) p.addPoints(pts)
+        val pts = if (count < Craving.MAX_PER_DAY) p.grant(Craving.POINTS) else 0
         val extra = if (pts > 0) " +$pts pontos por teres feito a pausa." else ""
         page {
             addView(Ui.text(context, if (boredom) "Boa, reparaste! 👏" else "Então come com calma 🙂", 26f, bold = true))

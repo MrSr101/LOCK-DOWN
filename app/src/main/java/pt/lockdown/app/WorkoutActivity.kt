@@ -25,6 +25,8 @@ class WorkoutActivity : Activity() {
     private data class Step(val name: String, val target: String, val minutes: Int = 0, var done: Boolean = false)
     private var steps = listOf<Step>()
     private var startedAt = 0L
+    /** Quando acaba o tempo do passo com minutos (0 = parado). */
+    private var timerEnd = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -39,7 +41,18 @@ class WorkoutActivity : Activity() {
             if (prefs.sitUps > 0) add(Step("Abdominais", "${prefs.sitUps}"))
             if (prefs.homeSquats > 0) add(Step("Agachamentos", "${prefs.homeSquats}"))
         }
-        showIntro()
+        // O Android fechou este ecrã enquanto estavas na Fitbit: continua onde ias, com a hora de início certa.
+        startedAt = savedInstanceState?.getLong("inicio") ?: 0L
+        timerEnd = savedInstanceState?.getLong("fimTempo") ?: 0L
+        savedInstanceState?.getBooleanArray("feitos")?.forEachIndexed { i, d -> steps.getOrNull(i)?.done = d }
+        if (startedAt > 0L) showSteps() else showIntro()
+    }
+
+    override fun onSaveInstanceState(out: Bundle) {
+        super.onSaveInstanceState(out)
+        out.putLong("inicio", startedAt)
+        out.putLong("fimTempo", timerEnd)
+        out.putBooleanArray("feitos", steps.map { it.done }.toBooleanArray())
     }
 
     private fun showIntro() {
@@ -102,21 +115,25 @@ class WorkoutActivity : Activity() {
 
     private fun timerButton(s: Step): MaterialButton {
         val b = W.button(this, "Começar ${s.minutes}:00", R.drawable.ic_timer) {}
-        b.setOnClickListener {
+        fun run(ms: Long) {
             b.isEnabled = false
             timer?.cancel()
-            timer = object : CountDownTimer(s.minutes * 60_000L, 1000L) {
+            timerEnd = System.currentTimeMillis() + ms
+            timer = object : CountDownTimer(ms, 1000L) {
                 override fun onTick(ms: Long) {
                     val sec = ms / 1000
                     b.text = "%d:%02d".format(sec / 60, sec % 60)
                 }
                 override fun onFinish() {
+                    timerEnd = 0L
                     s.done = true
                     b.performHapticFeedback(android.view.HapticFeedbackConstants.CONFIRM)
                     showSteps()
                 }
             }.start()
         }
+        b.setOnClickListener { run(s.minutes * 60_000L) }
+        if (timerEnd > 0L) run((timerEnd - System.currentTimeMillis()).coerceAtLeast(1L)) // já estava a contar
         return b
     }
 

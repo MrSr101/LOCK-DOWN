@@ -331,6 +331,9 @@ class Prefs(ctx: Context) {
         addDay("pts", LocalDate.now(), points.toLong())
         if (points > 0) try { PointsNotice.post(app, points) } catch (_: Exception) {} // "avisa-me que recebi pontos"
     }
+    /** Dá pontos e devolve os que contaram mesmo (0 de férias ou em modo anónimo), para as mensagens não mentirem. */
+    fun grant(points: Int): Int = if (pointsFrozen) 0 else { addPoints(points); points }
+
     /** Presente (uma vez só): pontos para gastar, sem contar para o nível nem para os gráficos. */
     var giftTaken: Boolean
         get() = p.getBoolean("giftTaken", false)
@@ -641,6 +644,9 @@ class Prefs(ctx: Context) {
     }
     /** Nas férias e no modo anónimo não se ganham nem perdem pontos. */
     val pointsFrozen get() = vacationToday || incognito
+    /** O dia em que acabou uma atividade era de férias? (não dá pontos, mesmo que só chegue depois) */
+    fun onVacation(endMs: Long) =
+        java.time.Instant.ofEpochMilli(endMs).atZone(java.time.ZoneId.systemDefault()).toLocalDate() in vacationDays
     /** Dias que não quebram as sequências: dia mau e férias. */
     val streakSkip: Set<LocalDate> get() = badDays + vacationDays
     fun canUseBadDay() = !BadDay.usedThisWeek(badDays, LocalDate.now())
@@ -661,11 +667,10 @@ class Prefs(ctx: Context) {
 
     /** Bebeste um copo: devolve os pontos ganhos (só até à meta do dia). */
     fun addWater(): Int {
-        val pts = if (waterToday < Water.GOAL) Water.POINTS else 0
+        val counts = waterToday < Water.GOAL
         addDay("agua", LocalDate.now(), 1)
         lastDrinkAt = System.currentTimeMillis()
-        if (pts > 0) addPoints(pts)
-        return pts
+        return if (counts) grant(Water.POINTS) else 0
     }
 
     // ---------- As 3 de amanhã ----------
@@ -776,8 +781,8 @@ class Prefs(ctx: Context) {
 
     val workoutStreak get() = Streaks.current(workoutDays, skip = streakSkip)
     val wakeStreak get() = Streaks.current(wakeDays, skip = streakSkip)
-    val bestWorkoutStreak get() = maxOf(Streaks.best(workoutDays), int("bestWorkoutStreak", 0))
-    val bestWakeStreak get() = maxOf(Streaks.best(wakeDays), int("bestWakeStreak", 0))
+    val bestWorkoutStreak get() = maxOf(Streaks.best(workoutDays, streakSkip), int("bestWorkoutStreak", 0))
+    val bestWakeStreak get() = maxOf(Streaks.best(wakeDays, streakSkip), int("bestWakeStreak", 0))
     val trainedToday get() = LocalDate.now() in workoutDays
 
     /** Regista um treino acabado a [endMillis]. */
@@ -1208,7 +1213,7 @@ class Prefs(ctx: Context) {
         put("bestNightStreak", bestNightStreak)
     }
     val nightStreak get() = Streaks.current(chargedNights, skip = streakSkip)
-    val bestNightStreak get() = maxOf(Streaks.best(chargedNights), int("bestNightStreak", 0))
+    val bestNightStreak get() = maxOf(Streaks.best(chargedNights, streakSkip), int("bestNightStreak", 0))
 
     // ---------- Idioma ----------
 
@@ -1351,6 +1356,7 @@ class Prefs(ctx: Context) {
         const val DEFAULT_TYPES = "contas,memoria,frase,ordem"
         const val REMOVAL_DELAY_MS = 24 * 60 * 60_000L
         val LONG_LOGS = setOf("pts", "used", "wake")
+        const val FROZEN = "de férias ou em modo anónimo os pontos não contam"
         /** O saldo muda em várias linhas (bloqueio, Ligações, Health Connect): uma de cada vez. */
         private val BANK = Any()
     }

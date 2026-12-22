@@ -202,6 +202,8 @@ object HealthSync {
         val prefs = Prefs(ctx)
         val end = start + minutes * 60_000L
         if (end > System.currentTimeMillis()) return@withLock 0 to "Esse treino ainda não acabou."
+        if (prefs.pointsFrozen) return@withLock 0 to "Agora não conta: ${Prefs.FROZEN}. Tenta outra vez quando acabar."
+        if (prefs.onVacation(end)) return@withLock 0 to "Nesse dia estavas de férias: não conta."
         if (start < prefs.healthSince) return@withLock 0 to "Isso foi antes de ligares o relógio ao LOCK Down."
         val client = HealthConnectClient.getOrCreate(ctx)
         val a = Instant.ofEpochMilli(start); val b = Instant.ofEpochMilli(end)
@@ -327,6 +329,8 @@ object HealthSync {
             if (prefs.healthSince > 0L) prefs.healthError = "falta a autorização do Health Connect"
             return emptyList()
         }
+        // De férias ou em modo anónimo os pontos não entram: espera, senão um treino de antes ficava visto sem dar nada.
+        if (prefs.pointsFrozen) return emptyList()
         val client = HealthConnectClient.getOrCreate(ctx)
         val now = Instant.now()
         val nowMs = now.toEpochMilli()
@@ -356,6 +360,7 @@ object HealthSync {
             val minutes = ((b - a) / 60_000L).toInt()
             val title = s.title?.takeIf { it.isNotBlank() } ?: typeName(s.exerciseType)
             val app = source(ctx, s.metadata.dataOrigin.packageName)
+            if (prefs.onVacation(b)) { done += s.metadata.id; prefs.addRecentWorkout(b, title, app, 0, minutes, "ferias"); continue }
             val manual = s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY
             // Com relógio, espera pelas calorias até ao fim do treino (no máximo 24 h). Sem relógio (só Strava,
             // Hevy…) conta logo.
@@ -424,7 +429,7 @@ object HealthSync {
             if (r.end >= to - Effort.SLICE_MS && now - r.end < 3 * 3_600_000L) { next = r.start; break }
             next = maxOf(next, r.end)
             // Já há um treino gravado (e contado) para a maior parte deste tempo.
-            if (sessions.any { s ->
+            if (prefs.onVacation(r.end) || sessions.any { s ->
                     val x = maxOf(s.startTime.toEpochMilli(), r.start); val y = minOf(s.endTime.toEpochMilli(), r.end)
                     (y - x) * 2 >= r.end - r.start && prefs.creditedOverlapping(x, y) > 0
                 }) continue
@@ -465,7 +470,7 @@ object HealthSync {
             val origin = r.metadata.dataOrigin.packageName
             if (r.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY && origin in HAND_APPS) continue
             val min = Duration.between(r.startTime, r.endTime).toMinutes().toInt()
-            if (min < MIND_MIN_MINUTES) continue
+            if (min < MIND_MIN_MINUTES || prefs.onVacation(r.endTime.toEpochMilli())) continue
             val day = r.endTime.atZone(java.time.ZoneId.systemDefault()).toLocalDate()
             val used = (prefs.dayLog("medita")[day] ?: 0L).toInt()
             val count = min.coerceAtMost(MIND_MAX_PER_DAY - used)
@@ -492,6 +497,7 @@ object HealthSync {
         val now = System.currentTimeMillis()
         val real = cal.filter { !it.manual }
         for (w in prefs.pendingWorkouts) {
+            if (prefs.onVacation(w.end)) continue
             if (!Effort.complete(real, w.start, w.end, now)) {
                 if (now - w.end < PENDING_MAX_MS) keep += w
                 else Notify.points(ctx, "Treino caseiro sem dados",

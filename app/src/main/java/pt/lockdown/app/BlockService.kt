@@ -172,7 +172,10 @@ class BlockService : Service() {
             if (now - lastHealth > 15 * 60_000L) {
                 lastHealth = now
                 syncHealth()
-                scope.launch { try { Updater.check(this@BlockService, force = false) } catch (_: Exception) {} }
+                // (com o LOCK Down aberto não: a atualização fechava-o a meio do que estás a fazer)
+                if (foreground != packageName) scope.launch {
+                    try { Updater.check(this@BlockService, force = false) } catch (_: Exception) {}
+                }
                 try { Emergency.notifyIfReady(this@BlockService) } catch (_: Exception) {}
                 // Outros dispositivos teus (relé ntfy.sh, cifrado): de 15 em 15 min.
                 scope.launch {
@@ -225,7 +228,8 @@ class BlockService : Service() {
         var target = fg
         // "Estou a fazer" a correr: o telemóvel todo fica tapado pelo temporizador, menos as apps permitidas.
         val front = foreground
-        if (prefs.doRunning && front != null && front != packageName && !DoLock.allowed(this, front) && !inCall()) {
+        if (prefs.doRunning && now - lastDoCheck > 10_000L) { lastDoCheck = now; DoService.resume(this) }
+        if (prefs.doRunning && !prefs.paused && front != null && front != packageName && !DoLock.allowed(this, front) && !inCall()) {
             if (now - lastDoPull > 1_500L) {
                 lastDoPull = now
                 try {
@@ -343,6 +347,7 @@ class BlockService : Service() {
 
     private var overlayPkg: String? = null
     private var lastDoPull = 0L
+    private var lastDoCheck = 0L
     private var lastLaunch = 0L
     private var lastLaunchKey = ""
 

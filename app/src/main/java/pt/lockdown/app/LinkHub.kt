@@ -92,7 +92,7 @@ object LinkHub {
         }
         val c = give(ctx, a, r)
         return answer(c.status, c.points, when (c.status) {
-            Links.ACCEPTED -> "+${c.points} pontos no LOCK Down."
+            Links.ACCEPTED -> if (c.points > 0) "+${c.points} pontos no LOCK Down." else "Registado, sem pontos: ${Prefs.FROZEN}."
             Links.LIMIT -> "Já chegaste ao máximo de hoje para isto."
             else -> "Esta atividade já tinha sido contada."
         })
@@ -108,7 +108,7 @@ object LinkHub {
     /** Conta uma atividade de uma app aceite: pontos, registo e aviso. */
     private fun give(ctx: Context, a: LinkApp, r: LinkReport, quiet: Boolean = false): Links.Credit {
         val d = done(ctx)
-        val c = Links.credit(r, d)
+        val c = Links.credit(r, d).let { if (Prefs(ctx).run { pointsFrozen || onVacation(r.end) }) it.copy(points = 0) else it }
         if (c.status == Links.REPEATED && d.any { it.key == r.key }) return c
         saveDone(ctx, d + LinkDone(r.key, r.type, r.start, r.end, c.minutes, c.points))
         if (c.points > 0) {

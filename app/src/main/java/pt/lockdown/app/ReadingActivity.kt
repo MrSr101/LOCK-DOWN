@@ -362,10 +362,9 @@ class ReadingActivity : Activity() {
                 if (ai != null && !ai.first) { say(result, ai.second, false); return@launch }
                 store.add(b, b.page, toPage, allowed, text)
                 store.save(b.copy(page = toPage))
-                val pts = Reading.points(allowed)
-                Prefs(this@ReadingActivity).addPoints(pts)
+                val pts = Prefs(this@ReadingActivity).grant(Reading.points(allowed))
                 Gamify.checkMedals(this@ReadingActivity)
-                toast("📖 +$pts pontos" + (if (allowed < pg) " ($allowed páginas contam hoje)" else "") +
+                toast((if (pts > 0) "📖 +$pts pontos" else "📖 Guardado, sem pontos: ${Prefs.FROZEN}") + (if (allowed < pg) " ($allowed páginas contam hoje)" else "") +
                     (ai?.second?.let { "\n$it" } ?: ""))
                 finish()
             }

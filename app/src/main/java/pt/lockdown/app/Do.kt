@@ -53,6 +53,8 @@ class DoService : Service(), TextToSpeech.OnInitListener {
         channels(this)
         when (intent?.action) {
             ACTION_DONE -> {
+                // Aviso antigo de uma missão que agora pede foto: a foto é que acaba o temporizador.
+                if (p.doRunning && proofNeeded(this)) { Proof.open(this, p.doKey, doDay(p)); return START_STICKY }
                 complete(this)?.let { Notify.points(this, "✅ ${p.doName.ifBlank { "Tarefa" }}", it) }
                 return START_NOT_STICKY
             }
@@ -65,9 +67,10 @@ class DoService : Service(), TextToSpeech.OnInitListener {
         }
         if (!p.doRunning) { stopSelf(); return START_NOT_STICKY }
         startForeground(NOTIF_ID, notification(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        // A voz tem de chegar mesmo com o ecrã desligado: o telemóvel não adormece até ao fim (máx. 3 h).
+        alive = true
+        // A voz tem de chegar mesmo com o ecrã desligado: o telemóvel não adormece até ao fim (máx. 4 h).
         if (wake == null) wake = getSystemService(PowerManager::class.java)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lockdown:fazer").apply { acquire(3 * 60 * 60_000L) }
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lockdown:fazer").apply { acquire(4 * 60 * 60_000L) }
         if (intent?.getBooleanExtra(EXTRA_FRESH, false) == true) {
             endedSaid = false
             nextVoice = System.currentTimeMillis() + VOICE_EVERY_MS
@@ -97,12 +100,13 @@ class DoService : Service(), TextToSpeech.OnInitListener {
                 else if (left <= 0) say("Já acabaste: ${p.doName}? Carrega em Feito.")
             }
             // Meia hora depois do fim sem resposta: pára sozinho.
-            if (left < -30 * 60_000L) { clear(this@DoService); return }
+            if (left < -END_WAIT_MS) { clear(this@DoService); return }
             mainHandler.postDelayed(this, 5_000L)
         }
     }
 
     private fun say(text: String) {
+        if (Prefs(this).paused) return // pausa de emergência ou modo anónimo: calado
         if (tts == null) tts = TextToSpeech(this, this)
         if (ttsReady) speak(text) else queue.add(text)
     }
@@ -123,6 +127,7 @@ class DoService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        alive = false
         mainHandler.removeCallbacks(loop)
         // deixa acabar a última frase antes de desligar a voz
         val t = tts
@@ -142,6 +147,25 @@ class DoService : Service(), TextToSpeech.OnInitListener {
         private const val ACTION_MORE = "mais"
         private const val EXTRA_FRESH = "novo"
         const val VOICE_EVERY_MS = 5 * 60_000L
+        /** Sem resposta este tempo depois do fim, o temporizador pára sozinho. */
+        private const val END_WAIT_MS = 30 * 60_000L
+        /** O serviço está mesmo a correr? */
+        @Volatile private var alive = false
+
+        /**
+         * Depois de reiniciar o telemóvel, atualizar a app ou o Android a fechar: o temporizador continua. Se já passou
+         * da hora (ou o relógio andou para trás), acaba: antes ficava preso e tapava o telemóvel para sempre.
+         */
+        fun resume(ctx: Context) {
+            val p = Prefs(ctx)
+            if (!p.doRunning) return
+            val now = System.currentTimeMillis()
+            if (now < p.doStart - 5 * 60_000L || now > p.doUntil + END_WAIT_MS) { clear(ctx); return }
+            if (!alive) try { ctx.startForegroundService(Intent(ctx, DoService::class.java)) } catch (_: Exception) {}
+        }
+
+        private fun doDay(p: Prefs) = runCatching { LocalDate.parse(p.doDay) }.getOrDefault(LocalDate.now())
+        private fun proofNeeded(ctx: Context) = Prefs(ctx).doKey.let { it.isNotBlank() && Proof.needed(ctx, it) }
 
         fun minutes(ms: Long): String {
             val m = ((ms + 59_999L) / 60_000L).coerceAtLeast(1)
@@ -188,7 +212,7 @@ class DoService : Service(), TextToSpeech.OnInitListener {
             if (!p.doRunning) return null
             val now = System.currentTimeMillis()
             val key = p.doKey
-            val day = runCatching { LocalDate.parse(p.doDay) }.getOrDefault(LocalDate.now())
+            val day = doDay(p)
             val onTime = now <= p.doUntil
             val actual = ((now - p.doStart + 30_000L) / 60_000L).toInt().coerceAtLeast(1)
             var text: String? = null
@@ -226,9 +250,12 @@ class DoService : Service(), TextToSpeech.OnInitListener {
             Intent(ctx, DoActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+        /** "Feito" (numa missão com prova abre a câmara: antes marcava-a sem foto) e "+5 min". */
         private fun Notification.Builder.actions(ctx: Context) = this
             .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_check), Lang.t("Feito"),
-                action(ctx, ACTION_DONE, 44)).build())
+                if (proofNeeded(ctx)) Prefs(ctx).let { p -> PendingIntent.getActivity(ctx, 44, Proof.intent(ctx, p.doKey, doDay(p)),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT) }
+                else action(ctx, ACTION_DONE, 44)).build())
             .addAction(Notification.Action.Builder(Icon.createWithResource(ctx, R.drawable.ic_add), Lang.t("+5 min (−${DoPoints.MORE_PENALTY})"),
                 action(ctx, ACTION_MORE, 45)).build())
 

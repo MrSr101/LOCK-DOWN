@@ -60,6 +60,7 @@ class BootReceiver : BroadcastReceiver() {
         Reminders.scheduleNext(ctx)
         try { HomePresence.register(ctx) } catch (_: Exception) {}
         if (p.focusActive) Scheduler.scheduleFocusEnd(ctx, p.focusUntil) else Gamify.finishFocus(ctx)
+        try { DoService.resume(ctx) } catch (_: Exception) {}
         // Desligar o telemóvel não desliga o alarme: se estava a tocar, volta a tocar.
         if (p.ringing) Scheduler.scheduleRetry(ctx, 5_000L)
     }

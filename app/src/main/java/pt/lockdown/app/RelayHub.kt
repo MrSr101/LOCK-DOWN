@@ -91,7 +91,8 @@ object RelayHub {
     }
 
     /** Lê as mensagens novas do canal e trata-as. Chamar fora da linha principal. Devolve os pontos dados. */
-    fun poll(ctx: Context): Int = check(ctx)?.points ?: 0
+    // (de férias ou em modo anónimo espera: as mensagens ficam no canal e contam depois)
+    fun poll(ctx: Context): Int = if (Prefs(ctx).pointsFrozen) 0 else check(ctx)?.points ?: 0
 
     /**
      * Verifica o canal agora e guarda o resultado. Se nada decifrar, tenta outra vez com since=all (recupera
@@ -193,6 +194,7 @@ object RelayHub {
         val why = when (status) {
             Links.REPEATED -> "já tinha contado este tempo"
             Links.LIMIT -> "já chegaste ao máximo de hoje para isto"
+            Links.ACCEPTED -> Prefs.FROZEN
             Links.OFF -> "$device está desligado em Definições › Ligações"
             else -> Links.problem(r, now) ?: "é de antes de ligares os dois"
         }

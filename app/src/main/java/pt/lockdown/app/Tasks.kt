@@ -38,33 +38,113 @@ object Tasks {
     /** A mesma tarefa (mesmo nome e hora) só dá pontos uma vez por dia, mesmo apagada e criada outra vez. */
     private fun nameId(m: Mission, key: String, day: LocalDate) =
         "n:${m.name.trim().lowercase().replace('=', ' ').replace('@', ' ')}:${key.substringAfter(':')}@$day"
-    private fun freshId(missionId: Int, day: LocalDate) = "f:$missionId@$day"
+    /** Uma hora posta hoje numa missão antiga (mudar 15:00 para 15:01 dava pontos outra vez). */
+    private fun movedId(key: String, day: LocalDate) = "h:$key@$day"
 
     /**
-     * Pode dar pontos a esta missão hoje? As criadas antes de hoje sim; das criadas hoje, só as primeiras [FRESH_MAX]
-     * (a vaga fica guardada à primeira vez que dá pontos).
+     * Pode dar pontos a esta missão hoje? As criadas antes de hoje sim; das criadas hoje (ou com a hora mudada hoje),
+     * só as primeiras [FRESH_MAX] (a vaga fica guardada à primeira vez que dá pontos).
      */
-    private fun freshOk(p: Prefs, missionId: Int?, day: LocalDate): Boolean {
-        if (missionId == null || p.createdOn(missionId) != day) return true
-        if (p.givenFor(freshId(missionId, day)) != null) return true
+    private fun freshOk(p: Prefs, key: String, day: LocalDate): Boolean {
+        val id = key.substringBefore(':')
+        val slot = when {
+            id.toIntOrNull()?.let { p.createdOn(it) } == day -> "f:$id@$day"
+            p.givenFor(movedId(key, day)) != null -> "f:$key@$day"
+            else -> return true
+        }
+        if (p.givenFor(slot) != null) return true
         if (p.givenCount("f:", "@$day") >= FRESH_MAX) return false
-        p.setGiven(freshId(missionId, day), 1)
+        p.setGiven(slot, 1)
         return true
+    }
+
+    /**
+     * Desmarcar tira os pontos que [id] deu. Se já os gastaste, ficam como dados: voltar a marcar não dá outra vez
+     * (marcar, gastar, desmarcar e marcar dava pontos sem fim). Devolve os pontos tirados.
+     */
+    fun takeBack(p: Prefs, id: String): Int {
+        val pts = p.givenFor(id) ?: return 0
+        if (p.pointsFrozen || p.pointsBalance < pts) return 0
+        p.losePoints(pts, penalty = false)
+        p.setGiven(id, null)
+        return pts
+    }
+
+    // ---------- Guardar, apagar e acabar ----------
+
+    private fun nm(ctx: Context) = ctx.getSystemService(android.app.NotificationManager::class.java)
+
+    /** Id da missão a que pertence esta chave ("5:900" → 5). */
+    private fun idOf(key: String) = key.substringBefore(':').toIntOrNull()
+
+    /**
+     * Guarda uma missão ou tarefa (nova ou mudada): os avisos das horas antigas saem (ficavam presos, com um "Feito" de
+     * uma hora que já não existe) e o temporizador passa para a hora nova.
+     */
+    fun save(ctx: Context, m: Mission) {
+        val p = Prefs(ctx)
+        val today = LocalDate.now()
+        val old = p.missions.firstOrNull { it.id == m.id }
+        var shown = false
+        if (old != null) {
+            val ids = old.times.map { Reminders.missionNotifId(Occ(old, it.minute)) }.toSet()
+            shown = try { nm(ctx).activeNotifications.any { it.id in ids } } catch (_: Exception) { false }
+            ids.forEach { nm(ctx).cancel(it) }
+            val before = old.times.map { it.minute }.toSet()
+            for (t in m.times) if (t.minute !in before) p.setGiven(movedId("${m.id}:${t.minute}", today), 1)
+            if (p.doRunning && idOf(p.doKey) == m.id) {
+                val at = p.doKey.substringAfter(':').toIntOrNull() ?: 0
+                m.times.minByOrNull { kotlin.math.abs(it.minute - at) }?.let { p.doKey = "${m.id}:${it.minute}"; p.doName = m.name }
+            }
+        }
+        p.saveMission(m)
+        // O aviso estava à vista: volta com o nome e a hora novos (se ainda for altura).
+        if (shown) for (o in p.occurrencesOn(today)) if (o.mission.id == m.id) Reminders.repost(ctx, o.key, today.toString())
+        changed(ctx)
+    }
+
+    /** Apaga uma missão ou tarefa, com os avisos e o temporizador dela. */
+    fun delete(ctx: Context, id: Int) {
+        val p = Prefs(ctx)
+        val m = p.missions.firstOrNull { it.id == id } ?: return
+        for (t in m.times) nm(ctx).cancel(Reminders.missionNotifId(Occ(m, t.minute)))
+        if (p.doRunning && idOf(p.doKey) == id) DoService.stop(ctx)
+        p.deleteMission(id)
+        changed(ctx)
+    }
+
+    private fun changed(ctx: Context) {
+        Reminders.scheduleNext(ctx)
+        BlockService.refreshOverdue()
+        BlockService.start(ctx)
+    }
+
+    /** Marca como feita. Se o temporizador era desta missão, acaba-o também (com os pontos do tempo). */
+    fun finish(ctx: Context, key: String, day: LocalDate): String? {
+        val p = Prefs(ctx)
+        return if (p.doRunning && p.doKey == key) DoService.complete(ctx) else setMissionDone(ctx, key, day, true).text()
     }
 
     /** Marca a missão; dá (ou tira) os pontos dela e, se ficarem todas feitas, o prémio do dia. */
     fun setMissionDone(ctx: Context, key: String, day: LocalDate, done: Boolean): Result {
         val p = Prefs(ctx)
         val id = missionId(key, day)
-        val m = p.missions.firstOrNull { it.id == key.substringBefore(':').toIntOrNull() }
+        val m = p.missions.firstOrNull { it.id == idOf(key) }
+        // Aviso antigo de uma missão apagada ou de uma hora que mudou: sai, sem pontos.
+        if (done && m?.times?.any { "${m.id}:${it.minute}" == key } != true) {
+            val minute = key.substringAfter(':').toIntOrNull()
+            if (minute != null) idOf(key)?.let { nm(ctx).cancel(Reminders.missionNotifId(it, minute)) }
+            return Result(0, false, false, "Essa missão já mudou ou foi apagada: não conta.")
+        }
         var pts = 0
         var surprise = false
         var note: String? = null
         if (done && p.givenFor(id) == null) {
             val named = m?.let { nameId(it, key, day) }
             when {
+                p.pointsFrozen -> note = "Feita ✓ (${Prefs.FROZEN})"
                 named != null && p.givenFor(named) != null -> note = "Feita ✓ (esta tarefa já deu pontos hoje)"
-                !freshOk(p, m?.id, day) -> note = "Feita ✓ Sem pontos: só as $FRESH_MAX primeiras missões criadas hoje dão pontos."
+                !freshOk(p, key, day) -> note = "Feita ✓ Sem pontos: só as $FRESH_MAX primeiras missões criadas hoje dão pontos."
                 else -> {
                     // Sorteio guardado: desmarcar e voltar a marcar dá o mesmo (e a surpresa só conta uma vez).
                     pts = p.givenFor(rollId(key, day)) ?: missionPoints(Math.random()).also {
@@ -79,18 +159,18 @@ object Tasks {
             }
         } else if (!done) {
             // Só esta vez a tinha dado: o "já deu pontos hoje" sai com ela (senão apagar o registo de outra cópia dava pontos outra vez).
-            p.givenFor(id)?.let { p.losePoints(it, penalty = false); p.setGiven(id, null); m?.let { mm -> p.setGiven(nameId(mm, key, day), null) } }
-            p.givenFor(onTimeId(key, day))?.let { p.losePoints(it, penalty = false); p.setGiven(onTimeId(key, day), null) }
+            if (takeBack(p, id) > 0) m?.let { p.setGiven(nameId(it, key, day), null) }
+            takeBack(p, onTimeId(key, day))
         }
         val bonus = Reminders.setDone(ctx, key, day, done)
         // Tarefa com prazo feita: fica hoje na lista como feita (conta para o "X de Y") e sai amanhã.
         // Antes era apagada logo e deixava de contar (David, 18 dez).
-        val mId = key.substringBefore(':').toIntOrNull()
+        val mId = idOf(key)
         if (done) {
             val minute = key.substringAfter(':').toIntOrNull()
             p.missions.firstOrNull { it.id == mId && it.isTodo }?.let { m ->
                 if (minute != null) try {
-                    ctx.getSystemService(android.app.NotificationManager::class.java).cancel(Reminders.missionNotifId(Occ(m, minute)))
+                    nm(ctx).cancel(Reminders.missionNotifId(Occ(m, minute)))
                 } catch (_: Exception) {}
                 p.saveMission(m.copy(once = Deadline.finished(day, m.due)))
                 p.todosDone = p.todosDone + 1
@@ -111,15 +191,14 @@ object Tasks {
         p.setStepDone(key, i, day, done)
         val id = stepId(key, i, day)
         return if (done && p.givenFor(id) == null) {
-            if (!freshOk(p, key.substringBefore(':').toIntOrNull(), day)) return 0
+            if (p.pointsFrozen || !freshOk(p, key, day)) return 0
             p.setGiven(id, STEP_POINTS)
             p.addPoints(STEP_POINTS)
             p.stepsTotal = p.stepsTotal + 1
             STEP_POINTS
         } else if (!done) {
-            val g = p.givenFor(id) ?: return 0
-            p.losePoints(g, penalty = false)
-            p.setGiven(id, null)
+            val g = takeBack(p, id)
+            if (g == 0) return 0
             p.stepsTotal = (p.stepsTotal - 1).coerceAtLeast(0)
             -g
         } else 0
@@ -127,8 +206,8 @@ object Tasks {
 
     /** Pontos do temporizador da missão (dentro do tempo e mais depressa, ver DoPoints). Uma vez por missão e dia. */
     fun timed(ctx: Context, key: String, day: LocalDate, points: Int): Int {
-        if (points <= 0) return 0
         val p = Prefs(ctx)
+        if (points <= 0 || p.pointsFrozen) return 0
         val id = onTimeId(key, day)
         if (p.givenFor(id) != null) return 0
         p.setGiven(id, points)

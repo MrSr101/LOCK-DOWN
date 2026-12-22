@@ -144,7 +144,7 @@ object Gym {
         p.gymEnter = 0L
         if (start == 0L || end <= start) return 0L to 0
         val minutes = (end - start) / 60_000L
-        val pts = (points(minutes) - p.creditedOverlapping(start, end)).coerceAtLeast(0)
+        val pts = if (p.pointsFrozen) 0 else (points(minutes) - p.creditedOverlapping(start, end)).coerceAtLeast(0)
         if (pts > 0) {
             p.addCredit(start, end, pts)
             p.addPoints(pts)
@@ -160,7 +160,7 @@ object Gym {
         val now = System.currentTimeMillis()
         if (now - p.gymEnter >= MAX_MINUTES * 60_000L) {
             val (m, pts) = finish(ctx, p.gymEnter + MAX_MINUTES * 60_000L)
-            Notify.points(ctx, "Ginásio: $m min", "Passaram 3 h: acabei a contagem. +$pts pontos.")
+            Notify.points(ctx, "Ginásio: $m min", "Passaram 3 h: acabei a contagem. ${result(p, m, pts)}")
             return
         }
         if (now - p.gymCheckedAt < WATCH_MS || !hasBackground(ctx)) return
@@ -176,9 +176,18 @@ object Gym {
 
     /** Saíste do ginásio sem desligar: acaba sozinho e avisa. */
     fun left(ctx: Context, end: Long) {
+        val p = Prefs(ctx)
+        if (p.gymEnter == 0L) return // outro aviso já acabou esta visita (dizia "0 min, sem pontos")
         val (m, pts) = finish(ctx, end)
-        Notify.points(ctx, "Saíste do ginásio: $m min", if (pts > 0) "+$pts pontos = +${pts / 10} min de apps. Boa!"
-            else "Menos de $MIN_MINUTES min: desta vez sem pontos.")
+        Notify.points(ctx, "Saíste do ginásio: $m min", result(p, m, pts))
+    }
+
+    /** Os pontos da visita, ou porque é que não houve. */
+    private fun result(p: Prefs, minutes: Long, pts: Int) = when {
+        pts > 0 -> "+$pts pontos = +${pts / 10} min de apps. Boa!"
+        p.pointsFrozen -> "Sem pontos: ${Prefs.FROZEN}."
+        minutes < MIN_MINUTES -> "Menos de $MIN_MINUTES min: desta vez sem pontos."
+        else -> "O treino do relógio já tinha dado estes pontos."
     }
 
     const val ACTION_ON = "pt.lockdown.app.GINASIO_ON"
@@ -279,7 +288,8 @@ object Notify {
             .setContentIntent(open)
             .setAutoCancel(true)
             .build()
-        nm.notify((System.currentTimeMillis() % 100000).toInt() + 100, n)
+        // (com etiqueta: sem ela, o número podia calhar igual ao do aviso de uma missão e tapava-o)
+        nm.notify("pontos", (System.currentTimeMillis() % 100000).toInt() + 100, n)
         // Este aviso já diz o que ganhaste: o aviso geral de pontos não sai (senão vinham dois para a mesma coisa).
         PointsNotice.lastExplicit = System.currentTimeMillis()
     }

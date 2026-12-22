@@ -228,7 +228,7 @@ ${PLACES.entries.joinToString("\n") { "- ${it.key} = ${it.value.where}" }}
         .put(fn("apagar_missao", "Apaga uma missão ou tarefa com prazo (sem a marcar como feita e sem pontos). Usa isto quando ele disser apagar, eliminar, tirar ou remover.",
             JSONObject().put("nome", str("nome da missão ou tarefa")), listOf("nome")))
         .put(fn("comecar_foco", "Começa o modo foco (só as apps permitidas abrem) durante estes minutos.",
-            JSONObject().put("minutos", int("minutos, 5 a 240")), listOf("minutos")))
+            JSONObject().put("minutos", int("minutos, 10 a 180")), listOf("minutos")))
         .put(fn("ir_para", "Leva-o a um sítio da app (abre o separador e a secção certa, que pisca). O ecrã abre depois da tua resposta.",
             JSONObject().put("sitio", JSONObject().put("type", "string").put("enum", JSONArray(PLACES.keys.toList()))
                 .put("description", "Sítio da lista \"Onde fica cada coisa\"")), listOf("sitio")))
@@ -282,18 +282,16 @@ ${PLACES.entries.joinToString("\n") { "- ${it.key} = ${it.value.where}" }}
                     // Sem passos novos, cada hora guarda os passos que já tinha.
                     val mt = times.map { m -> MTime(days, m, if (given.isNotEmpty()) emptyList()
                         else existing?.times?.firstOrNull { it.minute == m }?.steps.orEmpty()) }
-                    p.saveMission(Mission(existing?.id ?: p.newMissionId(), n, mt, once, steps, photo = existing?.photo == true,
+                    Tasks.save(act, Mission(existing?.id ?: p.newMissionId(), n, mt, once, steps, photo = existing?.photo == true,
                         urgent = existing?.urgent == true, home = existing?.home == true))
-                    Reminders.scheduleNext(act)
                     out.put("ok", true).put("mudada", existing != null)
                 }
                 "criar_tarefa" -> {
                     val n = args.optString("nome").trim().ifEmpty { return out.put("erro", "falta o nome") }
                     val due = Deadline.parse(args.optString("prazo"), LocalDate.now()) ?: return out.put("erro", "prazo inválido")
                     val t = hm(args.optString("hora")) ?: Deadline.DEFAULT_MINUTE
-                    p.saveMission(Mission(p.newMissionId(), n, listOf(MTime(emptySet(), t)), Deadline.encode(due),
+                    Tasks.save(act, Mission(p.newMissionId(), n, listOf(MTime(emptySet(), t)), Deadline.encode(due),
                         strs(args.optJSONArray("passos")).take(12), urgent = args.optBoolean("urgente", false)))
-                    Reminders.scheduleNext(act)
                     out.put("ok", true).put("prazo", due.toString())
                 }
                 "criar_despertador" -> {
@@ -306,7 +304,7 @@ ${PLACES.entries.joinToString("\n") { "- ${it.key} = ${it.value.where}" }}
                 "comecar_tarefa" -> {
                     val n = args.optString("nome").trim().ifEmpty { return out.put("erro", "falta a tarefa") }
                     val min = args.optInt("minutos", 15).coerceIn(1, 180)
-                    val occ = p.occurrencesOn(LocalDate.now()).firstOrNull { it.mission.name.equals(n, ignoreCase = true) && !p.isDone(it) }
+                    val occ = open(p).firstOrNull { it.mission.name.equals(n, ignoreCase = true) }
                     DoService.start(act, occ?.mission?.name ?: n, occ?.key.orEmpty(), LocalDate.now(), min, p.doVoice)
                     nav = DoActivity.intent(act, n) // abre depois da resposta
                     out.put("ok", true).put("missao", occ != null)
@@ -325,31 +323,26 @@ ${PLACES.entries.joinToString("\n") { "- ${it.key} = ${it.value.where}" }}
                 "missao_feita" -> {
                     val n = args.optString("nome").trim().lowercase()
                     val today = LocalDate.now()
-                    val occ = p.occurrencesOn(today).filter { !p.isDone(it) }
+                    val occ = open(p)
                         .let { l -> l.firstOrNull { it.mission.name.lowercase() == n } ?: l.firstOrNull { it.mission.name.lowercase().contains(n) } }
-                        ?: return out.put("erro", "não encontrei essa missão por fazer hoje")
+                        ?: return out.put("erro", "não encontrei essa missão ou tarefa por fazer")
                     if (Proof.needed(act, occ.key)) {
                         Proof.open(act, occ.key, today)
                         return out.put("erro", "esta missão precisa de uma foto: abri a câmara para a tirares")
                     }
-                    val r = Tasks.setMissionDone(act, occ.key, today, true)
-                    out.put("ok", true).put("missao", occ.mission.name).put("pontos", r.points)
+                    val got = Tasks.finish(act, occ.key, today)
+                    out.put("ok", true).put("missao", occ.mission.name).put("resultado", got ?: "feita, sem pontos")
                 }
                 "apagar_missao" -> {
                     val n = args.optString("nome").trim().lowercase()
                     val m = p.missions.let { l -> l.firstOrNull { it.name.lowercase() == n } ?: l.firstOrNull { it.name.lowercase().contains(n) } }
                         ?: return out.put("erro", "não encontrei essa missão ou tarefa")
-                    val nm = act.getSystemService(android.app.NotificationManager::class.java)
-                    for (t in m.times) nm.cancel(Reminders.missionNotifId(Occ(m, t.minute)))
-                    if (p.doRunning && p.doKey.substringBefore(':').toIntOrNull() == m.id) DoService.stop(act)
-                    p.deleteMission(m.id)
-                    Reminders.scheduleNext(act)
-                    BlockService.refreshOverdue()
+                    Tasks.delete(act, m.id)
                     out.put("ok", true).put("apagada", m.name)
                 }
                 "comecar_foco" -> {
                     if (p.focusActive) return out.put("erro", "o foco já está ligado")
-                    Gamify.startFocus(act, args.optInt("minutos", 30).coerceIn(5, 240))
+                    Gamify.startFocus(act, args.optInt("minutos", 30).coerceIn(10, 180))
                     out.put("ok", true)
                 }
                 "adicionar_recompensa" -> {
@@ -397,6 +390,9 @@ ${PLACES.entries.joinToString("\n") { "- ${it.key} = ${it.value.where}" }}
     /** Funções que mudam coisas: aparecem como nota "✓ …" na conversa. */
     private val CHANGES = setOf("guardar_missao", "criar_tarefa", "criar_despertador", "comecar_tarefa", "frase_para_amanha",
         "adicionar_recompensa", "beber_agua", "missao_feita", "comecar_foco", "apagar_missao")
+
+    /** As missões de hoje por fazer e as tarefas com prazo mais à frente (também se podem acabar antes). */
+    private fun open(p: Prefs): List<Occ> = LocalDate.now().let { d -> p.occurrencesOn(d).filter { !p.isDone(it) } + Reminders.todosAhead(p, d) }
 
     private val DAYS = listOf("seg", "ter", "qua", "qui", "sex", "sáb", "dom")
 

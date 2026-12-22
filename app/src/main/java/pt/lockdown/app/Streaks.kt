@@ -13,13 +13,16 @@ object Streaks {
         return n
     }
 
-    fun best(days: Set<LocalDate>): Int {
+    /** A maior sequência de sempre. [skip]: dias maus e férias (não contam, mas também não a partem). */
+    fun best(days: Set<LocalDate>, skip: Set<LocalDate> = emptySet()): Int {
         var best = 0
         for (d in days) {
-            if (d.minusDays(1) in days) continue // só começa a contar no início de cada sequência
+            var prev = d.minusDays(1)
+            while (prev in skip && prev !in days) prev = prev.minusDays(1)
+            if (prev in days) continue // só começa a contar no início de cada sequência
             var n = 0
             var x = d
-            while (x in days) { n++; x = x.plusDays(1) }
+            while (x in days || x in skip) { if (x in days) n++; x = x.plusDays(1) }
             if (n > best) best = n
         }
         return best

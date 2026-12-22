@@ -44,7 +44,12 @@ object Reminders {
         val p = Prefs(ctx)
         val now = LocalDateTime.now()
         // Pausa, modo anónimo e férias: sem avisos de missões, água nem hora de deitar.
-        if (p.paused || p.vacationToday) { scheduleNext(ctx); return }
+        if (p.paused || p.vacationToday) {
+            // As férias começaram com o "Não incomodar" ligado por nós: sem isto ficava ligado as férias todas.
+            if (p.vacationToday) try { Night.dndOff(ctx) } catch (_: Exception) {}
+            scheduleNext(ctx)
+            return
+        }
         try { bedtime(ctx, p, now) } catch (_: Exception) {}
         try { missions(ctx, p, now) } catch (_: Exception) {}
         try { Habits.tick(ctx, p, now) } catch (_: Exception) {}
@@ -94,7 +99,8 @@ object Reminders {
     const val BONUS_POINTS = 1000
 
     /** Notificação de cada vez de uma missão (a mesma missão pode ter várias horas). */
-    fun missionNotifId(o: Occ) = 10_000 + o.mission.id * 1440 + o.minute
+    fun missionNotifId(o: Occ) = missionNotifId(o.mission.id, o.minute)
+    fun missionNotifId(id: Int, minute: Int) = 10_000 + id * 1440 + minute
 
     private fun missions(ctx: Context, p: Prefs, now: LocalDateTime) {
         val today = now.toLocalDate()
@@ -203,6 +209,7 @@ object Reminders {
         if (day != today.toString()) return
         val o = p.occurrencesOn(today).firstOrNull { it.key == key } ?: return
         if (p.isDone(o, today) || (p.doKey == o.key && p.doUntil > System.currentTimeMillis())) return
+        if (p.paused || p.vacationToday || o.mission.home && HomePresence.away(p)) return
         val nowMin = now.hour * 60 + now.minute
         if (nowMin < o.minute || nowMin >= Plan.missionEnd(o.minute, Night.bedMinute(p))) return
         missionNotification(ctx, o, today, Plan.phase(nowMin, o.minute), o.minute - nowMin)
@@ -217,7 +224,7 @@ object Reminders {
         p.setDone(key, day, done)
         p.occurrencesOn(day).firstOrNull { it.key == key }?.let { nm(ctx).cancel(missionNotifId(it)) }
         val today = LocalDate.now()
-        if (!done || day != today || p.missionBonusDay == today.toString() || p.bonusLostToday) return false
+        if (!done || day != today || p.pointsFrozen || p.missionBonusDay == today.toString() || p.bonusLostToday) return false
         val all = p.occurrencesOn(today)
         val doneN = all.count { p.isDone(it, today) }
         // Num dia mau chega metade.
@@ -296,9 +303,9 @@ class MissionReceiver : BroadcastReceiver() {
     override fun onReceive(ctx: Context, intent: Intent) {
         val key = intent.getStringExtra(EXTRA_KEY) ?: return
         val day = intent.getStringExtra(EXTRA_DAY)?.let { runCatching { LocalDate.parse(it) }.getOrNull() } ?: LocalDate.now()
-        val r = Tasks.setMissionDone(ctx, key, day, true)
-        r.text()?.let { Notify.points(ctx, "✅ Missão feita", it) }
-        if (Prefs(ctx).doKey == key) DoService.stop(ctx)
+        // Aviso antigo, de antes de a missão pedir foto: abre a câmara em vez de marcar logo.
+        if (Proof.needed(ctx, key)) { Proof.open(ctx, key, day); return }
+        Tasks.finish(ctx, key, day)?.let { Notify.points(ctx, "✅ Missão feita", it) }
         try { BlockService.start(ctx) } catch (_: Exception) {} // atualiza a notificação permanente
     }
 

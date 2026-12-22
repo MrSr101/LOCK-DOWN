@@ -58,8 +58,8 @@ object Updater {
         val p = Prefs(ctx)
         val now = System.currentTimeMillis()
         if (!force && now - p.lastUpdateCheck < CHECK_EVERY_MS) return@withContext Result.Skipped
-        // Nunca a meio de um alarme.
-        if (AlarmService.currentMode != null) return@withContext Result.Skipped
+        // Nunca a meio de um alarme nem de uma tarefa com tempo (a não ser que carregues em "Procurar").
+        if (AlarmService.currentMode != null || !force && p.doRunning) return@withContext Result.Skipped
         p.lastUpdateCheck = now
         try {
             val remote = open(BASE + "versao.txt").inputStream.bufferedReader().use { it.readText() }.trim().toLong()

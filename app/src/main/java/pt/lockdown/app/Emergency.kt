@@ -146,7 +146,8 @@ object Emergency {
     /** Código certo: pára o alarme e põe o bloqueio em pausa durante 1 hora. */
     fun pauseAll(ctx: Context) {
         val p = Prefs(ctx)
-        p.pausedUntil = System.currentTimeMillis() + PAUSE_MS
+        // (nunca encurta uma pausa maior, como as 2 h do modo anónimo)
+        p.pausedUntil = maxOf(p.pausedUntil, System.currentTimeMillis() + PAUSE_MS)
         if (AlarmService.currentMode != null || p.ringing) AlarmService.stop(ctx)
     }
 

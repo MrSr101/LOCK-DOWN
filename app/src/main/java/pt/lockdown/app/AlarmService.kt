@@ -97,7 +97,7 @@ class AlarmService : Service() {
         if (wakeLock == null) {
             wakeLock = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "lockdown:alarme")
-                .apply { acquire(30 * 60_000L) }
+                .apply { setReferenceCounted(false); acquire(30 * 60_000L) }
         }
         startedAt = SystemClock.elapsedRealtime()
         silent = false
@@ -126,6 +126,8 @@ class AlarmService : Service() {
             // Rede de segurança: se alguém parar a app (Apps ativas, forçar paragem do processo…),
             // este alarme de reserva volta a tocar daqui a 1 minuto. Enquanto tudo corre bem, vai sendo adiado.
             if (tick % 40 == 0 && currentMode != MODE_TEST) Scheduler.scheduleRetry(this@AlarmService, 60_000L)
+            // Ainda a tocar: o telemóvel não pode adormecer ao fim de 30 min.
+            if (tick % 40 == 0) try { wakeLock?.acquire(30 * 60_000L) } catch (_: Exception) {}
             tick++
             mainHandler.postDelayed(this, 500)
         }
@@ -239,7 +241,8 @@ class AlarmService : Service() {
     }
 
     private fun finishRinging() {
-        val wasReal = currentMode != null && currentMode != MODE_TEST
+        // (sem modo mas "a tocar": a app tinha sido fechada a meio; o alarme de reserva também tem de sair)
+        val wasReal = if (currentMode == null) Prefs(this).ringing else currentMode != MODE_TEST
         Prefs(this).apply { ringing = false; ringingMode = null; ringSince = 0L }
         if (wasReal) {
             Scheduler.cancelRetry(this) // já não é preciso o alarme de reserva

@@ -129,11 +129,11 @@ object Gamify {
             Notify.points(ctx, "🎯 Foco sem pontos", "A hora do telemóvel está em manual. Liga a data e hora automáticas para o foco contar.")
             return
         }
-        val pts = Focus.points(minutes)
-        p.addPoints(pts)
+        val pts = p.grant(Focus.points(minutes))
         p.focusSessions = p.focusSessions + 1
         p.focusTotalMin = p.focusTotalMin + minutes
-        Notify.points(ctx, "🎯 Foco terminado: $minutes min", "+$pts pontos = +${pts / 10} min de apps. Muito bem! 🧠")
+        Notify.points(ctx, "🎯 Foco terminado: $minutes min", if (pts == 0) "Muito bem! 🧠 Sem pontos: ${Prefs.FROZEN}."
+            else "+$pts pontos = +${pts / 10} min de apps. Muito bem! 🧠")
         checkMedals(ctx)
     }
 

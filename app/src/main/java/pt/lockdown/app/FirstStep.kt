@@ -72,7 +72,7 @@ object FirstStep {
 
     private fun give(ctx: Context, key: String, pts: Int, title: String) {
         val p = Prefs(ctx)
-        if (!p.markFirstStep(key)) return
+        if (p.pointsFrozen || !p.markFirstStep(key)) return
         p.addPoints(pts)
         Notify.points(ctx, "$title: +$pts pontos", "Primeiro passo feito = +${pts / 10} min de apps. Boa! 🚀")
     }

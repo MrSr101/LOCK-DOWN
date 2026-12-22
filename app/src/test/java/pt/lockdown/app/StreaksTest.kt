@@ -14,6 +14,14 @@ class StreaksTest {
 
     @Test fun perdeuASequencia() = assertEquals(0, Streaks.current(setOf(d(2), d(3)), today))
 
+    @Test fun recordeComDiasMausEFerias() {
+        // 3 dias, 2 de férias, 2 dias: são 5 seguidos (o recorde não pode ser menor do que a sequência).
+        assertEquals(5, Streaks.best(setOf(d(0), d(1), d(4), d(5), d(6)), setOf(d(2), d(3))))
+        // Férias no fim ou no início não acrescentam nada.
+        assertEquals(2, Streaks.best(setOf(d(5), d(6)), setOf(d(3), d(4), d(7))))
+        assertEquals(1, Streaks.best(setOf(d(0), d(3)), setOf(d(1))))
+        assertEquals(0, Streaks.best(emptySet(), setOf(d(1))))
+    }
     @Test fun recorde() = assertEquals(4, Streaks.best(setOf(d(0), d(5), d(6), d(7), d(8), d(10))))
 
     @Test fun proximaMeta() {

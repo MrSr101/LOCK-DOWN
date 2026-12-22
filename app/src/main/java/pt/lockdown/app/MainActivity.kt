@@ -399,7 +399,7 @@ class MainActivity : AppCompatActivity() {
             val ok = mins >= need
             addView(W.title(context, "🦉 Duolingo", "Todos os dias tens de fazer $need min de Duolingo antes de as " +
                 "apps bloqueadas abrirem, mesmo que tenhas minutos. Conta o tempo com o Duolingo aberto.\n\n" +
-                "Mudas os minutos em Definições › Treino. Subir conta logo; baixar ou desligar só no dia seguinte."))
+                "Mudas os minutos em Definições › Treino: conta logo (mínimo ${prefs.DUO_MIN} min). Desligar só no dia seguinte."))
             addView(W.statusDot(context, ok, if (ok) "Feito hoje ($mins min)" else "$mins de $need min hoje"))
             addView(bar("duo", mins, need, colors = intArrayOf(0xFF3E8E1F.toInt(), 0xFF8EE04A.toInt())))
             if (!ok) {
@@ -510,6 +510,7 @@ class MainActivity : AppCompatActivity() {
                     val how = if (f[5] == "kcal") "" else " · ${f[4]} min"
                     // Os que não contaram também aparecem, com o porquê.
                     val why = when (f[5]) { "manual" -> " · escrito à mão, o relógio não mediu esforço"; "curto" -> " · menos de ${HealthSync.MIN_MINUTES} min"
+                        "ferias" -> " · de férias não conta"
                         else -> if (f[3] == "0") " · já tinha contado" else "" }
                     "$day · $what" + (if (f[2].isNotBlank()) " · ${f[2]}" else "") + how + " · +${f[3]}" + why
                 }
@@ -1873,9 +1874,7 @@ class MainActivity : AppCompatActivity() {
                 setOnCheckedChangeListener { _, v ->
                     if (!v) return@setOnCheckedChangeListener
                     if (Proof.needed(context, o.key)) { render(); Proof.open(context, o.key, today); return@setOnCheckedChangeListener }
-                    val r = Tasks.setMissionDone(context, o.key, today, true)
-                    toast("✅ ${o.mission.name}: feita. ${r.text().orEmpty()}".trim())
-                    if (prefs.doKey == o.key) DoService.stop(context)
+                    toast("✅ ${o.mission.name}: feita. ${Tasks.finish(context, o.key, today).orEmpty()}".trim())
                     BlockService.start(context)
                     render()
                 }
@@ -1898,27 +1897,23 @@ class MainActivity : AppCompatActivity() {
                 setColorFilter(Ui.MUTED)
                 contentDescription = "Apagar"
                 val p = Ui.dp(context, 8); setPadding(p, p, p, p)
-                setOnClickListener { deleteTodo(o) }
+                setOnClickListener { confirmDelete(o.mission) }
             }, LinearLayout.LayoutParams(Ui.dp(context, 40), Ui.dp(context, 40)))
         })
         if (o.steps.isNotEmpty()) addView(Ui.text(context, o.steps.joinToString(" → "), 14f, Ui.MUTED))
     }.apply { setOnClickListener { editTodo(o.mission) } }
 
-    private fun deleteTodo(o: Occ) {
+    private fun confirmDelete(m: Mission) {
+        val today = java.time.LocalDate.now()
+        val open = m.timesOn(today).any { !prefs.isDone(Occ(m, it), today) }
         TDialog(this)
-            .setTitle("Apagar a tarefa?")
-            .setMessage("\"${o.mission.name}\" sai da lista sem contar como feita (não dá pontos)." +
-                if (o.mission.timesOn(java.time.LocalDate.now()).isNotEmpty() && !prefs.isDone(o) &&
-                    prefs.missionBonusDay != java.time.LocalDate.now().toString())
+            .setTitle(if (m.isTodo) "Apagar a tarefa?" else "Apagar a missão?")
+            .setMessage("\"${m.name}\" sai da lista sem contar como feita (não dá pontos)." +
+                if (open && prefs.missionBonusDay != today.toString())
                     "\n\nÉ de hoje e ainda não está feita: perdes o prémio de todas feitas de hoje." else "")
             .setPositiveButton("Apagar") { _, _ ->
-                if (prefs.doKey == o.key) DoService.stop(this)
-                getSystemService(NotificationManager::class.java).cancel(Reminders.missionNotifId(o))
-                prefs.deleteMission(o.mission.id)
-                Reminders.scheduleNext(this)
-                BlockService.refreshOverdue()
-                BlockService.start(this)
-                toast("🗑️ Tarefa apagada.")
+                Tasks.delete(this, m.id)
+                toast("🗑️ Apagada.")
                 render()
             }
             .setNegativeButton("Cancelar", null)
@@ -2019,16 +2014,13 @@ class MainActivity : AppCompatActivity() {
                 val n = name.text?.toString()?.trim().orEmpty()
                 if (n.isEmpty()) { toast("Escreve o que tens de fazer."); return@setPositiveButton }
                 val stepList = steps.text?.toString().orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() }.take(12)
-                prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, listOf(MTime(emptySet(), minute)),
+                Tasks.save(this, Mission(existing?.id ?: prefs.newMissionId(), n, listOf(MTime(emptySet(), minute)),
                     Deadline.encode(due), stepList, photo = photo, urgent = urgent, home = home))
                 homeMissionSaved(home)
-                Reminders.scheduleNext(this)
                 render()
             }
             .setNegativeButton("Cancelar", null)
-        if (existing != null) b.setNeutralButton("Apagar") { _, _ ->
-            prefs.deleteMission(existing.id); Reminders.scheduleNext(this); render()
-        }
+        if (existing != null) b.setNeutralButton("Apagar") { _, _ -> confirmDelete(existing) }
         b.show()
     }
 
@@ -2057,9 +2049,7 @@ class MainActivity : AppCompatActivity() {
                 setOnCheckedChangeListener { _, v ->
                     // Missão com prova: só fica feita com a foto aprovada (abre a câmara).
                     if (v && Proof.needed(context, o.key)) { render(); Proof.open(context, o.key, day); return@setOnCheckedChangeListener }
-                    val r = Tasks.setMissionDone(context, o.key, day, v)
-                    r.text()?.let { toast(it) }
-                    if (v && prefs.doKey == o.key) DoService.stop(context)
+                    (if (v) Tasks.finish(context, o.key, day) else Tasks.setMissionDone(context, o.key, day, false).text())?.let { toast(it) }
                     BlockService.start(context)
                     render()
                 }
@@ -2230,19 +2220,14 @@ class MainActivity : AppCompatActivity() {
                     it.copy(minute = it.minute.coerceIn(0, 24 * 60 - 1), steps = if (same) emptyList() else lists.getOrElse(i) { emptyList() })
                 }.distinct()
                 val once = if (clean.any { it.days.isEmpty() }) java.time.LocalDate.now().toString() else ""
-                prefs.saveMission(Mission(existing?.id ?: prefs.newMissionId(), n, clean, once,
+                Tasks.save(this, Mission(existing?.id ?: prefs.newMissionId(), n, clean, once,
                     if (same) lists.firstOrNull().orEmpty() else emptyList(), photo = photo, urgent = existing?.urgent == true,
                     home = home))
                 homeMissionSaved(home)
-                Reminders.scheduleNext(this); render()
+                render()
             }
             .setNegativeButton("Cancelar", null)
-        if (existing != null) b.setNeutralButton("Apagar") { _, _ ->
-            val nm = getSystemService(NotificationManager::class.java)
-            for (t in existing.times) nm.cancel(Reminders.missionNotifId(Occ(existing, t.minute)))
-            prefs.deleteMission(existing.id)
-            render()
-        }
+        if (existing != null) b.setNeutralButton("Apagar") { _, _ -> confirmDelete(existing) }
         b.show()
     }
 
@@ -2891,7 +2876,7 @@ class MainActivity : AppCompatActivity() {
         page.addView(W.card(this) {
             addView(W.title(context, "Modo férias", "Escolhes quantos dias. Nas férias não ganhas nem perdes pontos, não há " +
                 "missões, Duolingo nem avisos, e as sequências não se perdem. De dia as apps abrem sem gastar minutos; das " +
-                "22h às 11h ficam fechadas como sempre. Os despertadores continuam (desliga-os se quiseres).\n\n" +
+                "22h às 11h também abrem, mas gastam minutos. Os despertadores continuam (desliga-os se quiseres).\n\n" +
                 "Até ${Vacation.FREE_DAYS} dias por ano é grátis. Cada dia a mais custa ${Vacation.COST} pontos."))
             if (prefs.vacationToday) {
                 val end = prefs.vacationEnd
