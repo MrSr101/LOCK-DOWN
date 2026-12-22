@@ -747,8 +747,14 @@ def sleep_link():
            local and ok and "horas" not in before and "horas" not in still and abs(hours - 6.1667) < 0.02 and woke == "06:10",
            f"antes={before} · por aceitar={still} · aceite={after} · acordou {woke} · {read_prefs().get('noite')}")
     # desligar a ligação: deixa logo de responder
-    sw = [n for n in nodes(dump()) if n.get("class", "").endswith("Switch")]
-    off = tap_node(sw[-1] if sw else None, 3)
+    # (pode haver outros cartões, ex.: "Tablet de teste": o interruptor certo é o primeiro abaixo de "root")
+    card = find(lambda n: n.get("text", "").endswith(" root"), scroll=5)
+    if card is not None and center(card)[1] > screen()[1] * 0.5:
+        swipe_up()
+        card = find(lambda n: n.get("text", "").endswith(" root"))
+    y = center(card)[1] if card is not None else 0
+    sw = [n for n in nodes(dump()) if n.get("class", "").endswith("Switch") and center(n)[1] > y]
+    off = tap_node(min(sw, key=lambda n: center(n)[1]) if sw else None, 3)
     end = ask()
     result("Sono: com a ligação desligada não responde", off and "horas" not in end, f"desligou={off} · {end}")
 
