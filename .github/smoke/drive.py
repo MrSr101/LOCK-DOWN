@@ -630,6 +630,42 @@ def timer():
     time.sleep(2)
 
 
+def no_free_points():
+    """Marcar, gastar, desmarcar e marcar outra vez não pode dar pontos segunda vez."""
+    edit_prefs("bloqueio", {"missions": ("string", "90|Teste pontos|1,2,3,4,5,6,7@1||"), "bankMs": ("long", 0)})
+    start(5, None, "p-desmarcar")
+    box = lambda: find(lambda n: n.get("class", "").endswith("CheckBox"))
+    ok = tap_node(box(), 3)
+    b1 = bank()
+    edit_prefs("bloqueio", {"bankMs": ("long", 0)})
+    start(5, None, "p-desmarcar")
+    ok = tap_node(box(), 3) and ok
+    b2 = bank()
+    ok = tap_node(box(), 3) and ok
+    b3 = bank()
+    done = [x for x in read_prefs().get("missionsDone", []) or []]
+    result("Pontos: gastar, desmarcar e marcar não dá outra vez", ok and b1 >= 50 and b2 == 0 and b3 == 0,
+           f"1.ª vez +{b1} · desmarcada {b2} · marcada outra vez {b3} · {done}")
+
+
+def stuck_timer():
+    """Temporizador depois de a app ir abaixo: continua se ainda houver tempo, acaba se já passou."""
+    now = device_ms()
+    edit_prefs("bloqueio", {"doStart": ("long", now - 60_000), "doUntil": ("long", now + 20 * 60_000),
+                            "doName": ("string", "Continua"), "doKey": ("string", "")})
+    start(5, None, "p-continua")
+    time.sleep(14)
+    alive = "DoService" in sh("dumpsys", "activity", "services", PKG)
+    now = device_ms()
+    edit_prefs("bloqueio", {"doStart": ("long", now - 3 * 3_600_000), "doUntil": ("long", now - 2 * 3_600_000),
+                            "doName": ("string", "Preso"), "doKey": ("string", "")})
+    start(5, None, "p-preso")
+    time.sleep(14)
+    left = read_prefs().get("doStart")
+    result("Temporizador: continua depois de a app ir abaixo e não fica preso", alive and left in (None, "0"),
+           f"serviço a correr={alive} · doStart={left}")
+
+
 def diagnostics():
     start(4, 8, "p-diagnostico")
     rows = []
@@ -693,7 +729,7 @@ def points_tests():
     # O ecrã inteiro das missões tapava o Duolingo falso: desligado só no teste.
     edit_prefs("bloqueio", {"coverDelay": ("int", -1)})
     for name, f in [("presente", gift), ("agua", water), ("loja", shop), ("ginasio", gym), ("leitura", reading),
-                    ("dispositivos", relay), ("temporizador", timer), ("duolingo", duolingo), ("relogio", health), ("futebol", football), ("duo_min", duolingo_minutes), ("vpn", vpn), ("diagnostico", diagnostics),
+                    ("dispositivos", relay), ("temporizador", timer), ("sem_fim", no_free_points), ("preso", stuck_timer), ("duolingo", duolingo), ("relogio", health), ("futebol", football), ("duo_min", duolingo_minutes), ("vpn", vpn), ("diagnostico", diagnostics),
                     ("ligacao_local", local_link), ("idioma", language)]:
         print(f"== pontos: {name}", flush=True)
         try:
