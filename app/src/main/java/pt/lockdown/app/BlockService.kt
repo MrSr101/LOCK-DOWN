@@ -193,7 +193,12 @@ class BlockService : Service() {
         val e = UsageEvents.Event()
         while (events.hasNextEvent()) {
             events.getNextEvent(e)
-            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED) foreground = e.packageName
+            if (e.eventType == UsageEvents.Event.ACTIVITY_RESUMED) {
+                // Saíste da Google Health (que acabou de sincronizar o relógio): lê os treinos daqui a 30 s.
+                if (foreground in HealthSync.HEALTH_APPS && e.packageName != foreground)
+                    lastHealth = minOf(lastHealth, now - 15 * 60_000L + 30_000L)
+                foreground = e.packageName
+            }
             if (e.timeStamp > lastQuery) lastQuery = e.timeStamp
         }
         // lastQuery avança só até ao último evento visto, para não perder eventos que chegam atrasados
@@ -237,9 +242,6 @@ class BlockService : Service() {
             verdict = BlockRules.Verdict.MISSION
             target = foreground
         }
-        // Bloqueio de sites ligado mas sem funcionar (VPN desligada, DNS privado com nome): o navegador fica fechado.
-        if (verdict == BlockRules.Verdict.ALLOWED && fg != null && !prefs.paused && !prefs.vacationToday && prefs.webBlock &&
-            ((!WebBlockVpn.running && !webOtherVpn) || webDnsBypass) && fg in WebBlock.browsers(this)) verdict = BlockRules.Verdict.WEB
         // Pausa obrigatória depois de X minutos seguidos nas apps marcadas (mesmo com minutos no banco).
         if ((verdict == BlockRules.Verdict.SPENDING || verdict == BlockRules.Verdict.PASS) &&
             prefs.sessionLimit > 0 && Session.onBreak(prefs.session, now)) verdict = BlockRules.Verdict.BREAK
@@ -278,7 +280,7 @@ class BlockService : Service() {
         when (verdict) {
             BlockRules.Verdict.NIGHT, BlockRules.Verdict.NO_TIME, BlockRules.Verdict.NEED_DUOLINGO,
             BlockRules.Verdict.FOCUS, BlockRules.Verdict.CLOCK, BlockRules.Verdict.MINDFUL,
-            BlockRules.Verdict.BREAK, BlockRules.Verdict.MISSION, BlockRules.Verdict.WEB,
+            BlockRules.Verdict.BREAK, BlockRules.Verdict.MISSION,
             BlockRules.Verdict.HOLIDAY -> cover(target!!, verdict, now)
             else -> {
                 // O ecrã de bloqueio acabou de abrir mas ainda não se desenhou: a camada fica mais um pouco.
@@ -305,22 +307,20 @@ class BlockService : Service() {
         }
     }
 
-    @Volatile private var webDnsBypass = false
     private var lastWebStart = 0L
 
-    /** Mantém o bloqueio de sites como deve estar (liga de novo se caiu; desliga se o desligaste ontem). */
+    /** A VPN está como o interruptor diz (David, 22 dez: "apenas uma forma de ligar e desligar"). */
     private fun webWatch() {
-        val on = Prefs(this).webBlock
+        val p = Prefs(this)
+        // Outra VPN tomou o lugar (ex.: Tailscale): o Android já não deixa ligar a nossa, por isso o interruptor desliga.
+        if (p.webBlock && !WebBlockVpn.running && WebBlock.needsConsent(this)) p.webBlock = false
+        val on = p.webBlock
         // (de 10 em 10 min também, para apanhar navegadores novos)
         if (on && (!WebBlockVpn.running || System.currentTimeMillis() - lastWebStart > 10 * 60_000L)) {
             lastWebStart = System.currentTimeMillis(); WebBlock.start(this)
         }
         if (!on && WebBlockVpn.running) WebBlock.stop(this)
-        webDnsBypass = on && WebBlock.privateDnsName(this) != null
-        // Outra VPN (ex.: Tailscale para o PC): o navegador não fica fechado por a nossa estar desligada.
-        webOtherVpn = on && WebBlock.otherVpn(this)
     }
-    @Volatile private var webOtherVpn = false
 
     private var overdueAt = 0L
     private var overdueOcc: Occ? = null
@@ -418,8 +418,28 @@ class BlockService : Service() {
                     val (title, text) = w.notice()
                     Notify.points(this@BlockService, title, text)
                 }
-            } catch (_: Exception) {}
+            } catch (e: Exception) {
+                // Health Connect ocupado: tenta outra vez daqui a 3 min, não a 15.
+                if (HealthSync.busy(e)) lastHealth = System.currentTimeMillis() - 12 * 60_000L
+            }
+            try { healthNag() } catch (_: Exception) {}
         }
+    }
+
+    /**
+     * A ligação ao relógio está parada há mais de 12 h: avisa uma vez por dia (de 18 a 22 dez esteve parada e a app
+     * não disse nada).
+     */
+    private fun healthNag() {
+        val p = Prefs(this)
+        val err = p.healthError ?: return
+        val now = System.currentTimeMillis()
+        val since = maxOf(p.lastHealthSync, p.healthSince)
+        if (p.healthSince == 0L || now - since < 12 * 3_600_000L) return
+        val today = java.time.LocalDate.now().toString()
+        if (p.healthNagDay == today || LocalTime.now().hour !in 9..21) return
+        p.healthNagDay = today
+        Warnings.notify(this, "⌚ Os treinos do relógio não estão a chegar", "Motivo: $err. O que falta conta assim que voltar (até 7 dias).")
     }
 
     private var lastNightWarning = ""

@@ -106,16 +106,6 @@ object BlockScreen {
                 "Estás de férias, por isso abre. Mas à noite gasta os teus minutos como num dia normal (10 pontos = 1 minuto).",
                 listOf("Os teus minutos" to minutes(p.bankMs)),
                 "Não abrir", "Abrir e gastar minutos")
-            BlockRules.Verdict.WEB -> {
-                val dns = WebBlock.privateDnsName(ctx)
-                if (WebBlockVpn.running && dns != null) Content("Sites", "Muda o DNS privado",
-                    "Com o DNS privado em \"$dns\", os sites das apps bloqueadas não fecham. Põe em Automático: " +
-                        "Definições › Ligações › Mais definições de ligação › DNS privado.",
-                    emptyList(), "Abrir definições", "Fechar")
-                else Content("Sites", "Liga o bloqueio de sites",
-                    "Enquanto o bloqueio de sites estiver desligado, o navegador fica fechado. É só um toque.",
-                    emptyList(), "Ligar", "Fechar")
-            }
             BlockRules.Verdict.BREAK -> {
                 val until = p.session.breakUntil
                 Content("Pausa obrigatória", "Pausa de ${p.sessionBreak} min",
@@ -279,10 +269,6 @@ object BlockScreen {
             }
             BlockRules.Verdict.NEED_DUOLINGO -> Duolingo.open(ctx)
             BlockRules.Verdict.HOLIDAY -> goHome(ctx)
-            BlockRules.Verdict.WEB -> try {
-                if (WebBlockVpn.running) ctx.startActivity(Intent(Settings.ACTION_WIRELESS_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                else ctx.startActivity(Intent(ctx, WebBlockActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-            } catch (_: Exception) {}
             BlockRules.Verdict.BREAK -> ctx.startActivity(Intent(ctx, MainActivity::class.java)
                 .putExtra(MainActivity.EXTRA_TAB, MainActivity.TAB_MISSOES).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
             BlockRules.Verdict.MISSION -> {

@@ -9,21 +9,26 @@ import androidx.health.connect.client.HealthConnectFeatures
 import androidx.health.connect.client.permission.HealthPermission
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.HeartRateRecord
 import androidx.health.connect.client.records.MindfulnessSessionRecord
+import androidx.health.connect.client.records.Record
 import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.metadata.Metadata
-import androidx.health.connect.client.request.AggregateGroupByDurationRequest
-import androidx.health.connect.client.request.AggregateRequest
 import androidx.health.connect.client.request.ReadRecordsRequest
 import androidx.health.connect.client.time.TimeRangeFilter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.Duration
 import java.time.Instant
 
 /**
  * Lê os treinos que o Samsung Health, a app da Fitbit/Google Health ou outras apps guardam no
  * Health Connect e transforma as calorias em pontos: 1 kcal = 1 ponto, 10 pontos = 1 minuto.
- * Treinos escritos à mão (entrada manual) não contam.
+ * As calorias são lidas em bruto e contadas por [Effort] (ver lá porquê). Treinos escritos à mão contam só pelo que o
+ * relógio mediu nesse período.
  */
 object HealthSync {
     val PERMISSIONS = setOf(
@@ -47,9 +52,15 @@ object HealthSync {
         return MINDFULNESS in HealthConnectClient.getOrCreate(ctx).permissionController.getGrantedPermissions()
     }
 
-    /** O que pedir ao ligar: treinos, fundo, sono e (se der) meditação. */
+    /** Batimentos: prova de esforço quando o treino foi escrito à mão. À parte, como o sono. */
+    val HEART = HealthPermission.getReadPermission(HeartRateRecord::class)
+
+    suspend fun hasHeart(ctx: Context): Boolean =
+        available(ctx) && HEART in HealthConnectClient.getOrCreate(ctx).permissionController.getGrantedPermissions()
+
+    /** O que pedir ao ligar: treinos, fundo, sono, batimentos e (se der) meditação. */
     fun requested(ctx: Context): Set<String> =
-        PERMISSIONS + BACKGROUND + SLEEP + (if (mindfulnessSupported(ctx)) setOf(MINDFULNESS) else emptySet())
+        PERMISSIONS + BACKGROUND + SLEEP + HEART + (if (mindfulnessSupported(ctx)) setOf(MINDFULNESS) else emptySet())
 
     // Treinos sem calorias (de apps como Strava ou Hevy, sem relógio): pontos por minuto, como o ginásio.
     const val MIN_MINUTES = 10
@@ -78,9 +89,7 @@ object HealthSync {
         val zone = java.time.ZoneId.systemDefault()
         val from = day.minusDays(1).atTime(18, 0).atZone(zone).toInstant()
         val to = day.atTime(14, 0).atZone(zone).toInstant()
-        val recs = HealthConnectClient.getOrCreate(ctx).readRecords(
-            ReadRecordsRequest(SleepSessionRecord::class, TimeRangeFilter.between(from, to))
-        ).records
+        val recs = readAll<SleepSessionRecord>(HealthConnectClient.getOrCreate(ctx), from, to)
         if (recs.isEmpty()) return null
         val spans = recs.map { it.startTime.toEpochMilli() to it.endTime.toEpochMilli() }.sortedBy { it.first }
         var total = 0L
@@ -100,9 +109,6 @@ object HealthSync {
         val m = sleepMinutes(ctx) ?: return
         Prefs(ctx).setDay("sleep", java.time.LocalDate.now(), m.toLong())
     }
-
-    /** Gasto em repouso aproximado, para quando só há calorias totais. */
-    private const val REST_KCAL_PER_MIN = 1.2
 
     private const val PENDING_MAX_MS = 24 * 60 * 60_000L
     /** Até quantos dias para trás se vão buscar treinos e esforço (a Google Health às vezes atrasa-se dias). */
@@ -124,41 +130,92 @@ object HealthSync {
         else -> "Treino"
     }
 
+    private val SOURCES = mapOf("com.fitbit.FitbitMobile" to "Google Health", "com.sec.android.app.shealth" to "Samsung Health",
+        "com.google.android.apps.fitness" to "Google Fit", "android" to "Telemóvel")
+    /** Apps que mandam dados ao Health Connect quando se abrem: ao sair delas, vale a pena ler logo. */
+    val HEALTH_APPS = setOf("com.fitbit.FitbitMobile", "com.sec.android.app.shealth", "com.google.android.apps.fitness")
+
+    private fun source(ctx: Context, pkg: String): String =
+        SOURCES[pkg] ?: BlockScreen.appName(ctx, pkg).takeIf { it != "Esta app" } ?: pkg
+
+    private val HM = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+    private fun hm(ms: Long) = Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault()).format(HM)
+    private fun dayHm(ms: Long) = Instant.ofEpochMilli(ms).atZone(java.time.ZoneId.systemDefault())
+        .format(java.time.format.DateTimeFormatter.ofPattern("d/M HH:mm"))
+
     /**
-     * O que chegou da Google Health / Health Connect nos últimos [LOOKBACK_DAYS] dias, dia a dia: calorias e treinos.
-     * Para ver porque é que um treino não contou (pedido do David, 22 dez: "melhorar a ligação à Google Health").
+     * O que chegou ao Health Connect nos últimos [LOOKBACK_DAYS] dias: primeiro uma frase com o que se passa, depois dia
+     * a dia as calorias de cada app, os treinos e os esforços vistos pelas calorias.
      */
     suspend fun report(ctx: Context): String {
+        if (!available(ctx)) return "O Health Connect não está disponível neste telemóvel."
+        if (!hasPermissions(ctx)) return "❌ Falta autorizar o LOCK Down a ler treinos e calorias no Health Connect."
         val client = HealthConnectClient.getOrCreate(ctx)
         val zone = java.time.ZoneId.systemDefault()
         val today = java.time.LocalDate.now()
-        val dayFmt = java.time.format.DateTimeFormatter.ofPattern("EEE d/M", java.util.Locale.forLanguageTag("pt-PT"))
-        val hm = java.time.format.DateTimeFormatter.ofPattern("HH:mm")
+        val now = Instant.now()
+        val first = today.minusDays(LOOKBACK_DAYS - 1).atStartOfDay(zone).toInstant()
+        val cal = spans(client, first.minus(Duration.ofHours(2)), now)
+        val sessions = readAll<ExerciseSessionRecord>(client, first, now)
+        val last = cal.filter { !it.manual }.maxOfOrNull { it.end } ?: 0L
         val out = StringBuilder()
-        val bg = try { BACKGROUND in client.permissionController.getGrantedPermissions() } catch (_: Exception) { false }
-        if (!bg) out.append("⚠️ Sem leitura em segundo plano: só atualiza com o LOCK Down aberto.\n\n")
-        for (k in 0 until LOOKBACK_DAYS.toInt()) {
-            val d = today.minusDays(k.toLong())
-            val from = d.atStartOfDay(zone).toInstant(); val to = d.plusDays(1).atStartOfDay(zone).toInstant()
-            val agg = client.aggregate(AggregateRequest(
-                setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TotalCaloriesBurnedRecord.ENERGY_TOTAL),
-                TimeRangeFilter.between(from, to)))
-            val total = agg[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories?.toInt()
-            val active = agg[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories?.toInt()
-            out.append(d.format(dayFmt)).append(": ")
-                .append(if (total == null && active == null) "sem calorias" else
-                    listOfNotNull(total?.let { "$it kcal no total" }, active?.let { "$it ativas" }).joinToString(" · "))
-                .append('\n')
-            val sessions = client.readRecords(ReadRecordsRequest(ExerciseSessionRecord::class, TimeRangeFilter.between(from, to))).records
-            for (s in sessions.sortedBy { it.startTime }) {
-                val min = Duration.between(s.startTime, s.endTime).toMinutes()
-                val app = BlockScreen.appName(ctx, s.metadata.dataOrigin.packageName)
-                val hand = if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) " · escrito à mão" else ""
-                out.append("   ${s.startTime.atZone(zone).format(hm)} ${s.title ?: typeName(s.exerciseType)} · $min min · $app$hand\n")
+        out.append(when {
+            last == 0L -> "❌ Não chegou nenhuma caloria em $LOOKBACK_DAYS dias. $HOW_TO_FIX"
+            now.toEpochMilli() - last > 24 * 3_600_000L -> "❌ As calorias pararam de chegar em ${dayHm(last)}. $HOW_TO_FIX"
+            sessions.isEmpty() -> "⚠️ Chegam calorias (última: ${dayHm(last)}), mas nenhum treino em $LOOKBACK_DAYS dias. É uma falha " +
+                "conhecida da Google Health. O LOCK Down conta na mesma o esforço, pelas calorias."
+            else -> "✅ A chegar. Últimas calorias: ${dayHm(last)}."
+        }).append('\n')
+        if (BACKGROUND !in client.permissionController.getGrantedPermissions())
+            out.append("⚠️ Sem leitura em segundo plano: só atualiza com o LOCK Down aberto.\n")
+        Prefs(ctx).healthError?.let { out.append("⚠️ Último erro: $it\n") }
+        val dayFmt = java.time.format.DateTimeFormatter.ofPattern("EEE d/M", java.util.Locale.forLanguageTag("pt-PT"))
+        for (k in 0 until LOOKBACK_DAYS) {
+            val d = today.minusDays(k)
+            val a = d.atStartOfDay(zone).toInstant().toEpochMilli(); val b = d.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            out.append("\n${d.format(dayFmt)}\n")
+            val day = cal.filter { it.start in a until b }
+            if (day.isEmpty()) out.append("  sem calorias\n")
+            for ((key, l) in day.groupBy { it.app to it.active })
+                out.append("  ${source(ctx, key.first)}: ${l.sumOf { it.kcal }.toInt()} kcal ${if (key.second) "ativas" else "no total"}\n")
+            for (s in sessions.filter { it.startTime.toEpochMilli() in a until b }.sortedBy { it.startTime }) {
+                val x = s.startTime.toEpochMilli(); val y = s.endTime.toEpochMilli()
+                out.append("  🏃 ${hm(x)} ${s.title ?: typeName(s.exerciseType)} · ${(y - x) / 60_000L} min · " +
+                    "${Effort.kcal(cal, x, y).toInt()} kcal · ${source(ctx, s.metadata.dataOrigin.packageName)}" +
+                    (if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) " · escrito à mão" else "") + "\n")
             }
-            if (sessions.isEmpty()) out.append("   sem treinos gravados\n")
+            for (r in withContext(Dispatchers.Default) { Effort.runs(cal, align(a), align(b)) })
+                out.append("  🔥 esforço ${hm(r.start)}–${hm(r.end)} · ${r.kcal} kcal\n")
         }
         return out.toString().trim()
+    }
+
+    private const val HOW_TO_FIX = "Abre a Google Health, vai às Ligações (Connections) › Apps parceiras › Health Connect, " +
+        "confirma que pode escrever Exercício e Calorias, e toca em sincronizar."
+
+    /**
+     * "Falta um treino?": dizes quando foi e a app vê o que o relógio mediu nesse período. Só dá pontos pelo que foi
+     * medido e ainda não contou. Devolve os pontos dados e a explicação.
+     */
+    suspend fun claim(ctx: Context, start: Long, minutes: Int): Pair<Int, String> = lock.withLock {
+        if (!hasPermissions(ctx)) return@withLock 0 to "Falta autorizar o LOCK Down a ler o Health Connect."
+        val prefs = Prefs(ctx)
+        val end = start + minutes * 60_000L
+        if (end > System.currentTimeMillis()) return@withLock 0 to "Esse treino ainda não acabou."
+        if (start < prefs.healthSince) return@withLock 0 to "Isso foi antes de ligares o relógio ao LOCK Down."
+        val client = HealthConnectClient.getOrCreate(ctx)
+        val a = Instant.ofEpochMilli(start); val b = Instant.ofEpochMilli(end)
+        val cal = spans(client, a.minus(Duration.ofHours(2)), Instant.now())
+        val kcal = measured(client, cal, start, end)
+        if (Effort.covered(cal, start, end) == 0)
+            return@withLock 0 to "A Google Health não mandou calorias desse período. $HOW_TO_FIX"
+        if (kcal < minutes * CLAIM_KCAL_PER_MIN)
+            return@withLock 0 to "O relógio só mediu $kcal kcal acima do repouso nesses $minutes min. Confirma a hora."
+        val points = (kcal - prefs.creditedOverlapping(start, end)).coerceAtLeast(0)
+        if (points < MIN_EXTRA) return@withLock 0 to "Esse treino já tinha contado."
+        prefs.addPoints(points); prefs.addCredit(start, end, points); prefs.markWorkout(end)
+        prefs.addRecentWorkout(end, "Treino que faltava", null, points, minutes, "kcal")
+        points to "O relógio mediu $kcal kcal: +$points pontos."
     }
 
     /** how: "kcal" (pelas calorias), "min" (por minuto, sem calorias) ou "medita". */
@@ -184,189 +241,210 @@ object HealthSync {
         return granted.containsAll(PERMISSIONS)
     }
 
+    /** Uma leitura de cada vez (a app aberta e o serviço podiam ler ao mesmo tempo e contar a dobrar). */
+    private val lock = Mutex()
+
     /** Procura treinos novos e soma os pontos ao saldo. Devolve os treinos que contaram. */
-    suspend fun sync(ctx: Context): List<Workout> = try {
-        syncNow(ctx).also { Prefs(ctx).healthError = null }
-    } catch (e: Exception) {
-        Prefs(ctx).healthError = (e.message ?: e.javaClass.simpleName).take(80)
-        throw e
+    suspend fun sync(ctx: Context): List<Workout> = lock.withLock {
+        try {
+            syncNow(ctx)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e // (o ecrã fechou-se a meio: não é um erro do relógio)
+        } catch (e: Exception) {
+            Prefs(ctx).healthError = explain(e)
+            throw e
+        }
+    }
+
+    /** O Health Connect está bloqueado por dentro ("database is locked", captura do David de 22 dez)? */
+    fun busy(e: Throwable?): Boolean = generateSequence(e) { it.cause }.take(6).any { t ->
+        (t.message ?: "").let { "database is locked" in it || "SQLITE_BUSY" in it || "SQLiteDatabaseLocked" in it }
+    }
+
+    /** O erro em palavras que se percebem (e o que fazer). */
+    fun explain(e: Throwable?): String = when {
+        busy(e) -> "o Health Connect está bloqueado (erro do Android). Reinicia o telemóvel"
+        else -> (e?.message ?: e?.javaClass?.simpleName ?: "erro").take(120)
+    }
+
+    /**
+     * Um pedido ao Health Connect. Se a base de dados dele estiver ocupada (ex.: a Google Health a gravar dias de dados),
+     * espera e tenta outra vez, até 4 vezes em cerca de 15 s.
+     */
+    private suspend fun <T> hc(f: suspend () -> T): T {
+        for (wait in longArrayOf(1_500, 4_000, 9_000)) try { return f() } catch (e: Exception) {
+            if (!busy(e)) throw e
+            kotlinx.coroutines.delay(wait)
+        }
+        return f()
+    }
+
+    private fun align(ms: Long) = ms / Effort.SLICE_MS * Effort.SLICE_MS
+
+    /** Lê todos os registos (o Health Connect dá no máximo 1000 de cada vez). Procura pela hora de início. */
+    private suspend inline fun <reified T : Record> readAll(client: HealthConnectClient, from: Instant, to: Instant): List<T> {
+        val out = mutableListOf<T>()
+        var token: String? = null
+        do {
+            val req = ReadRecordsRequest(T::class, TimeRangeFilter.between(from, to), pageToken = token)
+            val r = hc { client.readRecords(req) }
+            out += r.records
+            token = r.pageToken?.takeIf { it.isNotEmpty() }
+        } while (token != null && out.size < 30_000)
+        return out
+    }
+
+    /** Todas as calorias (totais e ativas, de todas as apps) que começam entre [from] e [to]. */
+    private suspend fun spans(client: HealthConnectClient, from: Instant, to: Instant): List<CalSpan> =
+        readAll<TotalCaloriesBurnedRecord>(client, from, to).map {
+            CalSpan(it.startTime.toEpochMilli(), it.endTime.toEpochMilli(), it.energy.inKilocalories,
+                it.metadata.dataOrigin.packageName, false, it.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY)
+        } + readAll<ActiveCaloriesBurnedRecord>(client, from, to).map {
+            CalSpan(it.startTime.toEpochMilli(), it.endTime.toEpochMilli(), it.energy.inKilocalories,
+                it.metadata.dataOrigin.packageName, true, it.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY)
+        }
+
+    /** Batimentos altos entre [a] e [b]? Prova que houve esforço, mesmo que as calorias tenham sido escritas à mão. */
+    private suspend fun heartProof(client: HealthConnectClient, a: Long, b: Long): Boolean {
+        if (HEART !in client.permissionController.getGrantedPermissions()) return false
+        val bpm = readAll<HeartRateRecord>(client, Instant.ofEpochMilli(a).minus(Duration.ofHours(1)), Instant.ofEpochMilli(b))
+            .filter { it.metadata.recordingMethod != Metadata.RECORDING_METHOD_MANUAL_ENTRY }
+            .flatMap { it.samples }.filter { it.time.toEpochMilli() in a..b }.map { it.beatsPerMinute }
+        return bpm.size >= 5 && bpm.average() >= EFFORT_BPM
+    }
+
+    /** Calorias em que se pode confiar: as medidas ou, com batimentos altos a provar, também as escritas à mão. */
+    private suspend fun measured(client: HealthConnectClient, cal: List<CalSpan>, a: Long, b: Long): Int {
+        val real = Effort.kcal(cal.filter { !it.manual }, a, b)
+        val minutes = (b - a) / 60_000L
+        if (real >= minutes * CLAIM_KCAL_PER_MIN || cal.none { it.manual } || !heartProof(client, a, b)) return real.toInt()
+        return maxOf(real, Effort.kcal(cal, a, b)).toInt()
     }
 
     private suspend fun syncNow(ctx: Context): List<Workout> {
-        if (!hasPermissions(ctx)) return emptyList()
         val prefs = Prefs(ctx)
+        if (!hasPermissions(ctx)) {
+            if (prefs.healthSince > 0L) prefs.healthError = "falta a autorização do Health Connect"
+            return emptyList()
+        }
         val client = HealthConnectClient.getOrCreate(ctx)
         val now = Instant.now()
+        val nowMs = now.toEpochMilli()
         // Só contam treinos acabados depois de ligares o Health Connect (no máximo 7 dias para trás: a Google Health
         // às vezes só sincroniza dias depois).
         val since = maxOf(Instant.ofEpochMilli(prefs.healthSince), now.minus(Duration.ofDays(LOOKBACK_DAYS)))
-        val sessions = client.readRecords(
-            ReadRecordsRequest(ExerciseSessionRecord::class, TimeRangeFilter.between(since, now))
-        ).records
+        // As versões antigas davam os treinos escritos à mão como vistos sem dar pontos: volta a ver tudo uma vez
+        // (o que já deu pontos está nos créditos e não conta outra vez).
+        if (!prefs.healthV2) { prefs.healthProcessed = emptySet(); prefs.healthV2 = true }
+        val done = prefs.healthProcessed.toMutableSet()
+        val sessions = readAll<ExerciseSessionRecord>(client, since, now)
+        val open = sessions.filter { it.metadata.id !in done && !it.endTime.isBefore(since) }.sortedBy { it.startTime }
+        val detectAt = align(maxOf(since.toEpochMilli(), prefs.detectFrom))
+        val first = listOfNotNull(detectAt, open.minOfOrNull { it.startTime.toEpochMilli() },
+            prefs.pendingWorkouts.minOfOrNull { it.start }).min()
+        val cal = spans(client, Instant.ofEpochMilli(first).minus(Duration.ofHours(2)), now)
+        cal.filter { !it.manual }.maxOfOrNull { it.end }?.let { if (it > prefs.lastHealthData) prefs.lastHealthData = it }
 
         // Para o "Está tudo a funcionar?": o último treino que chegou do relógio (a Fitbit às vezes só manda calorias).
         sessions.filter { it.metadata.recordingMethod != Metadata.RECORDING_METHOD_MANUAL_ENTRY }
             .maxOfOrNull { it.endTime.toEpochMilli() }
             ?.let { if (it > prefs.lastHealthWorkout) prefs.lastHealthWorkout = it }
-        val done = prefs.healthProcessed.toMutableSet()
         val result = mutableListOf<Workout>()
         var watch: Boolean? = null
-        for (s in sessions) {
-            val id = s.metadata.id
-            if (id in done) continue
-            if (s.endTime.isBefore(since)) continue
-            val minutes = Duration.between(s.startTime, s.endTime).toMinutes().toInt()
-            val app = BlockScreen.appName(ctx, s.metadata.dataOrigin.packageName).takeIf { it != "Esta app" }
-            val title0 = s.title ?: typeName(s.exerciseType)
-            if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) {
-                // Escrito à mão (ex.: futebol registado depois do jogo): conta pelas calorias que o relógio mediu
-                // nesse período, nunca pelo que foi escrito (David, 20 dez: 1 h de futebol, 1000 kcal e nada).
-                if (Duration.between(s.endTime, now) < Duration.ofMillis(PENDING_MAX_MS) && !hasDataUntil(client, s.endTime)) continue
-                done += id
-                val measured = measuredKcal(client, s.startTime, s.endTime)
-                val pts = (measured - prefs.creditedOverlapping(s.startTime.toEpochMilli(), s.endTime.toEpochMilli())).coerceAtLeast(0)
-                if (pts > 0) { prefs.addPoints(pts); prefs.addCredit(s.startTime.toEpochMilli(), s.endTime.toEpochMilli(), pts) }
-                if (measured > 0) prefs.markWorkout(s.endTime.toEpochMilli())
-                prefs.addRecentWorkout(s.endTime.toEpochMilli(), title0, app, pts, minutes, if (measured > 0) "kcal" else "manual")
-                if (pts > 0) result += Workout(title0, measured, pts, app, minutes, "kcal")
-                continue
-            }
-            val kcal = kcalBetween(client, s.startTime, s.endTime)
+        for (s in open) {
+            val a = s.startTime.toEpochMilli(); val b = s.endTime.toEpochMilli()
+            val minutes = ((b - a) / 60_000L).toInt()
+            val title = s.title?.takeIf { it.isNotBlank() } ?: typeName(s.exerciseType)
+            val app = source(ctx, s.metadata.dataOrigin.packageName)
+            val manual = s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY
+            // Com relógio, espera pelas calorias até ao fim do treino (no máximo 24 h). Sem relógio (só Strava,
+            // Hevy…) conta logo.
+            if (nowMs - b < PENDING_MAX_MS && !Effort.complete(cal, a, b, nowMs) &&
+                (watch ?: hasRecentCalories(client, now).also { watch = it })) continue
             val earned: Int
             val how: String
-            if (kcal <= 0) {
-                // Com relógio (há calorias dos últimos dias), a Fitbit às vezes manda o treino antes das calorias:
-                // tenta outra vez (até 24 h depois do fim). Sem relógio (só Strava, Hevy…), conta logo por minuto.
-                val w = watch ?: hasRecentCalories(client, now).also { watch = it }
-                val fresh = Duration.between(s.endTime, now) < Duration.ofMillis(PENDING_MAX_MS)
-                if (w && fresh && !hasDataUntil(client, s.endTime)) continue
-                done += id
-                if (minutes < MIN_MINUTES) { prefs.addRecentWorkout(s.endTime.toEpochMilli(), title0, app, 0, minutes, "curto"); continue }
+            if (manual) {
+                // Escrito à mão (ex.: futebol registado depois do jogo): conta pelo que o relógio mediu, nunca pelo que
+                // foi escrito. Sem medição fica por tratar: se as calorias chegarem nos próximos dias, conta.
+                earned = measured(client, cal, a, b)
+                how = if (earned > 0) "kcal" else "manual"
+            } else if (Effort.covered(cal, a, b) * 2 < minutes) {
+                if (minutes < MIN_MINUTES) { done += s.metadata.id; prefs.addRecentWorkout(b, title, app, 0, minutes, "curto"); continue }
                 earned = minutes.coerceAtMost(MAX_MINUTES) * POINTS_PER_MIN
                 how = "min"
             } else {
-                done += id
-                earned = kcal
+                earned = Effort.kcal(cal, a, b).toInt()
                 how = "kcal"
             }
-
+            if (earned > 0 || !manual) done += s.metadata.id
             // Se já recebeste pontos por esse período (ginásio, treino caseiro), só soma a diferença.
-            val from = s.startTime.toEpochMilli(); val to = s.endTime.toEpochMilli()
-            val already = prefs.creditedOverlapping(from, to)
-            val points = (earned - already).coerceAtLeast(0)
-            if (points > 0) { prefs.addPoints(points); prefs.addCredit(from, to, points) }
-            prefs.markWorkout(to)
-            val title = s.title ?: typeName(s.exerciseType)
-            prefs.addRecentWorkout(to, title, app, points, minutes, how)
-            result += Workout(title, kcal, points, app, minutes, how)
+            val points = (earned - prefs.creditedOverlapping(a, b)).coerceAtLeast(0)
+            if (points > 0) { prefs.addPoints(points); prefs.addCredit(a, b, points) }
+            if (points > 0) prefs.markWorkout(b)
+            prefs.addRecentWorkout(b, title, app, points, minutes, how)
+            if (points > 0) result += Workout(title, earned, points, app, minutes, how)
         }
         prefs.healthProcessed = done
-        result += verifyPending(ctx, client)
-        try { result += detectUntracked(ctx, client, since, now) } catch (_: Exception) {}
-        try { result += syncMindfulness(ctx, client, since, now) } catch (_: Exception) {}
+        // Cada parte tem o seu try: um erro numa não pode parar as outras (nem ficar escondido).
+        var error: String? = null
+        suspend fun part(name: String, f: suspend () -> Unit) = try { f() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (e: Exception) { error = "$name: ${explain(e)}" }
+        part("treino caseiro") { result += verifyPending(ctx, cal) }
+        part("esforço") { result += detectUntracked(prefs, cal, sessions, detectAt, nowMs) }
+        part("meditação") { result += syncMindfulness(ctx, client, since, now) }
+        part("sono") { storeSleep(ctx) }
         prefs.lastHealthSync = System.currentTimeMillis()
-        try { storeSleep(ctx) } catch (_: Exception) {}
+        prefs.healthError = error
         return result
     }
 
-    /** Calorias gastas entre [start] e [end], tiradas do Health Connect (a Fitbit calcula-as pelos batimentos). */
-    private suspend fun kcalBetween(client: HealthConnectClient, start: Instant, end: Instant): Int {
-        val agg = client.aggregate(
-            AggregateRequest(
-                setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TotalCaloriesBurnedRecord.ENERGY_TOTAL),
-                TimeRangeFilter.between(start, end),
-            )
-        )
-        val minutes = Duration.between(start, end).toMinutes()
-        val active = agg[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
-        val total = agg[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories
-        return (active?.takeIf { it > 0 } ?: total?.let { it - minutes * REST_KCAL_PER_MIN } ?: 0.0)
-            .coerceAtLeast(0.0).toInt()
-    }
-
-    /** Calorias medidas pelo relógio (sem as escritas à mão) entre [start] e [end], já sem o gasto em repouso. */
-    private suspend fun measuredKcal(client: HealthConnectClient, start: Instant, end: Instant): Int {
-        val recs = client.readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, TimeRangeFilter.between(start, end))).records
-            .filter { it.metadata.recordingMethod != Metadata.RECORDING_METHOD_MANUAL_ENTRY }
-        var kcal = 0.0
-        for (r in recs) {
-            val len = Duration.between(r.startTime, r.endTime).toMillis().coerceAtLeast(1)
-            val inside = Duration.between(maxOf(r.startTime, start), minOf(r.endTime, end)).toMillis().coerceAtLeast(0)
-            kcal += r.energy.inKilocalories * inside / len
-        }
-        val minutes = Duration.between(start, end).toMinutes()
-        return (kcal - minutes * REST_KCAL_PER_MIN).coerceAtLeast(0.0).toInt()
-    }
-
-    /** Fatias de 15 min com pelo menos isto de calorias acima do repouso (≈ 6 kcal/min: correr, futebol, bicicleta). */
-    private const val SLICE_MIN = 15L
-    private const val SLICE_ACTIVE_KCAL = 75.0
-    /** Pelo menos 2 fatias seguidas (30 min). */
-    private const val RUN_SLICES = 2
+    /** Batimentos médios a partir dos quais houve mesmo esforço. */
+    private const val EFFORT_BPM = 110.0
+    /** Calorias por minuto (acima do repouso) para um treino escrito à mão ou reclamado contar. */
+    private const val CLAIM_KCAL_PER_MIN = 2
+    /** Diferenças mais pequenas do que isto são arredondamentos: não dão pontos. */
+    private const val MIN_EXTRA = 10
 
     /**
-     * Exercício sem treino registado (David, 20 dez: a Fitbit Air nem sempre grava o futebol como treino):
-     * se o relógio mediu 30 min seguidos ou mais de esforço a sério, conta pelas calorias. O que já deu pontos nesse
+     * Exercício sem treino registado (David, 20 dez): a Google Health manda as calorias mas muitas vezes não manda o
+     * treino. Se o relógio mediu 30 min ou mais de esforço a sério, conta pelas calorias. O que já deu pontos nesse
      * período (treino, ginásio, treino caseiro) é descontado, por isso nunca conta duas vezes.
      */
-    private suspend fun detectUntracked(ctx: Context, client: HealthConnectClient, since: Instant, now: Instant): List<Workout> {
-        val prefs = Prefs(ctx)
-        if (!hasRecentCalories(client, now)) return emptyList()
-        val slice = Duration.ofMinutes(SLICE_MIN)
-        fun align(t: Instant) = Instant.ofEpochMilli(t.toEpochMilli() / slice.toMillis() * slice.toMillis())
-        val from = align(maxOf(since, Instant.ofEpochMilli(prefs.detectFrom)))
-        // Só fatias com 3 h e já com dados do relógio depois delas (a Fitbit sincroniza aos bocados).
-        val to = align(now.minus(Duration.ofHours(3)))
-        if (!to.isAfter(from) || !hasDataUntil(client, to)) return emptyList()
-        // Aos bocados de um dia (pedidos mais pequenos ao Health Connect).
-        val all = mutableListOf<androidx.health.connect.client.aggregate.AggregationResultGroupedByDuration>()
-        var a = from
-        while (a.isBefore(to)) {
-            val b = minOf(a.plus(Duration.ofDays(1)), to)
-            all += client.aggregateGroupByDuration(AggregateGroupByDurationRequest(
-                setOf(ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL, TotalCaloriesBurnedRecord.ENERGY_TOTAL),
-                TimeRangeFilter.between(a, b), slice))
-            a = b
-        }
-        val groups = all.sortedBy { it.startTime }
-        val active = groups.map { g ->
-            val a = g.result[ActiveCaloriesBurnedRecord.ACTIVE_CALORIES_TOTAL]?.inKilocalories
-            val t = g.result[TotalCaloriesBurnedRecord.ENERGY_TOTAL]?.inKilocalories
-            g.startTime to (a?.takeIf { it > 0 } ?: t?.let { it - SLICE_MIN * REST_KCAL_PER_MIN } ?: 0.0)
-        }
+    private suspend fun detectUntracked(prefs: Prefs, cal: List<CalSpan>, sessions: List<ExerciseSessionRecord>,
+                                        from: Long, now: Long): List<Workout> {
+        val last = cal.filter { !it.manual }.maxOfOrNull { it.end } ?: return emptyList()
+        // Até onde já há dados, menos 1 h (o treino gravado pode chegar logo a seguir e fica com o nome certo).
+        val to = align(minOf(now - 60 * 60_000L, last))
+        if (to <= from) return emptyList()
         val out = mutableListOf<Workout>()
-        var next = to
-        var i = 0
-        while (i < active.size) {
-            if (active[i].second < SLICE_ACTIVE_KCAL) { i++; continue }
-            var j = i
-            while (j + 1 < active.size && active[j + 1].second >= SLICE_ACTIVE_KCAL &&
-                active[j + 1].first == active[j].first.plus(slice)) j++
+        // Volta sempre a ver os últimos 45 min: um esforço pode ter começado mesmo no fim.
+        var next = maxOf(from, to - 3 * Effort.SLICE_MS)
+        for (r in withContext(Dispatchers.Default) { Effort.runs(cal, from, to) }) {
             // Esforço que chega ao fim do que já se pode ver: fica para a próxima vez (pode continuar).
-            if (j == active.size - 1) { next = active[i].first; break }
-            if (j - i + 1 >= RUN_SLICES) {
-                val start = active[i].first; val end = active[j].first.plus(slice)
-                val kcal = (i..j).sumOf { active[it].second }.toInt()
-                val pts = (kcal - prefs.creditedOverlapping(start.toEpochMilli(), end.toEpochMilli())).coerceAtLeast(0)
-                val minutes = ((j - i + 1) * SLICE_MIN).toInt()
-                if (pts > 0) {
-                    prefs.addPoints(pts); prefs.addCredit(start.toEpochMilli(), end.toEpochMilli(), pts)
-                    prefs.markWorkout(end.toEpochMilli())
-                    prefs.addRecentWorkout(end.toEpochMilli(), "Exercício medido pelo relógio", null, pts, minutes, "kcal")
-                    out += Workout("Exercício medido pelo relógio", kcal, pts, null, minutes, "kcal")
-                }
-            }
-            i = j + 1
+            if (r.end >= to - Effort.SLICE_MS && now - r.end < 3 * 3_600_000L) { next = r.start; break }
+            next = maxOf(next, r.end)
+            // Já há um treino gravado (e contado) para a maior parte deste tempo.
+            if (sessions.any { s ->
+                    val x = maxOf(s.startTime.toEpochMilli(), r.start); val y = minOf(s.endTime.toEpochMilli(), r.end)
+                    (y - x) * 2 >= r.end - r.start && prefs.creditedOverlapping(x, y) > 0
+                }) continue
+            val pts = r.kcal - prefs.creditedOverlapping(r.start, r.end)
+            if (pts < MIN_EXTRA) continue
+            val minutes = ((r.end - r.start) / 60_000L).toInt()
+            prefs.addPoints(pts); prefs.addCredit(r.start, r.end, pts)
+            prefs.markWorkout(r.end)
+            prefs.addRecentWorkout(r.end, "Exercício medido pelo relógio", null, pts, minutes, "kcal")
+            out += Workout("Exercício medido pelo relógio", r.kcal, pts, null, minutes, "kcal")
         }
-        prefs.detectFrom = next.toEpochMilli()
+        prefs.detectFrom = next
         return out
     }
 
     /** Há calorias de algum relógio nos últimos 3 dias? (sem relógio, um treino sem calorias conta logo por minuto) */
     private suspend fun hasRecentCalories(client: HealthConnectClient, now: Instant): Boolean {
         val range = TimeRangeFilter.between(now.minus(Duration.ofDays(3)), now)
-        return client.readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, range, pageSize = 1)).records.isNotEmpty() ||
-            client.readRecords(ReadRecordsRequest(ActiveCaloriesBurnedRecord::class, range, pageSize = 1)).records.isNotEmpty()
+        return hc { client.readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, range, pageSize = 1)) }.records.isNotEmpty() ||
+            hc { client.readRecords(ReadRecordsRequest(ActiveCaloriesBurnedRecord::class, range, pageSize = 1)) }.records.isNotEmpty()
     }
 
     /**
@@ -377,7 +455,7 @@ object HealthSync {
         if (!mindfulnessSupported(ctx)) return emptyList()
         if (MINDFULNESS !in client.permissionController.getGrantedPermissions()) return emptyList()
         val prefs = Prefs(ctx)
-        val recs = client.readRecords(ReadRecordsRequest(MindfulnessSessionRecord::class, TimeRangeFilter.between(since, now))).records
+        val recs = readAll<MindfulnessSessionRecord>(client, since, now)
         val done = prefs.mindProcessed.toMutableSet()
         val out = mutableListOf<Workout>()
         for (r in recs.sortedBy { it.endTime }) {
@@ -406,30 +484,21 @@ object HealthSync {
     /** Minutos de meditação que já deram pontos hoje. */
     fun mindToday(p: Prefs): Int = (p.dayLog("medita")[java.time.LocalDate.now()] ?: 0L).toInt()
 
-    /** Já chegaram ao telemóvel dados de calorias até ao fim do treino? (a Fitbit sincroniza com atraso) */
-    private suspend fun hasDataUntil(client: HealthConnectClient, end: Instant): Boolean {
-        val range = TimeRangeFilter.after(end.minus(Duration.ofMinutes(2)))
-        val total = client.readRecords(ReadRecordsRequest(TotalCaloriesBurnedRecord::class, range, pageSize = 1)).records
-        if (total.isNotEmpty()) return true
-        return client.readRecords(ReadRecordsRequest(ActiveCaloriesBurnedRecord::class, range, pageSize = 1)).records.isNotEmpty()
-    }
-
     /** Treinos caseiros à espera de confirmação: quando a Fitbit sincronizar, dá os pontos pelas calorias. */
-    private suspend fun verifyPending(ctx: Context, client: HealthConnectClient): List<Workout> {
+    private fun verifyPending(ctx: Context, cal: List<CalSpan>): List<Workout> {
         val prefs = Prefs(ctx)
         val keep = mutableListOf<PendingWorkout>()
         val result = mutableListOf<Workout>()
         val now = System.currentTimeMillis()
+        val real = cal.filter { !it.manual }
         for (w in prefs.pendingWorkouts) {
-            val start = Instant.ofEpochMilli(w.start)
-            val end = Instant.ofEpochMilli(w.end)
-            if (!hasDataUntil(client, end)) {
+            if (!Effort.complete(real, w.start, w.end, now)) {
                 if (now - w.end < PENDING_MAX_MS) keep += w
                 else Notify.points(ctx, "Treino caseiro sem dados",
                     "A Fitbit não enviou calorias desse treino em 24 h, por isso não deu pontos.")
                 continue
             }
-            val kcal = kcalBetween(client, start, end)
+            val kcal = Effort.kcal(real, w.start, w.end).toInt()
             val points = (kcal - prefs.creditedOverlapping(w.start, w.end)).coerceAtLeast(0)
             if (points > 0) { prefs.addPoints(points); prefs.addCredit(w.start, w.end, points) }
             prefs.markWorkout(w.end)

@@ -143,7 +143,8 @@ class WebBlockVpn : VpnService() {
     }
 
     override fun onRevoke() {
-        // Desligaste a VPN nas definições (ou outra VPN tomou o lugar).
+        // Desligaste a VPN nas definições (ou outra VPN tomou o lugar, ex.: Tailscale): o interruptor desliga também.
+        Prefs(this).webBlock = false
         shutdown()
         super.onRevoke()
     }
@@ -201,26 +202,6 @@ object WebBlock {
         val cm = ctx.getSystemService(ConnectivityManager::class.java)
         cm.getLinkProperties(cm.activeNetwork)?.privateDnsServerName
     } catch (_: Exception) { null }
-
-    /**
-     * Outra VPN ligada (Tailscale, a do trabalho…)? O Android só deixa uma de cada vez: enquanto essa estiver ligada,
-     * o LOCK Down sai da frente (não fecha o navegador nem a tenta desligar).
-     */
-    fun otherVpn(ctx: Context): Boolean = !WebBlockVpn.running && try {
-        val cm = ctx.getSystemService(ConnectivityManager::class.java)
-        @Suppress("DEPRECATION")
-        (cm.allNetworks.toList() + listOfNotNull(cm.activeNetwork)).any {
-            cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-        }
-    } catch (_: Exception) { false }
-
-    /** Porque é que o bloqueio de sites não está a funcionar agora (ou null se está). */
-    fun problem(ctx: Context): String? = when {
-        otherVpn(ctx) -> "outra"
-        !WebBlockVpn.running -> "vpn"
-        privateDnsName(ctx) != null -> "dns"
-        else -> null
-    }
 }
 
 /** Pede a autorização da VPN (o Android mostra um aviso uma vez) e liga o bloqueio de sites. */
@@ -246,9 +227,9 @@ class WebBlockActivity : Activity() {
         if (ok) {
             Prefs(this).webBlock = true
             WebBlock.start(this)
-            Lang.toast(this, "Pronto: no navegador, os sites das apps bloqueadas ficam fechados.", Toast.LENGTH_LONG).show()
+            Lang.toast(this, "VPN ligada: os sites das apps bloqueadas fecham no navegador.", Toast.LENGTH_LONG).show()
         } else {
-            Lang.toast(this, "Sem esta autorização, o bloqueio de sites não liga.", Toast.LENGTH_LONG).show()
+            Lang.toast(this, "Sem esta autorização, a VPN não liga.", Toast.LENGTH_LONG).show()
         }
         BlockService.suppress(1_500L)
         finish()

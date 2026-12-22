@@ -64,6 +64,7 @@ class MainActivity : AppCompatActivity() {
     private var healthConnected = false
     /** Estado do Health Connect para o "Está tudo a funcionar?" (null = ainda a ver). */
     private var healthInfo: Checkup.HealthInfo? = null
+    private var heartConnected: Boolean? = null
     /** Secções que abriste ou fechaste (fechadas por defeito); assim não fecham ao redesenhar. */
     private val sectionOpen = mutableMapOf<String, Boolean>()
 
@@ -466,7 +467,13 @@ class MainActivity : AppCompatActivity() {
             if (!HealthSync.available(context)) {
                 addView(W.body(context, "O Health Connect não está disponível neste telemóvel."))
             } else if (healthConnected) {
-                addView(W.statusDot(context, true, "Samsung Health / Fitbit ligados"))
+                val err = prefs.healthError
+                addView(W.statusDot(context, err == null, when {
+                    err != null -> "Parado: $err."
+                    prefs.lastHealthData > 0 -> "Ligado · últimas calorias: " + java.time.Instant.ofEpochMilli(prefs.lastHealthData)
+                        .atZone(java.time.ZoneId.systemDefault()).format(DateTimeFormatter.ofPattern("d/M HH:mm"))
+                    else -> "Ligado"
+                }))
                 if (HealthSync.mindfulnessSupported(context)) {
                     if (mindConnected) addView(W.statusDot(context, true,
                         "Meditação: ${HealthSync.mindToday(prefs)} de ${HealthSync.MIND_MAX_PER_DAY} min hoje"))
@@ -476,13 +483,22 @@ class MainActivity : AppCompatActivity() {
                     addView(W.statusDot(context, false, "Ler em segundo plano (sem isto só atualiza com a app aberta)"))
                     addView(W.button(context, "Permitir ler em segundo plano") { requestHealth() })
                 }
+                if (heartConnected == false) addView(W.button(context, "Autorizar batimentos (provam o esforço)", outlined = true) { requestHealth() })
                 addView(W.button(context, "Atualizar agora", outlined = true) { syncHealth(true) })
+                addView(W.button(context, "Falta um treino?", outlined = true) { claimWorkout() })
                 // O que a Google Health mandou, dia a dia (para ver porque é que um treino não contou).
                 addView(W.button(context, "Ver o que chegou (7 dias)", outlined = true) {
+                    toast("A ler… pode demorar uns segundos.")
                     scope.launch {
-                        val text = try { HealthSync.report(this@MainActivity) } catch (e: Exception) { "Não consegui ler: ${e.message}" }
-                        TDialog(this@MainActivity).setTitle("Google Health · 7 dias").setMessage(text)
-                            .setPositiveButton("OK", null).show()
+                        val text = try { HealthSync.report(this@MainActivity) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                            catch (e: Exception) { "❌ Não consegui ler: ${HealthSync.explain(e)}." }
+                        TDialog(this@MainActivity).setTitle("O que chegou · 7 dias").setMessage(text)
+                            .setPositiveButton("OK", null)
+                            .setNeutralButton("Copiar") { _, _ ->
+                                getSystemService(android.content.ClipboardManager::class.java)
+                                    .setPrimaryClip(android.content.ClipData.newPlainText("Google Health", text))
+                                toast("Copiado.")
+                            }.show()
                     }
                 })
                 // De que app veio cada treino (pedido do David, 18 dez).
@@ -493,7 +509,8 @@ class MainActivity : AppCompatActivity() {
                     val what = when (f[5]) { "medita" -> "🧘 ${f[1]}"; else -> f[1] }
                     val how = if (f[5] == "kcal") "" else " · ${f[4]} min"
                     // Os que não contaram também aparecem, com o porquê.
-                    val why = when (f[5]) { "manual" -> " · escrito à mão, o relógio não mediu esforço"; "curto" -> " · menos de ${HealthSync.MIN_MINUTES} min"; else -> "" }
+                    val why = when (f[5]) { "manual" -> " · escrito à mão, o relógio não mediu esforço"; "curto" -> " · menos de ${HealthSync.MIN_MINUTES} min"
+                        else -> if (f[3] == "0") " · já tinha contado" else "" }
                     "$day · $what" + (if (f[2].isNotBlank()) " · ${f[2]}" else "") + how + " · +${f[3]}" + why
                 }
                 if (recent.isNotEmpty()) {
@@ -761,6 +778,8 @@ class MainActivity : AppCompatActivity() {
             val info = Checkup.HealthInfo(true, ok, bg)
             if (info != healthInfo) { healthInfo = info; if (tab == TAB_DEFINICOES) render() }
             val sleepOk = try { HealthSync.hasSleep(this@MainActivity) } catch (_: Exception) { false }
+            val heartOk = try { HealthSync.hasHeart(this@MainActivity) } catch (_: Exception) { false }
+            if (heartOk != heartConnected) { heartConnected = heartOk; if (tab == TAB_DEFINICOES) render() }
             if (sleepOk != sleepConnected) { sleepConnected = sleepOk; render() }
             val mindOk = try { HealthSync.hasMindfulness(this@MainActivity) } catch (_: Exception) { false }
             if (mindOk != mindConnected) { mindConnected = mindOk; render() }
@@ -780,15 +799,75 @@ class MainActivity : AppCompatActivity() {
 
     private fun syncHealth(showResult: Boolean) {
         scope.launch {
-            val list = try { HealthSync.sync(this@MainActivity) } catch (_: Exception) { emptyList() }
+            val list = try { HealthSync.sync(this@MainActivity) } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                catch (_: Exception) { emptyList() }
+            val err = prefs.healthError
             if (showResult || list.isNotEmpty()) {
                 val pts = list.sumOf { it.points }
-                Lang.toast(this@MainActivity,
-                    if (list.isEmpty()) "Sem treinos novos" else "+$pts pontos = +${pts / 10} min 💪",
-                    Toast.LENGTH_LONG).show()
+                Lang.toast(this@MainActivity, when {
+                    list.isNotEmpty() -> "+$pts pontos = +${pts / 10} min 💪"
+                    err != null -> "Não consegui ler: $err."
+                    else -> "Sem treinos novos"
+                }, Toast.LENGTH_LONG).show()
             }
-            if (list.isNotEmpty()) render()
+            if (list.isNotEmpty() || showResult) render()
         }
+    }
+
+    /** "Falta um treino?": diz quando foi; conta o que o relógio mediu nesse período. */
+    private fun claimWorkout() {
+        val today = java.time.LocalDate.now()
+        var day = today
+        var at = java.time.LocalTime.now().minusHours(1).withMinute(0).withSecond(0).withNano(0)
+        var minutes = 60
+        val view = Ui.column(this, 14).apply {
+            val pad = Ui.dp(context, 24); setPadding(pad, Ui.dp(context, 8), pad, 0)
+        }
+        view.addView(W.body(this, "Diz quando foi. Conta o que o relógio mediu nesse período e ainda não deu pontos.", muted = true))
+        view.addView(ChipGroup(this).apply {
+            isSingleSelection = true; isSelectionRequired = true
+            for (k in 0 until HealthSync.LOOKBACK_DAYS) {
+                val d = today.minusDays(k)
+                addView(Chip(context).apply {
+                    text = when (k) { 0L -> "Hoje"; 1L -> "Ontem"; else -> d.format(DateTimeFormatter.ofPattern("EEE d/M", pt)) }
+                    isCheckable = true; isChecked = k == 0L
+                    setOnClickListener { day = d }
+                })
+            }
+        })
+        view.addView(Ui.text(this, "Começou às %02d:%02d".format(at.hour, at.minute), 22f, bold = true).apply {
+            setOnClickListener {
+                val picker = MaterialTimePicker.Builder().setTimeFormat(TimeFormat.CLOCK_24H).setHour(at.hour).setMinute(at.minute)
+                    .setTitleText("A que horas começou?").build()
+                picker.addOnPositiveButtonClickListener {
+                    at = java.time.LocalTime.of(picker.hour, picker.minute)
+                    text = "Começou às %02d:%02d".format(at.hour, at.minute)
+                }
+                picker.show(supportFragmentManager, "treino")
+            }
+        })
+        val box = FrameLayout(this)
+        fun draw() {
+            box.removeAllViews()
+            box.addView(W.stepper(this, "Minutos", "$minutes",
+                { minutes = (minutes - 15).coerceAtLeast(15); draw() }, { minutes = (minutes + 15).coerceAtMost(240); draw() }))
+        }
+        draw()
+        view.addView(box)
+        TDialog(this).setTitle("Falta um treino?").setView(view)
+            .setPositiveButton("Ver o que o relógio mediu") { _, _ ->
+                toast("A ler… pode demorar uns segundos.")
+                val start = day.atTime(at).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+                scope.launch {
+                    val (pts, text) = try { HealthSync.claim(this@MainActivity, start, minutes) }
+                        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+                        catch (e: Exception) { 0 to "Não consegui ler: ${HealthSync.explain(e)}." }
+                    TDialog(this@MainActivity).setTitle(if (pts > 0) "Contou 💪" else "Não contou").setMessage(text)
+                        .setPositiveButton("OK", null).show()
+                    render()
+                }
+            }
+            .setNegativeButton("Cancelar", null).show()
     }
 
     private fun saveGym() {
@@ -2301,36 +2380,21 @@ class MainActivity : AppCompatActivity() {
     private fun tomorrowNote(key: String, label: (Int) -> String): String? =
         prefs.pending(key)?.let { "Amanhã passa a: ${label(it)}" }
 
-    /** Os sites das apps bloqueadas também fechados no navegador (VPN só dentro do telemóvel). */
+    /** A VPN que fecha os sites das apps bloqueadas no navegador: um só interruptor (pedido do David, 22 dez). */
     private fun webCard(): View {
         val on = prefs.webBlock
-        val problem = if (on) WebBlock.problem(this) else null
-        val summary = when {
-            !on -> "Desligado"
-            problem == "outra" -> "Outra VPN ligada"
-            problem == "vpn" -> "VPN desligada"
-            problem == "dns" -> "Muda o DNS privado"
-            else -> "Ligado"
+        val dns = if (on) WebBlock.privateDnsName(this) else null
+        return W.card(this) {
+            tag = "sec:web"
+            addView(W.switchRow(context, "VPN dos sites", on, sub = when {
+                !on -> "Desligada. O Android Auto e o Tailscale ficam livres."
+                dns != null -> "Ligada, mas o DNS privado (\"$dns\") não deixa fechar os sites: põe-o em Automático."
+                else -> "Ligada: os sites das apps bloqueadas não abrem no navegador."
+            }, help = HELP_WEB) { v ->
+                if (v) startActivity(Intent(context, WebBlockActivity::class.java))
+                else { prefs.webBlock = false; WebBlock.stop(context); render() }
+            })
         }
-        return section("web", "Sites no navegador", summary, HELP_WEB, openByDefault = problem != null) { webBody(on) }
-    }
-
-    private fun LinearLayout.webBody(on: Boolean) {
-        addView(W.switchRow(context, "Também no navegador", on) { v ->
-            if (v) startActivity(Intent(context, WebBlockActivity::class.java))
-            else { prefs.webBlock = false; WebBlock.stop(context); render() }
-        })
-        addView(W.body(context, when {
-            !on -> "Desligado: sem VPN (o Android Auto e o Tailscale ficam livres). O instagram.com e os outros abrem no navegador."
-            WebBlock.problem(context) == "outra" -> "Outra VPN está ligada (ex.: Tailscale). O Android só deixa uma: enquanto essa " +
-                "estiver ligada, os sites não fecham no navegador. As apps continuam bloqueadas."
-            WebBlock.problem(context) == "vpn" -> "Ligado, mas a VPN caiu: o navegador fica fechado até voltar. Toca no botão para ligar."
-            WebBlock.problem(context) == "dns" -> "O DNS privado tem um nome: muda-o para Automático, senão os sites não fecham."
-            else -> "Ligado ✓"
-        }, muted = true))
-        if (on && !WebBlockVpn.running && !WebBlock.otherVpn(context)) addView(W.button(context, "Ligar outra vez", outlined = true) {
-            startActivity(Intent(context, WebBlockActivity::class.java))
-        })
     }
 
     /** Pausa obrigatória: no máximo X minutos seguidos nas apps marcadas, depois uma pausa. */
@@ -3053,13 +3117,13 @@ class MainActivity : AppCompatActivity() {
                         { prefs.homeSquats -= 10; render() }, { prefs.homeSquats += 10; render() }))
                 })
                 page.addView(section("def:duo", "Duolingo", if (prefs.duolingoOn) "${prefs.duolingoMinutes} min por dia" else "Desligado",
-                    "Minutos de Duolingo por dia antes de as apps bloqueadas abrirem. Carrega no − até \"não\" para " +
-                        "desligar.\n\nSubir conta logo. Baixar ou desligar só conta no dia seguinte, para não dar para fugir no momento.") {
+                    "Minutos de Duolingo por dia antes de as apps bloqueadas abrirem. Uma lição são cerca de 2 a 3 minutos.\n\n" +
+                        "Mudar os minutos conta logo, até um mínimo de ${prefs.DUO_MIN}. Abaixo disso desliga, e desligar só conta amanhã.") {
                     addView(W.stepper(context, "Minutos por dia", if (prefs.duolingoOn) "${prefs.duolingoMinutes}" else "não",
-                        { prefs.duolingoMinutes = prefs.duolingoMinutes - 5; render() },
-                        { prefs.duolingoMinutes = prefs.duolingoMinutes + 5; render() }))
+                        { prefs.duolingoMinutes = prefs.duolingoMinutes - 1; render() },
+                        { prefs.duolingoMinutes = if (prefs.duolingoOn) prefs.duolingoMinutes + 1 else 10; render() }))
                     prefs.pendingDuolingo()?.let {
-                        addView(W.body(context, "A partir de amanhã: ${if (it == 0) "desligado" else "$it min"}.",
+                        addView(W.body(context, "A partir de amanhã: ${if (it == 0) "desligado" else "$it min"}. Carrega no + para manter.",
                             muted = true).apply { textSize = 13f })
                     }
                 })
@@ -3259,8 +3323,7 @@ class MainActivity : AppCompatActivity() {
             "instagram.com, facebook.com, tiktok.com. No navegador ficam sempre fechados; para usar, abre a app, que conta os minutos.\n\n" +
             "Como funciona: uma VPN que fica só dentro do telemóvel e só vê os nomes dos sites (o DNS). O resto da internet " +
             "não passa pela app e nada é enviado para lado nenhum. O Android pede autorização uma vez.\n\n" +
-            "Se a VPN for desligada, o navegador fica fechado até a voltares a ligar. Com outra VPN ligada (ex.: Tailscale) " +
-            "o LOCK Down sai da frente. Desligar aqui conta logo e tira a VPN."
+            "O Android só deixa uma VPN de cada vez: se ligares outra (ex.: Tailscale), esta desliga-se. Ligar e desligar conta logo."
         private const val HELP_TODO = "Tarefas para fazer uma vez, com prazo: hoje, amanhã, esta semana (até domingo), " +
             "este mês ou um dia à escolha.\n\n" +
             "Até ao prazo: um aviso por dia, à hora que escolheste (\"Fazes hoje?\"). No dia do prazo (e depois, se " +
@@ -3295,7 +3358,9 @@ class MainActivity : AppCompatActivity() {
             "O LOCK Down confirma cada viagem: velocidade média possível, nada no futuro, e a mesma viagem nunca conta " +
             "duas vezes.\n\nPara ligar outra app: docs/LIGACOES.md no GitHub do LOCK Down."
         private const val HELP_AUTO = "Samsung Health / Fitbit: os treinos que o relógio regista dão pontos sozinhos " +
-            "(300 kcal = 300 pontos = 30 min). A app verifica de 15 em 15 min. Treinos escritos à mão não contam.\n\n" +
+            "(300 kcal = 300 pontos = 30 min). A app verifica de 15 em 15 min.\n\n" +
+            "Se a Google Health não mandar o treino, contam na mesma 30 min ou mais de esforço, pelas calorias. Um treino escrito " +
+            "à mão conta só pelo que o relógio mediu.\n\n" +
             "Treinos de outras apps (Strava, Hevy, Garmin…) também contam. Sem calorias, dão ${HealthSync.POINTS_PER_MIN} " +
             "pontos por minuto (de ${HealthSync.MIN_MINUTES} a ${HealthSync.MAX_MINUTES} min).\n\n" +
             "Meditação (Headspace, Calm…): ${HealthSync.MIND_POINTS_PER_MIN} pontos por minuto, até " +

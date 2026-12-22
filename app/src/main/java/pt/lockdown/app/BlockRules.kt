@@ -51,9 +51,8 @@ object BlockRules {
      * CLOCK = a data/hora do telemóvel está em manual (as apps bloqueadas ficam fechadas até voltar a automática).
      * MINDFUL não sai de [decide]: é o serviço a mostrar a pausa consciente antes de SPENDING.
      * BREAK (pausa obrigatória depois de X min seguidos) e MISSION (missão em atraso tapa tudo) também vêm do serviço.
-     * WEB: navegador fechado porque o bloqueio de sites está ligado mas não está a funcionar (VPN desligada ou DNS privado).
      */
-    enum class Verdict { ALLOWED, NIGHT, NO_TIME, NEED_DUOLINGO, SPENDING, PASS, FOCUS, MINDFUL, CLOCK, BREAK, MISSION, WEB, HOLIDAY }
+    enum class Verdict { ALLOWED, NIGHT, NO_TIME, NEED_DUOLINGO, SPENDING, PASS, FOCUS, MINDFUL, CLOCK, BREAK, MISSION, HOLIDAY }
 
     fun decide(
         pkg: String?,

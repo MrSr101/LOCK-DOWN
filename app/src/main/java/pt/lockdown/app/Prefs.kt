@@ -379,8 +379,20 @@ class Prefs(ctx: Context) {
         set(v) = put("healthSince", v)
     /** Até onde já se procurou exercício sem treino registado (ver HealthSync.detectUntracked). */
     var detectFrom: Long
-        get() = long("detetarDesde2") // (2: recomeça para olhar os 7 dias)
-        set(v) = put("detetarDesde2", v)
+        get() = long("detetarDesde3") // (3: recomeça com as calorias em bruto de todas as apps)
+        set(v) = put("detetarDesde3", v)
+    /** Já voltou a ver os treinos com as regras novas (22 dez). */
+    var healthV2: Boolean
+        get() = bool("saudeV2", false)
+        set(v) = put("saudeV2", v)
+    /** Último dia em que avisou que os treinos do relógio não estão a chegar. */
+    var healthNagDay: String?
+        get() = str("saudeAviso")
+        set(v) = put("saudeAviso", v)
+    /** Fim das últimas calorias que chegaram ao Health Connect (0 = nenhuma ainda). */
+    var lastHealthData: Long
+        get() = long("ultimasCalorias")
+        set(v) = put("ultimasCalorias", v)
     var lastHealthSync: Long
         get() = long("lastHealthSync")
         set(v) = put("lastHealthSync", v)
@@ -399,7 +411,12 @@ class Prefs(ctx: Context) {
 
     fun addRecentWorkout(end: Long, title: String, app: String?, points: Int, minutes: Int, how: String) {
         val clean = { s: String -> s.replace('|', ' ').replace('\n', ' ').take(40) }
-        recentWorkouts = recentWorkouts + listOf(end, clean(title), clean(app ?: ""), points, minutes, how).joinToString("|")
+        val t = clean(title)
+        // O mesmo treino visto outra vez: não repete a linha; se agora deu (mais) pontos, soma-os.
+        val old = recentWorkouts.firstOrNull { it.startsWith("$end|") }
+        val before = old?.split('|')?.getOrNull(3)?.toIntOrNull() ?: 0
+        if (old != null && points == 0) return
+        recentWorkouts = (recentWorkouts - setOfNotNull(old)) + listOf(end, t, clean(app ?: ""), before + points, minutes, how).joinToString("|")
     }
 
     /** Apps boas: pacote → dia a partir do qual conta. */
@@ -458,9 +475,11 @@ class Prefs(ctx: Context) {
 
     fun addCredit(start: Long, end: Long, points: Int) { credits = credits + Credit(start, end, points) }
 
-    /** Pontos já dados por períodos que se sobrepõem a este intervalo. */
+    /** Pontos já dados por períodos que se sobrepõem a este intervalo (de cada um, só a parte que se sobrepõe). */
     fun creditedOverlapping(start: Long, end: Long): Int =
-        credits.filter { it.start < end && it.end > start }.sumOf { it.points }
+        credits.filter { it.start < end && it.end > start }.sumOf {
+            it.points.toDouble() * (minOf(it.end, end) - maxOf(it.start, start)) / (it.end - it.start).coerceAtLeast(1)
+        }.let { kotlin.math.ceil(it - 0.01).toInt() }
 
     // ---------- Emergência ----------
 
@@ -540,7 +559,7 @@ class Prefs(ctx: Context) {
     val paused get() = System.currentTimeMillis() < pausedUntil
 
     // ---------- Duolingo ----------
-    // Ligar ou subir conta já; desligar ou baixar só conta a partir de amanhã (para não fugires hoje).
+    // Mudar os minutos conta já (mínimo DUO_MIN); desligar só conta a partir de amanhã (para não fugires hoje).
 
     private fun effective(key: String, default: Int): Int {
         val changeDay = str("${key}Day")
@@ -551,6 +570,9 @@ class Prefs(ctx: Context) {
         }
         return int(key, default)
     }
+
+    /** Mínimo de minutos de Duolingo por dia: cerca de uma lição. */
+    val DUO_MIN get() = 3
 
     private fun change(key: String, default: Int, v: Int) {
         if (v >= effective(key, default)) {
@@ -565,7 +587,12 @@ class Prefs(ctx: Context) {
 
     var duolingoMinutes: Int
         get() = effective("duoMin", 10)
-        set(v) = change("duoMin", 10, v.coerceIn(0, 60))
+        set(v) {
+            // Baixar conta logo até DUO_MIN minutos (David, 22 dez: 10 min são quase 4 lições). Desligar só amanhã.
+            val m = v.coerceIn(0, 60)
+            if (m >= DUO_MIN) p.edit().putInt("duoMin", m).remove("duoMinNext").remove("duoMinDay").apply()
+            else change("duoMin", 10, 0)
+        }
     val duolingoOn get() = duolingoMinutes > 0
     /** Minutos de Duolingo que contam hoje (metade num dia mau). */
     val duolingoGoal get() = if (badToday) BadDay.half(duolingoMinutes) else duolingoMinutes

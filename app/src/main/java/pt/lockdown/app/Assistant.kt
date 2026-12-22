@@ -60,7 +60,7 @@ object Assistant {
         "modo_foco" to Place("Bloquear › Modo foco (no topo)", MainActivity.TAB_BLOQUEAR, -1, "foco"),
         "apps_bloqueadas" to Place("Bloquear › Apps bloqueadas: escolher que apps ficam fechadas", MainActivity.TAB_BLOQUEAR, -1, "apps"),
         "pausa_obrigatoria" to Place("Bloquear › Pausa obrigatória: máximo seguido nas apps e duração da pausa", MainActivity.TAB_BLOQUEAR, -1, "pausa"),
-        "sites_no_navegador" to Place("Bloquear › Sites no navegador (Também no navegador)", MainActivity.TAB_BLOQUEAR, -1, "web"),
+        "sites_no_navegador" to Place("Bloquear › VPN dos sites", MainActivity.TAB_BLOQUEAR, -1, "web"),
         "missoes" to Place("Missões: missões de hoje, água (+1 copo), dia mau, tarefas com prazo (urgentes com ⚠️), botão Nova missão", MainActivity.TAB_MISSOES),
         "todas_as_missoes" to Place("Missões › Todas as missões: editar ou apagar missões", MainActivity.TAB_MISSOES, -1, "todas"),
         "pontos" to Place("Treino › Pontos: tempo de apps, Duolingo, apps boas, leitura, treino caseiro, ginásio, sequências", MainActivity.TAB_TREINO, 0),
@@ -140,7 +140,7 @@ Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Miss
 - Emergência: a pessoa de confiança tem um código no autenticador dela; com o código, tudo pausa 1 hora.
 - Definições: Permissões, Emergência, Treino (exercícios, Duolingo, profundidade dos agachamentos), Missões (avisos),
   Atualizações (a app atualiza-se sozinha do GitHub), Ligações, Limpeza (apps que não usa), Assistente (chave Gemini).
-- Também: sites do Instagram/Facebook/TikTok fechados no navegador (Bloquear › Também no navegador); água (aviso de
+- Também: sites do Instagram/Facebook/TikTok fechados no navegador (Bloquear › VPN dos sites, um só interruptor); água (aviso de
   90 em 90 min, +5 por copo até 8); "As 3 de amanhã" (às 22:00 escolhe as 3 coisas mais importantes, aparecem no
   alarme, +30 cada); desafios da semana (Treino › Progresso, pontos ao domingo às 20:00); "Apetece-me comer"
   (botão na notificação: copo de água, 10 min, fome ou tédio, +20); dia mau (1x/semana em Missões: metas a metade,
