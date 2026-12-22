@@ -3,6 +3,7 @@
     <uses-permission android:name="android.permission.health.WRITE_EXERCISE" />
     <uses-permission android:name="android.permission.health.WRITE_ACTIVE_CALORIES_BURNED" />
     <uses-permission android:name="android.permission.health.WRITE_TOTAL_CALORIES_BURNED" />
+    <uses-permission android:name="android.permission.health.WRITE_SLEEP" />
     <application android:label="Duolingo (teste)">
         <activity android:name=".HomeActivity" android:exported="true">
             <intent-filter>

@@ -10,6 +10,7 @@ import android.widget.TextView
 import androidx.health.connect.client.HealthConnectClient
 import androidx.health.connect.client.records.ActiveCaloriesBurnedRecord
 import androidx.health.connect.client.records.ExerciseSessionRecord
+import androidx.health.connect.client.records.SleepSessionRecord
 import androidx.health.connect.client.records.TotalCaloriesBurnedRecord
 import androidx.health.connect.client.records.metadata.Device
 import androidx.health.connect.client.records.metadata.Metadata
@@ -68,6 +69,29 @@ fun FitActivity.football(tv: TextView) {
     }
 }
 
+/** Uma noite medida pelo relógio: das 23:40 às 06:10, acordado das 02:00 às 02:20 = 6 h 10 a dormir. */
+fun FitActivity.night(tv: TextView) {
+    MainScope().launch {
+        try {
+            val zone = ZoneId.systemDefault()
+            val mid = java.time.LocalDate.now().atStartOfDay(zone).toInstant()
+            fun at(min: Long) = mid.plusSeconds(min * 60)
+            fun stage(a: Long, b: Long, t: Int) = SleepSessionRecord.Stage(at(a), at(b), t)
+            HealthConnectClient.getOrCreate(this@night).insertRecords(listOf(SleepSessionRecord(
+                startTime = at(-20), startZoneOffset = zone.rules.getOffset(at(-20)),
+                endTime = at(370), endZoneOffset = zone.rules.getOffset(at(370)),
+                metadata = Metadata.autoRecorded(Device(type = Device.TYPE_FITNESS_BAND)),
+                stages = listOf(stage(-20, 120, SleepSessionRecord.STAGE_TYPE_LIGHT), stage(120, 140, SleepSessionRecord.STAGE_TYPE_AWAKE),
+                    stage(140, 370, SleepSessionRecord.STAGE_TYPE_DEEP)))))
+            Log.i("FAKEFIT", "NOITE GRAVADA")
+            tv.text = "Gravado"
+        } catch (e: Throwable) {
+            Log.e("FAKEFIT", "FALHOU", e)
+            tv.text = "Falhou: $e"
+        }
+    }
+}
+
 /** Grava um treino com calorias no Health Connect, como a Fitbit (gravado pelo relógio, não à mão). */
 class FitActivity : Activity() {
     override fun onCreate(b: Bundle?) {
@@ -77,6 +101,7 @@ class FitActivity : Activity() {
         val since = intent.getLongExtra("desde", 0L)
         val kcal = intent.getIntExtra("kcal", 250).toDouble()
         if (intent.getBooleanExtra("futebol", false)) { football(tv); return }
+        if (intent.getBooleanExtra("sono", false)) { night(tv); return }
         MainScope().launch {
             try {
                 val now = System.currentTimeMillis()

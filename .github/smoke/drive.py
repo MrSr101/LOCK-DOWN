@@ -715,6 +715,44 @@ def local_link():
            "pendente" in out and "pendente" in st, f"atividade: {out.strip()[:160]} · estado: {st.strip()[:80]}")
 
 
+def sleep_link():
+    """Método "sono" (Rota Curva): só depois de aceite; 23:40-06:10 com 20 min acordado = 6 h 10."""
+    def ask():
+        return sh("content", "call", "--uri", "content://pt.lockdown.app.ligacoes", "--method", "sono").strip()
+
+    sh("am", "start", "-n", "com.duolingo/.FitActivity", "--ez", "sono", "true")
+    time.sleep(6)
+    print(adb("logcat", "-d", "-s", "FAKEFIT")[-600:], flush=True)
+    local = "horas" not in sh("content", "call", "--uri", "content://pt.lockdown.app.ligacoes", "--method", "estado")
+    sh("content", "call", "--uri", "content://pt.lockdown.app.ligacoes", "--method", "atividade",
+       "--extra", "tipo:s:mota", "--extra", "id:s:sono-teste", "--extra", f"inicio:l:{device_ms() - 90 * 60_000}",
+       "--extra", f"fim:l:{device_ms() - 60 * 60_000}", "--extra", "minutos:i:30")
+    before = ask()
+    start(3, 0, "p-sono")
+    time.sleep(8)
+    still = ask()
+    start(4, 5, "p-sono-ligacoes")
+    accept = by_text("Aceitar", scroll=6)
+    screenshot("p-sono-aceitar")
+    emit("p-sono-aceitar")
+    ok = tap_node(accept, 3)
+    after = ask()
+    screenshot("p-sono-aceite")
+    emit("p-sono-aceite")
+    m = re.search(r"horas=([0-9.]+)", after)
+    w = re.search(r"acordou=(\d+)", after)
+    hours = float(m[1]) if m else 0
+    woke = time.strftime("%H:%M", time.gmtime(int(w[1]) / 1000)) if w else "?"
+    result("Sono para a Rota Curva: 6 h 10 e acordou às 06:10, só depois de aceite",
+           local and ok and "horas" not in before and "horas" not in still and abs(hours - 6.1667) < 0.02 and woke == "06:10",
+           f"antes={before} · por aceitar={still} · aceite={after} · acordou {woke} · {read_prefs().get('noite')}")
+    # desligar a ligação: deixa logo de responder
+    sw = [n for n in nodes(dump()) if n.get("class", "").endswith("Switch")]
+    off = tap_node(sw[-1] if sw else None, 3)
+    end = ask()
+    result("Sono: com a ligação desligada não responde", off and "horas" not in end, f"desligou={off} · {end}")
+
+
 def language():
     """Idioma inglês: o modelo é transferido no telemóvel e a app aparece traduzida."""
     edit_prefs("bloqueio", {"idioma": ("string", "en")})
@@ -759,8 +797,8 @@ def points_tests():
     edit_prefs("bloqueio", {"coverDelay": ("int", -1)})
     for name, f in [("presente", gift), ("agua", water), ("loja", shop), ("ginasio", gym), ("leitura", reading),
                     ("dispositivos", relay), ("temporizador", timer), ("sem_fim", no_free_points), ("preso", stuck_timer), ("duolingo", duolingo), ("relogio", health), ("futebol", football), ("duo_min", duolingo_minutes), ("vpn", vpn), ("diagnostico", diagnostics),
-                    ("ligacao_local", local_link), ("idioma", language)]:
-        if PARTE == "vpn" and name != "vpn":
+                    ("ligacao_local", local_link), ("sono", sleep_link), ("idioma", language)]:
+        if PARTE in ("vpn", "sono") and name != PARTE:
             continue
         print(f"== pontos: {name}", flush=True)
         try:
@@ -788,7 +826,7 @@ def main():
         for perm in ["READ_EXERCISE", "READ_ACTIVE_CALORIES_BURNED", "READ_TOTAL_CALORIES_BURNED",
                      "READ_HEALTH_DATA_IN_BACKGROUND", "READ_SLEEP", "READ_HEART_RATE"]:
             print(perm, sh("pm", "grant", PKG, "android.permission.health." + perm).strip(), flush=True)
-        for perm in ["WRITE_EXERCISE", "WRITE_ACTIVE_CALORIES_BURNED", "WRITE_TOTAL_CALORIES_BURNED"]:
+        for perm in ["WRITE_EXERCISE", "WRITE_ACTIVE_CALORIES_BURNED", "WRITE_TOTAL_CALORIES_BURNED", "WRITE_SLEEP"]:
             print(perm, sh("pm", "grant", "com.duolingo", "android.permission.health." + perm).strip(), flush=True)
     sh("appops", "set", PKG, "GET_USAGE_STATS", "allow")
     sh("appops", "set", PKG, "SYSTEM_ALERT_WINDOW", "allow")
@@ -812,7 +850,7 @@ def main():
         (5, [None], "missoes"),
         (4, list(range(0, 11)), "definicoes"),
     ]
-    if PARTE in ("pontos", "vpn"):
+    if PARTE in ("pontos", "vpn", "sono"):
         plan = []
     for tab, sections, name in plan:
         for s in sections:
