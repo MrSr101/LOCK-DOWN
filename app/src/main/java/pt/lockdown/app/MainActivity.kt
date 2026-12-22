@@ -807,6 +807,7 @@ class MainActivity : AppCompatActivity() {
                 val pts = list.sumOf { it.points }
                 Lang.toast(this@MainActivity, when {
                     list.isNotEmpty() -> "+$pts pontos = +${pts / 10} min 💪"
+                    prefs.pointsFrozen -> "Agora não conta: ${Prefs.FROZEN}."
                     err != null -> "Não consegui ler: $err."
                     else -> "Sem treinos novos"
                 }, Toast.LENGTH_LONG).show()

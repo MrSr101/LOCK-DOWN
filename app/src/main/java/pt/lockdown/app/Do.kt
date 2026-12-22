@@ -65,8 +65,9 @@ class DoService : Service(), TextToSpeech.OnInitListener {
                 say("Mais cinco minutos.")
             }
         }
-        if (!p.doRunning) { stopSelf(); return START_NOT_STICKY }
+        // (sempre, mesmo que já tenha parado: o Android fecha a app se um serviço destes não mostrar a notificação)
         startForeground(NOTIF_ID, notification(this), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        if (!p.doRunning) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         alive = true
         // A voz tem de chegar mesmo com o ecrã desligado: o telemóvel não adormece até ao fim (máx. 4 h).
         if (wake == null) wake = getSystemService(PowerManager::class.java)

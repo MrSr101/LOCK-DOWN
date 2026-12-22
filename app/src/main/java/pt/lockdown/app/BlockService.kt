@@ -453,9 +453,11 @@ class BlockService : Service() {
     private fun checkNightWarning(t: LocalTime, prefs: Prefs) {
         val m = Warnings.nightWarning(t.hour, t.minute) ?: return
         val key = "${java.time.LocalDate.now()}-$m"
-        if (key == lastNightWarning || prefs.paused) return
+        // (nas férias as apps também abrem à noite: o aviso mentia)
+        if (key == lastNightWarning || prefs.paused || prefs.vacationToday) return
         lastNightWarning = key
         val n = prefs.effectiveBlocked().size
+        if (n == 0) return
         Warnings.notify(this, "🌙 As apps fecham daqui a ${Warnings.text(m)}",
             "Às 22:00 fecham $n apps até às 11:00, mesmo com minutos.")
     }

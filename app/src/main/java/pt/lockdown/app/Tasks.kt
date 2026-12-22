@@ -208,6 +208,8 @@ object Tasks {
     fun timed(ctx: Context, key: String, day: LocalDate, points: Int): Int {
         val p = Prefs(ctx)
         if (points <= 0 || p.pointsFrozen) return 0
+        // Só se a missão também deu pontos (senão mudar a hora e voltar a cronometrar dava estes sem fim).
+        if (p.givenFor(missionId(key, day)) == null) return 0
         val id = onTimeId(key, day)
         if (p.givenFor(id) != null) return 0
         p.setGiven(id, points)

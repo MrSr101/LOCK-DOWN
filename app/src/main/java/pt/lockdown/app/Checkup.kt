@@ -127,6 +127,7 @@ object Checkup {
             !exact -> Item("Despertador", State.BAD, "Faltam os alarmes exatos.", Fix.EXACT)
             !fullScreen -> Item("Despertador", State.BAD, "Falta o alarme em ecrã inteiro.", Fix.FULLSCREEN)
             !battery -> Item("Despertador", State.WARN, "Funciona, mas a bateria otimizada pode atrasá-lo.", Fix.BATTERY)
+            p.alarms.none { it.enabled } -> Item("Despertador", State.WARN, "Nenhum despertador ligado.")
             else -> Item("Despertador", State.OK, "Pronto a tocar.")
         }
 
