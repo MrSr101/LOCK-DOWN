@@ -2,6 +2,7 @@
 
 Qualquer app tua pode mandar atividades ao LOCK Down. O LOCK Down decide quantos pontos valem
 (a outra app só diz o que fez) e só conta apps que aceitaste em **Definições › Ligações**.
+Uma app aceite também pode perguntar quanto dormiste ([método `sono`](#método-sono)).
 O que uma app nova mandar antes de a aceitares fica à espera e conta quando aceitas.
 
 ## Como chamar
@@ -57,6 +58,29 @@ Regras: fim depois do início, nada no futuro, nada com mais de 7 dias, no máxi
 
 Sem extras. Devolve `estado` (`nova`, `pendente`, `ligada` ou `desligada`), `ligada` (boolean),
 `pontos` (int, total que esta app já deu) e `tipos` (lista `"id:pontosPorMinuto"`).
+
+## Método `sono`
+
+Sem extras. Quanto o David dormiu na última noite (vem do relógio, pelo Health Connect). A Rota Curva usa isto para
+lembrar mais pausas.
+
+| Na resposta (`Bundle`) | Tipo | |
+|---|---|---|
+| `horas` | double | horas a dormir, sem o tempo acordado na cama (ex.: 6.5) |
+| `acordou` | long | hora a que acordou, ms desde 1970 |
+| `versao` | int | 1 |
+
+Devolve `null` se:
+
+- a app não estiver **ligada** em Definições › Ligações (por aceitar, desligada ou desconhecida; perguntar pelo sono
+  não faz aparecer o pedido para aceitar, isso só acontece com `atividade`);
+- não houver sono dessa noite, ou o David não tiver autorizado o LOCK Down a ler o sono;
+- já tiverem passado mais de 20 h desde que acordou.
+
+Se a noite de hoje ainda não chegou do relógio, o LOCK Down tenta lê-la nessa altura e pode demorar até 2 s a responder:
+chama fora da thread principal.
+
+Só existe nesta ligação, no mesmo telemóvel. Nunca é enviado pelo relé dos outros dispositivos.
 
 ## Tipos
 

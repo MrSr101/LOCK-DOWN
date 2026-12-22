@@ -2698,6 +2698,14 @@ class MainActivity : AppCompatActivity() {
             if (a.points > 0) addView(W.body(context, "Já te deu ${a.points} pontos" + if (a.last > 0) " · última: " +
                 java.time.Instant.ofEpochMilli(a.last).atZone(java.time.ZoneId.systemDefault()).format(fmt) else "",
                 muted = true).apply { textSize = 13f })
+            // Os dispositivos do relé só mandam viagens: o sono nunca sai do telemóvel.
+            if (!a.pkg.startsWith(RelayHub.PKG_PREFIX)) {
+                addView(W.body(context, if (a.waiting) "Se aceitares, também pode saber quantas horas dormiste na última noite."
+                    else "Enquanto estiver ligada, também pode saber quantas horas dormiste na última noite.", muted = true)
+                    .apply { textSize = 13f })
+                if (a.on && HealthSync.available(context) && !sleepConnected)
+                    addView(W.button(context, "Ler o sono da Fitbit", outlined = true) { requestHealth() })
+            }
             if (a.waiting) {
                 val n = LinkHub.waitingReports(context, a.pkg).size
                 val pts = LinkHub.waitingPoints(context, a.pkg)
@@ -3342,7 +3350,8 @@ class MainActivity : AppCompatActivity() {
             "hora de mota (5 por minuto em andamento, até 6 h por dia).\n\n" +
             "Uma app nova só conta depois de a aceitares aqui. O que mandar antes fica à espera e conta quando aceitas.\n\n" +
             "O LOCK Down confirma cada viagem: velocidade média possível, nada no futuro, e a mesma viagem nunca conta " +
-            "duas vezes.\n\nPara ligar outra app: docs/LIGACOES.md no GitHub do LOCK Down."
+            "duas vezes.\n\nUma app ligada neste telemóvel também pode saber quantas horas dormiste na última noite: a Rota Curva usa " +
+            "isso para te lembrar mais pausas. Nunca vai pela internet.\n\nPara ligar outra app: docs/LIGACOES.md no GitHub do LOCK Down."
         private const val HELP_AUTO = "Samsung Health / Fitbit: os treinos que o relógio regista dão pontos sozinhos " +
             "(300 kcal = 300 pontos = 30 min). A app verifica de 15 em 15 min.\n\n" +
             "Se a Google Health não mandar o treino, contam na mesma 30 min ou mais de esforço, pelas calorias. Um treino escrito " +

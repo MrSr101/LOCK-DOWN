@@ -98,6 +98,17 @@ object LinkHub {
         })
     }
 
+    /** Quanto dormiste na última noite. Só para apps que aceitaste; null = sem dados (ou app por aceitar). */
+    fun sleep(ctx: Context, pkg: String): Bundle? {
+        if (app(ctx, pkg)?.on != true) return null
+        val n = try { kotlinx.coroutines.runBlocking { HealthSync.lastNight(ctx) } } catch (_: Exception) { null } ?: return null
+        return Bundle().apply {
+            putInt("versao", Links.PROTOCOL)
+            putDouble("horas", n.minutes / 60.0)
+            putLong("acordou", n.woke)
+        }
+    }
+
     private fun answer(status: String, points: Int, msg: String) = Bundle().apply {
         putInt("versao", Links.PROTOCOL)
         putString("estado", status)
@@ -192,7 +203,7 @@ object LinkHub {
 
 /**
  * Porta de entrada das outras apps: ContentResolver.call("content://pt.lockdown.app.ligacoes", método, null, extras).
- * Métodos: "estado" e "atividade" (ver docs/LIGACOES.md). Quem chama é identificado pelo Android (callingPackage),
+ * Métodos: "estado", "atividade" e "sono" (ver docs/LIGACOES.md). Quem chama é identificado pelo Android (callingPackage),
  * por isso uma app não se pode fazer passar por outra.
  */
 class LinkProvider : ContentProvider() {
@@ -204,6 +215,7 @@ class LinkProvider : ContentProvider() {
         return when (method) {
             "estado" -> LinkHub.state(ctx, pkg)
             "atividade" -> LinkHub.report(ctx, pkg, extras ?: Bundle())
+            "sono" -> LinkHub.sleep(ctx, pkg)
             else -> null
         }
     }

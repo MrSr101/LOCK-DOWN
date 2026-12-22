@@ -393,6 +393,11 @@ class Prefs(ctx: Context) {
         get() = str("saudeAviso")
         set(v) = put("saudeAviso", v)
     /** Fim das últimas calorias que chegaram ao Health Connect (0 = nenhuma ainda). */
+    /** A última noite que chegou do relógio (minutos a dormir e hora de acordar). */
+    var lastNight: SleepNight?
+        get() = SleepNight.decode(p.getString("noite", "") ?: "")
+        set(v) = p.edit().putString("noite", v?.encode() ?: "").apply()
+
     var lastHealthData: Long
         get() = long("ultimasCalorias")
         set(v) = put("ultimasCalorias", v)

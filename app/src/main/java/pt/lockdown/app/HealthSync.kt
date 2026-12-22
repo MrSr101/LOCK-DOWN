@@ -80,36 +80,51 @@ object HealthSync {
         return SLEEP in HealthConnectClient.getOrCreate(ctx).permissionController.getGrantedPermissions()
     }
 
-    /**
-     * Minutos de sono da noite que acabou em [day] (das 18:00 da véspera às 14:00).
-     * Se duas apps registarem a mesma noite (ex.: Fitbit e Samsung Health), não conta a dobrar.
-     */
-    suspend fun sleepMinutes(ctx: Context, day: java.time.LocalDate = java.time.LocalDate.now()): Int? {
+    private val AWAKE = setOf(SleepSessionRecord.STAGE_TYPE_AWAKE, SleepSessionRecord.STAGE_TYPE_AWAKE_IN_BED,
+        SleepSessionRecord.STAGE_TYPE_OUT_OF_BED)
+
+    /** A noite que acabou em [day] (sonos que começaram das 18:00 da véspera às 14:00), sem o tempo acordado na cama. */
+    private suspend fun readNight(ctx: Context, day: java.time.LocalDate): SleepNight? {
         if (!hasSleep(ctx)) return null
         val zone = java.time.ZoneId.systemDefault()
         val from = day.minusDays(1).atTime(18, 0).atZone(zone).toInstant()
         val to = day.atTime(14, 0).atZone(zone).toInstant()
-        val recs = readAll<SleepSessionRecord>(HealthConnectClient.getOrCreate(ctx), from, to)
-        if (recs.isEmpty()) return null
-        val spans = recs.map { it.startTime.toEpochMilli() to it.endTime.toEpochMilli() }.sortedBy { it.first }
-        var total = 0L
-        var curStart = spans[0].first
-        var curEnd = spans[0].second
-        for ((a, b) in spans.drop(1)) {
-            if (a > curEnd) { total += curEnd - curStart; curStart = a; curEnd = b } else curEnd = maxOf(curEnd, b)
+        val spans = readAll<SleepSessionRecord>(HealthConnectClient.getOrCreate(ctx), from, to).map { r ->
+            SleepSpan(r.metadata.dataOrigin.packageName, r.startTime.toEpochMilli(), r.endTime.toEpochMilli(),
+                r.stages.filter { it.stage in AWAKE }.map { it.startTime.toEpochMilli() to it.endTime.toEpochMilli() },
+                r.stages.isNotEmpty())
         }
-        total += curEnd - curStart
-        return (total / 60_000L).toInt()
+        return SleepNight.of(spans, day.atStartOfDay(zone).toInstant().toEpochMilli())
     }
 
-    /** Guarda o sono de hoje (vai atualizando até às 14:00, porque a Fitbit sincroniza tarde). */
+    /** Guarda o sono de hoje (vai atualizando até às 15:00; depois só se ainda não chegou: a Fitbit sincroniza tarde). */
     suspend fun storeSleep(ctx: Context) {
+        val p = Prefs(ctx)
+        val today = java.time.LocalDate.now()
         val h = java.time.LocalTime.now().hour
-        if (h < 5 || h >= 15) return
-        val m = sleepMinutes(ctx) ?: return
-        Prefs(ctx).setDay("sleep", java.time.LocalDate.now(), m.toLong())
+        if (h < 5 || (h >= 15 && today in p.dayLog("sleep"))) return
+        val n = readNight(ctx, today) ?: return
+        p.setDay("sleep", today, n.minutes.toLong())
+        p.lastNight = n
     }
 
+    /**
+     * A última noite, para as apps ligadas (Rota Curva). Normalmente já está guardada; se a de hoje ainda não chegou,
+     * tenta ler, mas sem fazer esperar a outra app.
+     */
+    suspend fun lastNight(ctx: Context): SleepNight? {
+        val p = Prefs(ctx)
+        val today = java.time.LocalDate.now()
+        val midnight = today.atStartOfDay(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+        if ((p.lastNight?.woke ?: 0L) < midnight) try {
+            kotlinx.coroutines.withTimeoutOrNull(NIGHT_WAIT_MS) { readNight(ctx, today) }?.let { p.lastNight = it }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {
+            // Sem leitura em segundo plano ou com o Health Connect bloqueado: fica o que está guardado.
+        }
+        return p.lastNight?.takeIf { it.fresh(System.currentTimeMillis()) }
+    }
+
+    private const val NIGHT_WAIT_MS = 1_500L
     private const val PENDING_MAX_MS = 24 * 60 * 60_000L
     /** Até quantos dias para trás se vão buscar treinos e esforço (a Google Health às vezes atrasa-se dias). */
     const val LOOKBACK_DAYS = 7L

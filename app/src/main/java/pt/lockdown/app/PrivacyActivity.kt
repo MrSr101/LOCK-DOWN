@@ -15,8 +15,9 @@ class PrivacyActivity : Activity() {
             "O LOCK Down lê os teus treinos e as calorias gastas nesses treinos no Health Connect " +
                 "(vindos do Samsung Health, Fitbit ou outras apps) só para te dar pontos: " +
                 "1 kcal = 1 ponto, 10 pontos = 1 minuto de Instagram, Facebook ou TikTok.\n\n" +
-                "Nada sai do telemóvel. A app não envia dados para lado nenhum e não escreve nada no Health Connect.\n\n" +
-                "Treinos registados à mão não contam.", 17f))
+                "Lê também o sono (para o \"Como acordas\") e os batimentos (para provar o esforço de um treino escrito à mão).\n\n" +
+                "Nada disto sai do telemóvel e a app não escreve nada no Health Connect. As apps que aceitares em " +
+                "Definições › Ligações, neste telemóvel, podem saber quantas horas dormiste na última noite e a que horas acordaste.", 17f))
         setContentView(ScrollView(this).apply { setBackgroundColor(Ui.BG); addView(col) })
     }
 }

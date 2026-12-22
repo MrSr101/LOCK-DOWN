@@ -134,6 +134,8 @@ Ainda há pouco registaste páginas. Lê mais um bocado e volta.
 Ainda nada. Diz-me por exemplo: "lembra-te que não gosto de avisos antes das 9h".
 Ainda nenhum mandou nada. Lê o código no outro dispositivo.
 Ainda nenhuma app está ligada.
+Enquanto estiver ligada, também pode saber quantas horas dormiste na última noite.
+Se aceitares, também pode saber quantas horas dormiste na última noite.
 Ainda não escolheste objetos
 Ainda não escolheste uma pessoa de confiança.
 Ainda não há objetos.
