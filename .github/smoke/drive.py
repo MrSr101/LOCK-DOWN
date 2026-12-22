@@ -502,24 +502,53 @@ def duolingo_minutes():
 
 
 def vpn():
+    def row():
+        return find(lambda n: n.get("text", "").startswith("VPN dos sites"), scroll=6)
+
     def switch():
-        row = by_text("VPN dos sites", scroll=6)
-        if row is None:
+        r = row()
+        if r is None:
             return None
-        y = center(row)[1]
+        y = center(r)[1]
         sw = [n for n in nodes(dump()) if n.get("class", "").endswith("Switch")]
         return min(sw, key=lambda n: abs(center(n)[1] - y)) if sw else None
+
+    def state():
+        on_text = any(t.startswith("Ligada: os sites") for t in texts())
+        return read_prefs().get("webBlock"), "tun0" in sh("ip", "-o", "link"), on_text
+
+    def press():
+        s = switch()
+        return tap_node(s, 4)
+
     start(2, None, "p-vpn")
-    tap_node(switch(), 4)
-    ok = find(lambda n: n.get("resource-id", "") == "android:id/button1")
-    tap_node(ok, 6)
+    seen = press()
+    # primeira vez: o Android pede autorização. Recusar deixa tudo desligado.
+    no = find(lambda n: n.get("resource-id", "") == "android:id/button2")
+    tap_node(no, 4)
+    row()
+    refused = state()
+    press()
+    tap_node(find(lambda n: n.get("resource-id", "") == "android:id/button1"), 6)
+    row()
+    on = state()
     screenshot("p-vpn-on")
     emit("p-vpn-on")
-    on = read_prefs().get("webBlock"), "tun" in sh("ip", "link")
-    start(2, None, "p-vpn-2")
-    tap_node(switch(), 4)
-    off = read_prefs().get("webBlock"), "tun" in sh("ip", "link")
-    result("VPN: um só interruptor liga e desliga", on == ("1", True) and off == ("0", False), f"ligada={on} desligada={off}")
+    press()
+    row()
+    off = state()
+    # segunda vez: já autorizada, liga sem perguntar
+    press()
+    time.sleep(3)
+    row()
+    again = state()
+    press()
+    row()
+    end = state()
+    good = (seen and refused[0] != "1" and not refused[1] and on == ("1", True, True) and off == ("0", False, False)
+            and again == ("1", True, True) and end == ("0", False, False))
+    result("VPN: um só interruptor liga e desliga", good,
+           f"tocou={seen} recusada={refused} ligada={on} desligada={off} outra vez={again} fim={end}")
 
 
 SUMMARY = ("O livro comeca com o Joao a chegar a uma aldeia pequena perto do mar. Ele procura o irmao que "
@@ -731,6 +760,8 @@ def points_tests():
     for name, f in [("presente", gift), ("agua", water), ("loja", shop), ("ginasio", gym), ("leitura", reading),
                     ("dispositivos", relay), ("temporizador", timer), ("sem_fim", no_free_points), ("preso", stuck_timer), ("duolingo", duolingo), ("relogio", health), ("futebol", football), ("duo_min", duolingo_minutes), ("vpn", vpn), ("diagnostico", diagnostics),
                     ("ligacao_local", local_link), ("idioma", language)]:
+        if PARTE == "vpn" and name != "vpn":
+            continue
         print(f"== pontos: {name}", flush=True)
         try:
             f()
@@ -781,7 +812,7 @@ def main():
         (5, [None], "missoes"),
         (4, list(range(0, 11)), "definicoes"),
     ]
-    if PARTE == "pontos":
+    if PARTE in ("pontos", "vpn"):
         plan = []
     for tab, sections, name in plan:
         for s in sections:
