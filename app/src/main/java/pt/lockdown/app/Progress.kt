@@ -126,6 +126,12 @@ object Medals {
     /** Cupão da medalha "Sorte grande" em cada grau: Master 50%, Grandmaster 75%, Godlike 100% (null = nenhum). */
     fun luckCoupon(tier: Int): Int? = when (tier) { 9 -> 50; 10 -> 75; 11 -> 100; else -> null }
 
+    /** Com 1 surpresa em cada 100 missões, 15 dão o mesmo trabalho que 300 davam com 1 em cada 5. */
+    private val LUCK_GOALS = listOf(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15)
+    private val LUCK_OLD = listOf(2, 5, 10, 15, 25, 40, 60, 80, 100, 150, 200, 300)
+    /** Surpresas do tempo de 1 em 5 na conta nova: fica no grau que já tinha, sem ganhar graus nem cupões. */
+    fun luckFromOld(n: Int): Int = LUCK_GOALS.getOrElse(LUCK_OLD.indexOfLast { n >= it }) { 0 }
+
     private val STREAK = listOf(3, 7, 14, 21, 30, 45, 60, 90, 120, 180, 270, 365)
 
     private fun n(v: Int) = String.format(java.util.Locale.forLanguageTag("pt-PT"), "%,d", v)
@@ -159,7 +165,7 @@ object Medals {
             { "${n(it)} páginas lidas (com resumo)." }) { it.pages },
         Medal("passos", "🪜", "Passo a passo", listOf(25, 75, 150, 300, 600, 1000, 1750, 2500, 4000, 6000, 9000, 15000),
             { "${n(it)} passos de missões feitos." }) { it.steps },
-        Medal("surpresa", "🎁", "Sorte grande", listOf(2, 5, 10, 15, 25, 40, 60, 80, 100, 150, 200, 300),
+        Medal("surpresa", "🎁", "Sorte grande", LUCK_GOALS,
             { if (it == 1) "Apanha uma recompensa surpresa." else "Apanha $it recompensas surpresa." }) { it.surprises },
     )
 

@@ -5,14 +5,15 @@ import java.time.LocalDate
 
 /**
  * Pontos das missões: cada missão feita dá 50, cada passo 20, acabar dentro do tempo que escolheste
- * mais 30. Às vezes (1 em 5) uma missão dá pontos a dobrar, sem avisar.
+ * mais 30. Muito de vez em quando (1 em 100) uma missão dá pontos a dobrar, sem avisar.
  * Desmarcar tira os pontos outra vez (não dá para ganhar duas vezes).
  */
 object Tasks {
     const val MISSION_POINTS = 50
     const val STEP_POINTS = 20
     const val ON_TIME_POINTS = 30
-    const val SURPRISE_CHANCE = 0.2
+    /** 1 em 100 (pedido do David, 22 dez; antes era 1 em 5). */
+    const val SURPRISE_CHANCE = 0.01
 
     /** Pontos de uma missão feita: [roll] é um número ao calhas entre 0 e 1. */
     fun missionPoints(roll: Double) = if (roll < SURPRISE_CHANCE) MISSION_POINTS * 2 else MISSION_POINTS

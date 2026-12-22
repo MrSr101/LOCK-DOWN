@@ -136,6 +136,10 @@ class ProgressTest {
         assertEquals(0, LevelDiscount.price(300, 100))   // cupão Godlike: de graça
         assertEquals(50, Medals.luckCoupon(9)); assertEquals(75, Medals.luckCoupon(10)); assertEquals(100, Medals.luckCoupon(11))
         assertEquals(null, Medals.luckCoupon(8))
+        // Passar de 1 em 5 para 1 em 100: quem tinha 12 surpresas (Bronze) continua em Bronze.
+        val luck = Medals.ALL.first { it.id == Medals.LUCK }
+        for ((old, tier) in listOf(0 to -1, 1 to -1, 2 to 0, 12 to 2, 149 to 8, 150 to 9, 999 to 11))
+            assertEquals(tier, luck.goals.indexOfLast { Medals.luckFromOld(old) >= it })
         assertEquals(270, LevelDiscount.price(300, 10))
         assertEquals(1, LevelDiscount.price(1, 10))
         assertEquals(300, LevelDiscount.price(300, 0))

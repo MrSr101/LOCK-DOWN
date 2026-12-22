@@ -1128,8 +1128,8 @@ class Prefs(ctx: Context) {
     }
     /** Quantas vezes já calhou a recompensa surpresa. */
     var surprises: Int
-        get() = int("surprises", 0)
-        set(v) = put("surprises", v)
+        get() = int("surpresas100", Medals.luckFromOld(int("surprises", 0)))
+        set(v) = put("surpresas100", v)
     var stepsTotal: Int
         get() = int("stepsTotal", 0)
         set(v) = put("stepsTotal", v)

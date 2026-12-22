@@ -6,8 +6,8 @@ import org.junit.Test
 class TasksTest {
     @Test fun surpriseDoublesSometimes() {
         assertEquals(Tasks.MISSION_POINTS * 2, Tasks.missionPoints(0.0))
-        assertEquals(Tasks.MISSION_POINTS * 2, Tasks.missionPoints(0.19))
-        assertEquals(Tasks.MISSION_POINTS, Tasks.missionPoints(0.2))
+        assertEquals(Tasks.MISSION_POINTS * 2, Tasks.missionPoints(0.009))
+        assertEquals(Tasks.MISSION_POINTS, Tasks.missionPoints(0.01))
         assertEquals(Tasks.MISSION_POINTS, Tasks.missionPoints(0.99))
     }
 

@@ -128,7 +128,7 @@ Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Miss
   como feitas e saem amanhã. Tocar numa tarefa abre-a para editar ou apagar. Urgente (⚠️): se não estiver feita até ao
   prazo, o despertador toca 4 h mais cedo para a fazer.
 - Loja: cupões de desconto acumulam (um por troca, escolhe-se qual): níveis (até 25%) e medalha "Sorte grande" (Master 50%,
-  Grandmaster 75%, Godlike 100%; cada missão feita tem 1 em 5 de surpresa). Ordenar por preço. Ao criar uma recompensa,
+  Grandmaster 75%, Godlike 100%; cada missão feita tem 1 em 100 de surpresa: pontos a dobrar). Ordenar por preço. Ao criar uma recompensa,
   "🤖 Quanto deve custar?" pede o preço justo à IA (150 pontos por euro).
 - Níveis: nível 2 = 15 mil pontos, nível 10 ≈ 1,7 milhões. Missões "Só em casa": fora de casa os avisos e o ecrã inteiro
   esperam que chegue. Missões criadas hoje: só 5 dão pontos; desmarcar e marcar não dá pontos novos; apagar uma missão por
