@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        parte: [pontos, ecras]
+        parte: [vpn]
     env:
       PARTE: ${{ matrix.parte }}
     steps:
