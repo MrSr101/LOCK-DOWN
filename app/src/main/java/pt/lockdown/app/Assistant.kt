@@ -105,7 +105,8 @@ object Assistant {
     private const val GUIDE = """
 O LOCK Down é uma app Android para ajudar o David (tem PHDA) a acordar, a fazer as tarefas e a usar menos as redes sociais.
 Separadores: Despertar (Despertadores | Desafios | Final do dia), Bloquear, Missões, Treino (Pontos | Loja | Progresso), Definições.
-- Pontos: 1 kcal de treino = 1 ponto; 10 pontos = 1 minuto nas apps bloqueadas. Fontes: Health Connect/Fitbit, treino caseiro,
+- Pontos: 1 kcal de treino = 1 ponto; 10 pontos = 1 minuto nas apps bloqueadas. Fontes: Health Connect/Fitbit (só boxe e artes
+  marciais, força, corrida e futebol; caminhada não conta; os treinos de força da MetaboPulse chegam por aqui), treino caseiro,
   ginásio (5 pts/min, 20 min a 3 h, máx. 300), missões (+50 cada, às vezes a dobrar, passos +20, a tempo +30, todas do dia +1000),
   modo foco (3 pts/min, só se acabar), leitura (20 pts/página com resumo verificado pela IA com o livro, a edição e as
   páginas; vários livros ao mesmo tempo; máx. 100 páginas/dia no total), primeiro passo

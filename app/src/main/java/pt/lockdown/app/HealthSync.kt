@@ -132,6 +132,8 @@ object HealthSync {
     /** Nome do treino quando a app não lhe deu título (ex.: a Google Health manda só o tipo). */
     fun typeName(type: Int): String = when (type) {
         ExerciseSessionRecord.EXERCISE_TYPE_SOCCER -> "Futebol"
+        ExerciseSessionRecord.EXERCISE_TYPE_BOXING -> "Boxe"
+        ExerciseSessionRecord.EXERCISE_TYPE_MARTIAL_ARTS -> "Artes marciais"
         ExerciseSessionRecord.EXERCISE_TYPE_RUNNING, ExerciseSessionRecord.EXERCISE_TYPE_RUNNING_TREADMILL -> "Corrida"
         ExerciseSessionRecord.EXERCISE_TYPE_WALKING -> "Caminhada"
         ExerciseSessionRecord.EXERCISE_TYPE_HIKING -> "Caminhada na natureza"
@@ -197,7 +199,8 @@ object HealthSync {
                 val x = s.startTime.toEpochMilli(); val y = s.endTime.toEpochMilli()
                 out.append("  🏃 ${hm(x)} ${s.title ?: typeName(s.exerciseType)} · ${(y - x) / 60_000L} min · " +
                     "${Effort.kcal(cal, x, y).toInt()} kcal · ${source(ctx, s.metadata.dataOrigin.packageName)}" +
-                    (if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) " · escrito à mão" else "") + "\n")
+                    (if (s.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY) " · escrito à mão" else "") +
+                    (if (counts(s) == Sport.Counts.NO) " · não conta" else "") + "\n")
             }
             for (r in withContext(Dispatchers.Default) { Effort.runs(cal, align(a), align(b)) })
                 out.append("  🔥 esforço ${hm(r.start)}–${hm(r.end)} · ${r.kcal} kcal\n")
@@ -222,6 +225,9 @@ object HealthSync {
         if (start < prefs.healthSince) return@withLock 0 to "Isso foi antes de ligares o relógio ao LOCK Down."
         val client = HealthConnectClient.getOrCreate(ctx)
         val a = Instant.ofEpochMilli(start); val b = Instant.ofEpochMilli(end)
+        readAll<ExerciseSessionRecord>(client, a.minus(Duration.ofHours(12)), b)
+            .firstOrNull { counts(it) == Sport.Counts.NO && overlap(it, start, end) * 2 >= end - start }
+            ?.let { return@withLock 0 to "A essa hora o relógio gravou \"${it.title ?: typeName(it.exerciseType)}\". Só contam ${Sport.WHAT}." }
         val cal = spans(client, a.minus(Duration.ofHours(2)), Instant.now())
         val kcal = measured(client, cal, start, end)
         if (Effort.covered(cal, start, end) == 0)
@@ -321,13 +327,23 @@ object HealthSync {
                 it.metadata.dataOrigin.packageName, true, it.metadata.recordingMethod == Metadata.RECORDING_METHOD_MANUAL_ENTRY)
         }
 
+    private fun counts(s: ExerciseSessionRecord) = Sport.counts(s.exerciseType, s.title)
+
+    /** Quanto do treino [s] cai entre [a] e [b] (ms). */
+    private fun overlap(s: ExerciseSessionRecord, a: Long, b: Long): Long =
+        (minOf(s.endTime.toEpochMilli(), b) - maxOf(s.startTime.toEpochMilli(), a)).coerceAtLeast(0)
+
     /** Batimentos altos entre [a] e [b]? Prova que houve esforço, mesmo que as calorias tenham sido escritas à mão. */
-    private suspend fun heartProof(client: HealthConnectClient, a: Long, b: Long): Boolean {
-        if (HEART !in client.permissionController.getGrantedPermissions()) return false
+    private suspend fun heartProof(client: HealthConnectClient, a: Long, b: Long): Boolean =
+        (heartAvg(client, a, b) ?: 0.0) >= EFFORT_BPM
+
+    /** Batimentos médios medidos entre [a] e [b], ou null (sem autorização ou sem medições que cheguem). */
+    private suspend fun heartAvg(client: HealthConnectClient, a: Long, b: Long): Double? {
+        if (HEART !in client.permissionController.getGrantedPermissions()) return null
         val bpm = readAll<HeartRateRecord>(client, Instant.ofEpochMilli(a).minus(Duration.ofHours(1)), Instant.ofEpochMilli(b))
             .filter { it.metadata.recordingMethod != Metadata.RECORDING_METHOD_MANUAL_ENTRY }
             .flatMap { it.samples }.filter { it.time.toEpochMilli() in a..b }.map { it.beatsPerMinute }
-        return bpm.size >= 5 && bpm.average() >= EFFORT_BPM
+        return if (bpm.size >= 5) bpm.average() else null
     }
 
     /** Calorias em que se pode confiar: as medidas ou, com batimentos altos a provar, também as escritas à mão. */
@@ -357,7 +373,9 @@ object HealthSync {
         if (!prefs.healthV2) { prefs.healthProcessed = emptySet(); prefs.healthV2 = true }
         val done = prefs.healthProcessed.toMutableSet()
         val sessions = readAll<ExerciseSessionRecord>(client, since, now)
-        val open = sessions.filter { it.metadata.id !in done && !it.endTime.isBefore(since) }.sortedBy { it.startTime }
+        // As caminhadas e afins não ficam como vistas: se corrigires o tipo na Google Health, passam a contar.
+        val open = sessions.filter { it.metadata.id !in done && !it.endTime.isBefore(since) && counts(it) != Sport.Counts.NO }
+            .sortedBy { it.startTime }
         val detectAt = align(maxOf(since.toEpochMilli(), prefs.detectFrom))
         val first = listOfNotNull(detectAt, open.minOfOrNull { it.startTime.toEpochMilli() },
             prefs.pendingWorkouts.minOfOrNull { it.start }).min()
@@ -396,6 +414,10 @@ object HealthSync {
                 earned = Effort.kcal(cal, a, b).toInt()
                 how = "kcal"
             }
+            if (how != "manual" && counts(s) == Sport.Counts.IF_HARD &&
+                (how == "min" || !Sport.hard(earned, minutes, heartAvg(client, a, b)))) {
+                done += s.metadata.id; prefs.addRecentWorkout(b, title, app, 0, minutes, "fraco"); continue
+            }
             if (earned > 0 || !manual) done += s.metadata.id
             // Se já recebeste pontos por esse período (ginásio, treino caseiro), só soma a diferença.
             val points = (earned - prefs.creditedOverlapping(a, b)).coerceAtLeast(0)
@@ -410,7 +432,7 @@ object HealthSync {
         suspend fun part(name: String, f: suspend () -> Unit) = try { f() } catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (e: Exception) { error = "$name: ${explain(e)}" }
         part("treino caseiro") { result += verifyPending(ctx, cal) }
-        part("esforço") { result += detectUntracked(prefs, cal, sessions, detectAt, nowMs) }
+        part("esforço") { result += detectUntracked(client, prefs, cal, sessions, detectAt, nowMs) }
         part("meditação") { result += syncMindfulness(ctx, client, since, now) }
         part("sono") { storeSleep(ctx) }
         prefs.lastHealthSync = System.currentTimeMillis()
@@ -430,8 +452,8 @@ object HealthSync {
      * treino. Se o relógio mediu 30 min ou mais de esforço a sério, conta pelas calorias. O que já deu pontos nesse
      * período (treino, ginásio, treino caseiro) é descontado, por isso nunca conta duas vezes.
      */
-    private suspend fun detectUntracked(prefs: Prefs, cal: List<CalSpan>, sessions: List<ExerciseSessionRecord>,
-                                        from: Long, now: Long): List<Workout> {
+    private suspend fun detectUntracked(client: HealthConnectClient, prefs: Prefs, cal: List<CalSpan>,
+                                        sessions: List<ExerciseSessionRecord>, from: Long, now: Long): List<Workout> {
         val last = cal.filter { !it.manual }.maxOfOrNull { it.end } ?: return emptyList()
         // Até onde já há dados, menos 1 h (o treino gravado pode chegar logo a seguir e fica com o nome certo).
         val to = align(minOf(now - 60 * 60_000L, last))
@@ -448,9 +470,15 @@ object HealthSync {
                     val x = maxOf(s.startTime.toEpochMilli(), r.start); val y = minOf(s.endTime.toEpochMilli(), r.end)
                     (y - x) * 2 >= r.end - r.start && prefs.creditedOverlapping(x, y) > 0
                 }) continue
-            val pts = r.kcal - prefs.creditedOverlapping(r.start, r.end)
+            // Caminhada gravada nesse tempo: se for quase tudo, não conta; se for um bocado, desconta-se esse bocado.
+            val walks = sessions.filter { counts(it) == Sport.Counts.NO && overlap(it, r.start, r.end) > 0 }
+            if (walks.any { overlap(it, r.start, r.end) * 2 >= r.end - r.start }) continue
+            val walked = walks.sumOf { Effort.kcal(cal, maxOf(it.startTime.toEpochMilli(), r.start), minOf(it.endTime.toEpochMilli(), r.end)) }
+            val pts = r.kcal - walked.toInt() - prefs.creditedOverlapping(r.start, r.end)
             if (pts < MIN_EXTRA) continue
             val minutes = ((r.end - r.start) / 60_000L).toInt()
+            // A Google Health muitas vezes não manda a caminhada, só as calorias: andar depressa não é treino.
+            if (!Sport.hard(r.kcal, minutes, heartAvg(client, r.start, r.end))) continue
             prefs.addPoints(pts); prefs.addCredit(r.start, r.end, pts)
             prefs.markWorkout(r.end)
             prefs.addRecentWorkout(r.end, "Exercício medido pelo relógio", null, pts, minutes, "kcal")

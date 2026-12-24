@@ -511,6 +511,7 @@ class MainActivity : AppCompatActivity() {
                     // Os que não contaram também aparecem, com o porquê.
                     val why = when (f[5]) { "manual" -> " · escrito à mão, o relógio não mediu esforço"; "curto" -> " · menos de ${HealthSync.MIN_MINUTES} min"
                         "ferias" -> " · de férias não conta"
+                        "fraco" -> " · pouco esforço para um treino sem tipo"
                         else -> if (f[3] == "0") " · já tinha contado" else "" }
                     "$day · $what" + (if (f[2].isNotBlank()) " · ${f[2]}" else "") + how + " · +${f[3]}" + why
                 }
@@ -825,7 +826,7 @@ class MainActivity : AppCompatActivity() {
         val view = Ui.column(this, 14).apply {
             val pad = Ui.dp(context, 24); setPadding(pad, Ui.dp(context, 8), pad, 0)
         }
-        view.addView(W.body(this, "Diz quando foi. Conta o que o relógio mediu nesse período e ainda não deu pontos.", muted = true))
+        view.addView(W.body(this, "Diz quando foi. Conta o que o relógio mediu nesse período e ainda não deu pontos. Caminhadas não contam.", muted = true))
         view.addView(ChipGroup(this).apply {
             isSingleSelection = true; isSelectionRequired = true
             for (k in 0 until HealthSync.LOOKBACK_DAYS) {
@@ -3354,9 +3355,10 @@ class MainActivity : AppCompatActivity() {
             "isso para te lembrar mais pausas. Nunca vai pela internet.\n\nPara ligar outra app: docs/LIGACOES.md no GitHub do LOCK Down."
         private const val HELP_AUTO = "Samsung Health / Fitbit: os treinos que o relógio regista dão pontos sozinhos " +
             "(300 kcal = 300 pontos = 30 min). A app verifica de 15 em 15 min.\n\n" +
-            "Se a Google Health não mandar o treino, contam na mesma 30 min ou mais de esforço, pelas calorias. Um treino escrito " +
+            "Contam: ${Sport.WHAT}. Caminhada, bicicleta, ioga e outras atividades não contam.\n\n" +
+            "Se a Google Health não mandar o treino, contam na mesma 30 min ou mais de esforço a sério, pelas calorias e pelos batimentos. Um treino escrito " +
             "à mão conta só pelo que o relógio mediu.\n\n" +
-            "Treinos de outras apps (Strava, Hevy, Garmin…) também contam. Sem calorias, dão ${HealthSync.POINTS_PER_MIN} " +
+            "Treinos de outras apps (MetaboPulse, Strava, Hevy…) também contam, com a mesma regra. Sem calorias, dão ${HealthSync.POINTS_PER_MIN} " +
             "pontos por minuto (de ${HealthSync.MIN_MINUTES} a ${HealthSync.MAX_MINUTES} min).\n\n" +
             "Meditação (Headspace, Calm…): ${HealthSync.MIND_POINTS_PER_MIN} pontos por minuto, até " +
             "${HealthSync.MIND_MAX_PER_DAY} min por dia.\n\n" +
