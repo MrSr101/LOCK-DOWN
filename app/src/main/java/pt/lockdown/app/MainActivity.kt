@@ -458,7 +458,17 @@ class MainActivity : AppCompatActivity() {
         page.addView(gymCard())
     }
 
-    /** Definições › Treino: relógio (Health Connect), ginásio guardado e apps ligadas. */
+    /** Desligar o Duolingo só com um sim: o cartão desaparece do Treino no dia seguinte. */
+    private fun confirmDuolingoOff() {
+        TDialog(this)
+            .setTitle("Desligar o Duolingo?")
+            .setMessage("${prefs.DUO_MIN} min é o mínimo. Se desligares, a partir de amanhã o cartão do Duolingo sai do " +
+                "separador Treino e as apps bloqueadas deixam de esperar por ele.")
+            .setPositiveButton("Desligar amanhã") { _, _ -> prefs.duolingoMinutes = 0; render() }
+            .setNegativeButton("Cancelar", null)
+            .show()
+    }
+
     /** Definições › Treino: relógio (Health Connect) e apps ligadas, e o sítio do ginásio, cada um numa secção. */
     private fun autoSections(page: LinearLayout) {
         val apps = LinkHub.apps(this).filter { !it.waiting }
@@ -3113,9 +3123,13 @@ class MainActivity : AppCompatActivity() {
                 })
                 page.addView(section("def:duo", "Duolingo", if (prefs.duolingoOn) "${prefs.duolingoMinutes} min por dia" else "Desligado",
                     "Minutos de Duolingo por dia antes de as apps bloqueadas abrirem. Uma lição são cerca de 2 a 3 minutos.\n\n" +
-                        "Mudar os minutos conta logo, até um mínimo de ${prefs.DUO_MIN}. Abaixo disso desliga, e desligar só conta amanhã.") {
+                        "Mudar os minutos conta logo, até um mínimo de ${prefs.DUO_MIN}. Abaixo disso pergunta se queres desligar, e desligar só conta amanhã.") {
                     addView(W.stepper(context, "Minutos por dia", if (prefs.duolingoOn) "${prefs.duolingoMinutes}" else "não",
-                        { prefs.duolingoMinutes = prefs.duolingoMinutes - 1; render() },
+                        {
+                            // Um "−" a mais no mínimo desligava o Duolingo sem dar por isso: agora pergunta.
+                            if (prefs.duolingoMinutes > prefs.DUO_MIN) { prefs.duolingoMinutes -= 1; render() }
+                            else if (prefs.duolingoOn) confirmDuolingoOff()
+                        },
                         { prefs.duolingoMinutes = if (prefs.duolingoOn) prefs.duolingoMinutes + 1 else 10; render() }))
                     prefs.pendingDuolingo()?.let {
                         addView(W.body(context, "A partir de amanhã: ${if (it == 0) "desligado" else "$it min"}. Carrega no + para manter.",
