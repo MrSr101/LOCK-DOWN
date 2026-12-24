@@ -458,7 +458,7 @@ class MainActivity : AppCompatActivity() {
         page.addView(gymCard())
     }
 
-    /** Definições › Treino: relógio (Health Connect), ginásio guardado e apps ligadas. */
+    /** Desligar o Duolingo só com um sim: o cartão desaparece do Treino no dia seguinte. */
     private fun confirmDuolingoOff() {
         TDialog(this)
             .setTitle("Desligar o Duolingo?")
