@@ -503,7 +503,14 @@ def duolingo_minutes():
 
 def vpn():
     def row():
-        return find(lambda n: n.get("text", "").startswith("VPN dos sites"), scroll=6)
+        def name(n):
+            return n.get("text", "").startswith("VPN dos sites")
+        r = find(name, scroll=6)
+        # meio tapada pela barra de baixo (acontece de noite): sobe-a, senão o toque cai na barra
+        if r is not None and center(r)[1] > screen()[1] * 0.75:
+            swipe_up()
+            r = find(name)
+        return r
 
     def switch():
         r = row()
@@ -760,6 +767,9 @@ def sleep_link():
        "--extra", "tipo:s:mota", "--extra", "id:s:sono-teste", "--extra", f"inicio:l:{device_ms() - 90 * 60_000}",
        "--extra", f"fim:l:{device_ms() - 60 * 60_000}", "--extra", "minutos:i:30")
     before = ask()
+    t = device_ms()
+    six = t - t % 86_400_000 + 370 * 60_000
+    due = "06:10" if six <= t - 600_000 else None  # de madrugada a noite de teste acaba há 10 min
     start(3, 0, "p-sono")
     time.sleep(8)
     still = ask()
@@ -775,8 +785,10 @@ def sleep_link():
     w = re.search(r"acordou=(\d+)", after)
     hours = float(m[1]) if m else 0
     woke = time.strftime("%H:%M", time.gmtime(int(w[1]) / 1000)) if w else "?"
+    if due is None and w and 9 * 60_000 <= t - int(w[1]) <= 13 * 60_000:
+        due = woke
     result("Sono para a Rota Curva: 6 h 10 e acordou às 06:10, só depois de aceite",
-           local and ok and "horas" not in before and "horas" not in still and abs(hours - 6.1667) < 0.02 and woke == "06:10",
+           local and ok and "horas" not in before and "horas" not in still and abs(hours - 6.1667) < 0.02 and woke == due,
            f"antes={before} · por aceitar={still} · aceite={after} · acordou {woke} · {read_prefs().get('noite')}")
     # desligar a ligação: deixa logo de responder
     # (pode haver outros cartões, ex.: "Tablet de teste": o interruptor certo é o primeiro abaixo de "root")

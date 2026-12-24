@@ -104,7 +104,9 @@ fun FitActivity.night(tv: TextView) {
     MainScope().launch {
         try {
             val zone = ZoneId.systemDefault()
-            val mid = java.time.LocalDate.now().atStartOfDay(zone).toInstant()
+            // de madrugada as 06:10 ainda não chegaram: a noite acaba há 10 minutos
+            val end = minOf(java.time.LocalDate.now().atTime(6, 10).atZone(zone).toInstant(), Instant.now().minusSeconds(600))
+            val mid = end.minusSeconds(370 * 60)
             fun at(min: Long) = mid.plusSeconds(min * 60)
             fun stage(a: Long, b: Long, t: Int) = SleepSessionRecord.Stage(at(a), at(b), t)
             HealthConnectClient.getOrCreate(this@night).insertRecords(listOf(SleepSessionRecord(
