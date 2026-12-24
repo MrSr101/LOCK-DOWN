@@ -715,6 +715,38 @@ def local_link():
            "pendente" in out and "pendente" in st, f"atividade: {out.strip()[:160]} · estado: {st.strip()[:80]}")
 
 
+def kinds():
+    """Caminhada não conta (nem gravada nem só pelas calorias); o treino de força da MetaboPulse conta: 3x(60-18) = 126."""
+    edit_prefs("bloqueio", {"healthSince": ("long", device_ms() - 3 * 86_400_000), "detetarDesde3": ("long", 0)})
+    start(3, 0, "p-tipos-antes")
+    time.sleep(8)
+    sh("input", "keyevent", "3")
+    sh("am", "start", "-n", "com.duolingo/.FitActivity", "--ez", "tipos", "true")
+    time.sleep(8)
+    print(adb("logcat", "-d", "-s", "FAKEFIT")[-400:], flush=True)
+    b0 = bank()
+    edit_prefs("bloqueio", {"detetarDesde3": ("long", 0)})
+    start(3, 0, "p-tipos")
+    time.sleep(12)
+    b1 = bank()
+    p = read_prefs()
+    rec = p.get("treinosRecentes") or ""
+    result("Caminhada não conta; treino de força da MetaboPulse conta (+126)",
+           120 <= b1 - b0 <= 130 and "MetaboPulse" in rec and "Caminhada" not in rec,
+           f"saldo {b0} → {b1} · erro {p.get('healthError')} · {rec[-300:]}")
+    start(4, 2, "p-tipos-def")
+    head = find(lambda n: "Relógio e apps" in n.get("content-desc", "") and "abrir" in n.get("content-desc", ""), scroll=3)
+    if head is not None:
+        tap(head)
+    tap_node(by_text("Ver o que chegou (7 dias)", scroll=4), 8)
+    t = " | ".join(texts())
+    screenshot("p-tipos-relatorio")
+    emit("p-tipos-relatorio")
+    walk = [l for l in t.replace(" | ", "\n").splitlines() if "Caminhada" in l]
+    result("Ver o que chegou: a caminhada aparece como \"não conta\"", any("não conta" in l for l in walk), str(walk) + t[:300])
+    tap_node(by_text("OK"))
+
+
 def sleep_link():
     """Método "sono" (Rota Curva): só depois de aceite; 23:40-06:10 com 20 min acordado = 6 h 10."""
     def ask():
@@ -802,9 +834,9 @@ def points_tests():
     # O ecrã inteiro das missões tapava o Duolingo falso: desligado só no teste.
     edit_prefs("bloqueio", {"coverDelay": ("int", -1)})
     for name, f in [("presente", gift), ("agua", water), ("loja", shop), ("ginasio", gym), ("leitura", reading),
-                    ("dispositivos", relay), ("temporizador", timer), ("sem_fim", no_free_points), ("preso", stuck_timer), ("duolingo", duolingo), ("relogio", health), ("futebol", football), ("duo_min", duolingo_minutes), ("vpn", vpn), ("diagnostico", diagnostics),
+                    ("dispositivos", relay), ("temporizador", timer), ("sem_fim", no_free_points), ("preso", stuck_timer), ("duolingo", duolingo), ("relogio", health), ("futebol", football), ("tipos", kinds), ("duo_min", duolingo_minutes), ("vpn", vpn), ("diagnostico", diagnostics),
                     ("ligacao_local", local_link), ("sono", sleep_link), ("idioma", language)]:
-        if PARTE in ("vpn", "sono") and name != PARTE:
+        if PARTE in ("vpn", "sono", "tipos") and name != PARTE:
             continue
         print(f"== pontos: {name}", flush=True)
         try:
@@ -856,7 +888,7 @@ def main():
         (5, [None], "missoes"),
         (4, list(range(0, 11)), "definicoes"),
     ]
-    if PARTE in ("pontos", "vpn", "sono"):
+    if PARTE in ("pontos", "vpn", "sono", "tipos"):
         plan = []
     for tab, sections, name in plan:
         for s in sections:

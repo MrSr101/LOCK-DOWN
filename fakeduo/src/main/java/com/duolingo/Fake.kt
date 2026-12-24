@@ -69,6 +69,36 @@ fun FitActivity.football(tv: TextView) {
     }
 }
 
+/**
+ * Caminhada e MetaboPulse: há 7 h um treino de força escrito pela MetaboPulse (o relógio mediu 60 kcal por 15 min) e há 5 h
+ * uma caminhada detetada pelo relógio, puxada (118 kcal por 15 min). Há 12 h andar depressa, sem nada gravado.
+ */
+fun FitActivity.kinds(tv: TextView) {
+    MainScope().launch {
+        try {
+            val q = 15 * 60_000L
+            val base = System.currentTimeMillis() / q * q
+            val rule = ZoneId.systemDefault().rules
+            val band = Metadata.autoRecorded(Device(type = Device.TYPE_FITNESS_BAND))
+            fun at(k: Int) = Instant.ofEpochMilli(base - k * q)
+            fun cal(k: Int, kcal: Int) = TotalCaloriesBurnedRecord(startTime = at(k), startZoneOffset = rule.getOffset(at(k)),
+                endTime = at(k - 1), endZoneOffset = rule.getOffset(at(k - 1)), energy = Energy.kilocalories(kcal.toDouble()), metadata = band)
+            fun session(k: Int, meta: Metadata, type: Int, title: String?) = ExerciseSessionRecord(startTime = at(k),
+                startZoneOffset = rule.getOffset(at(k)), endTime = at(k - 3), endZoneOffset = rule.getOffset(at(k - 3)),
+                metadata = meta, exerciseType = type, title = title)
+            HealthConnectClient.getOrCreate(this@kinds).insertRecords(
+                (28 downTo 26).map { cal(it, 60) } + (20 downTo 18).map { cal(it, 118) } + (48 downTo 45).map { cal(it, 105) } + cal(6, 18) +
+                    session(28, Metadata.manualEntry(clientRecordId = "mp-teste"), ExerciseSessionRecord.EXERCISE_TYPE_STRENGTH_TRAINING, "MetaboPulse · Peito") +
+                    session(20, band, ExerciseSessionRecord.EXERCISE_TYPE_WALKING, null))
+            Log.i("FAKEFIT", "TIPOS GRAVADOS")
+            tv.text = "Gravado"
+        } catch (e: Throwable) {
+            Log.e("FAKEFIT", "FALHOU", e)
+            tv.text = "Falhou: $e"
+        }
+    }
+}
+
 /** Uma noite medida pelo relógio: das 23:40 às 06:10, acordado das 02:00 às 02:20 = 6 h 10 a dormir. */
 fun FitActivity.night(tv: TextView) {
     MainScope().launch {
@@ -102,6 +132,7 @@ class FitActivity : Activity() {
         val kcal = intent.getIntExtra("kcal", 250).toDouble()
         if (intent.getBooleanExtra("futebol", false)) { football(tv); return }
         if (intent.getBooleanExtra("sono", false)) { night(tv); return }
+        if (intent.getBooleanExtra("tipos", false)) { kinds(tv); return }
         MainScope().launch {
             try {
                 val now = System.currentTimeMillis()
